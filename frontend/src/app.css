@@ -1,0 +1,28 @@
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html,
+body {
+	margin: 0;
+	padding: 0;
+	min-height: 100%;
+	background-color: var(--np-color-background);
+	color: var(--np-color-on-background);
+	font-family:
+		"Roboto", "Noto Sans JP Variable", system-ui, -apple-system, sans-serif;
+	-webkit-font-smoothing: antialiased;
+}
+
+/* Match @fontsource-variable/material-symbols-outlined/full.css font-family */
+.np-icon {
+	font-family:
+		"Material Symbols Outlined Variable", "Material Symbols Outlined",
+		sans-serif;
+}
+
+a {
+	color: inherit;
+}

@@ -1,0 +1,228 @@
+<script lang="ts">
+	import {
+		AppBar,
+		IconButton,
+		NavigationBar,
+		NavigationBarItem,
+		NavigationRail,
+		NavigationRailItem,
+	} from 'noph-ui';
+	import { Icon } from 'noph-ui/icons';
+	import type { Snippet } from 'svelte';
+	import { page } from '$app/state';
+
+	interface NavItem {
+		href: string;
+		label: string;
+		icon: string;
+	}
+
+	interface RouteMeta {
+		title: string;
+		backHref?: string;
+	}
+
+	const navItems: NavItem[] = [
+		{
+			href: '/',
+			label: 'ライブラリ',
+			icon: 'photo_library',
+		},
+		{
+			href: '/collections',
+			label: 'コレクション',
+			icon: 'collections_bookmark',
+		},
+		{
+			href: '/tags',
+			label: 'タグ',
+			icon: 'sell',
+		},
+		{
+			href: '/settings',
+			label: '設定',
+			icon: 'settings',
+		},
+	];
+
+	const subRouteMeta: Record<string, RouteMeta> = {
+		'/settings/account': { title: 'アカウント', backHref: '/settings' },
+		'/settings/appearance': { title: '外観', backHref: '/settings' },
+		'/settings/password': { title: 'パスワード変更', backHref: '/settings' },
+		'/settings/sessions': { title: 'セッション管理', backHref: '/settings' },
+	};
+
+	type Breakpoint = 'compact' | 'medium' | 'expanded';
+
+	function detectBreakpoint(): Breakpoint {
+		if (typeof window === 'undefined') return 'expanded';
+		if (window.matchMedia('(min-width: 1200px)').matches) return 'expanded';
+		if (window.matchMedia('(min-width: 600px)').matches) return 'medium';
+		return 'compact';
+	}
+
+	let { children }: { children: Snippet } = $props();
+
+	const initialBreakpoint = detectBreakpoint();
+	let breakpoint = $state<Breakpoint>(initialBreakpoint);
+	let railExpanded = $state(initialBreakpoint === 'expanded');
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const mediumQuery = window.matchMedia(
+			'(min-width: 600px) and (max-width: 1199px)',
+		);
+		const expandedQuery = window.matchMedia('(min-width: 1200px)');
+
+		const handleChange = () => {
+			const next = detectBreakpoint();
+			if (next !== breakpoint) {
+				breakpoint = next;
+				if (next !== 'compact') {
+					railExpanded = next === 'expanded';
+				}
+			}
+		};
+
+		mediumQuery.addEventListener('change', handleChange);
+		expandedQuery.addEventListener('change', handleChange);
+		return () => {
+			mediumQuery.removeEventListener('change', handleChange);
+			expandedQuery.removeEventListener('change', handleChange);
+		};
+	});
+
+	let currentPath = $derived(page.url.pathname);
+
+	let routeMeta = $derived.by<RouteMeta>(() => {
+		if (currentPath in subRouteMeta) {
+			return subRouteMeta[currentPath];
+		}
+		const matched = navItems.find((item) =>
+			item.href === '/'
+				? currentPath === '/'
+				: currentPath.startsWith(item.href),
+		);
+		return { title: matched?.label ?? 'ライブラリ' };
+	});
+
+	let showBottomBar = $derived(breakpoint === 'compact' && !routeMeta.backHref);
+
+	function isSelected(href: string): boolean {
+		return href === '/' ? currentPath === '/' : currentPath.startsWith(href);
+	}
+</script>
+
+<div class={['shell', `shell-${breakpoint}`]}>
+	{#if breakpoint !== 'compact'}
+		<aside class="shell-rail-pane">
+			<NavigationRail
+				menu={true}
+				menuLabel="ナビゲーションを切り替え"
+				bind:expanded={railExpanded}
+				aria-label="メインナビゲーション"
+			>
+				{#each navItems as item (item.href)}
+					<NavigationRailItem
+						href={item.href}
+						label={item.label}
+						selected={isSelected(item.href)}
+					>
+						{#snippet icon()}
+							<Icon>{item.icon}</Icon>
+						{/snippet}
+					</NavigationRailItem>
+				{/each}
+			</NavigationRail>
+		</aside>
+	{/if}
+
+	<div class="shell-main-pane">
+		{#if routeMeta.backHref}
+			<AppBar variant="small" headline={routeMeta.title} headlineLevel={1}>
+				{#snippet leading()}
+					<IconButton href={routeMeta.backHref} aria-label="戻る">
+						<Icon>arrow_back</Icon>
+					</IconButton>
+				{/snippet}
+			</AppBar>
+		{:else}
+			<AppBar variant="small" headline={routeMeta.title} headlineLevel={1} />
+		{/if}
+
+		<main class={['shell-content', showBottomBar && 'with-bottom-bar']}>
+			<div class="shell-content-inner">
+				{@render children()}
+			</div>
+		</main>
+	</div>
+</div>
+
+{#if showBottomBar}
+	<div class="shell-bottom-bar">
+		<NavigationBar aria-label="プライマリナビゲーション">
+			{#each navItems as item (item.href)}
+				<NavigationBarItem
+					href={item.href}
+					label={item.label}
+					selected={isSelected(item.href)}
+				>
+					{#snippet icon()}
+						<Icon>{item.icon}</Icon>
+					{/snippet}
+				</NavigationBarItem>
+			{/each}
+		</NavigationBar>
+	</div>
+{/if}
+
+<style>
+	.shell {
+		display: flex;
+		min-height: 100dvh;
+		background-color: var(--np-color-surface);
+	}
+
+	.shell-rail-pane {
+		flex: none;
+		position: sticky;
+		top: 0;
+		height: 100dvh;
+		z-index: 9;
+		background-color: var(--np-color-surface-container-low);
+		--np-navigation-rail-container-color: var(--np-color-surface-container-low);
+	}
+
+	.shell-main-pane {
+		flex: 1;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		background-color: var(--np-color-surface);
+	}
+
+	.shell-content {
+		flex: 1;
+		padding: 1rem 1.5rem 2rem;
+	}
+
+	.shell-compact .shell-content {
+		padding: 0.75rem 1rem 1.5rem;
+	}
+
+	.shell-compact .shell-content.with-bottom-bar {
+		padding-bottom: 5.5rem;
+	}
+
+	.shell-content-inner {
+		max-width: 960px;
+		margin-inline: auto;
+	}
+
+	.shell-bottom-bar {
+		position: fixed;
+		inset-inline: 0;
+		inset-block-end: 0;
+		z-index: 12;
+	}
+</style>

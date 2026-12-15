@@ -1,0 +1,36 @@
+{
+	"name": "tan-frontend",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"imports": {
+		"#lib/*": "./src/lib/*"
+	},
+	"scripts": {
+		"dev": "vite dev",
+		"build": "vite build",
+		"preview": "vite preview",
+		"prepare": "svelte-kit sync || true",
+		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
+		"lint": "biome check .",
+		"format": "biome check --write .",
+		"generate:api": "svelte-kit sync && orval --config ./orval.config.ts"
+	},
+	"dependencies": {
+		"@fontsource-variable/material-symbols-outlined": "^5.3.13",
+		"@fontsource-variable/noto-sans-jp": "^5.3.2",
+		"@fontsource/roboto": "^5.3.1",
+		"noph-ui": "^0.55.0"
+	},
+	"devDependencies": {
+		"@biomejs/biome": "^2.6.8",
+		"@sveltejs/adapter-static": "^4.0.1",
+		"@sveltejs/kit": "^3.5.3",
+		"@sveltejs/vite-plugin-svelte": "^7.3.3",
+		"orval": "^8.53.0",
+		"svelte": "^5.61.1",
+		"svelte-check": "^4.8.1",
+		"typescript": "^6.0.3",
+		"vite": "^8.4.4"
+	}
+}

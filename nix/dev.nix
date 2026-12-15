@@ -1,0 +1,122 @@
+{ inputs, ... }:
+{
+  perSystem =
+    { config, pkgs, lib, ... }:
+    let
+      backendDevScript = pkgs.writeShellApplication {
+        name = "tan-dev-backend";
+        runtimeInputs = [
+          pkgs.go
+          pkgs.watchexec
+        ];
+        text = ''
+          set -euo pipefail
+          cd backend
+          exec watchexec -r -e go,sql -- go run ./cmd/tan serve
+        '';
+      };
+
+      frontendDevScript = pkgs.writeShellApplication {
+        name = "tan-dev-frontend";
+        runtimeInputs = [
+          pkgs.nodejs
+          pkgs.pnpm
+        ];
+        text = ''
+          set -euo pipefail
+          cd frontend
+          if [ ! -d node_modules ]; then
+            pnpm install --frozen-lockfile
+          fi
+          exec pnpm dev --host 127.0.0.1 --port 5173
+        '';
+      };
+    in
+    {
+      process-compose."dev" = {
+        imports = [ inputs.services-flake.processComposeModules.default ];
+
+        services.postgres."postgres" = {
+          enable = true;
+          package = pkgs.postgresql;
+          dataDir = "./.data/postgres";
+          listen_addresses = "127.0.0.1";
+          port = 5432;
+          superuser = "tan";
+          initialDatabases = [
+            { name = "tan"; }
+          ];
+        };
+
+        settings.processes = {
+          backend = {
+            command = lib.getExe backendDevScript;
+            environment = {
+              CGO_ENABLED = "0";
+              TAN_LISTEN_ADDR = "127.0.0.1:8080";
+              TAN_DATABASE_URL = "postgres://tan@127.0.0.1:5432/tan?sslmode=disable";
+              TAN_COOKIE_SECURE = "false";
+              TAN_ALLOW_REGISTRATION = "true";
+              TAN_AUTO_MIGRATE = "true";
+            };
+            depends_on."postgres".condition = "process_healthy";
+            readiness_probe = {
+              http_get = {
+                host = "127.0.0.1";
+                port = 8080;
+                path = "/api/v1/health";
+              };
+              initial_delay_seconds = 2;
+              period_seconds = 3;
+              timeout_seconds = 2;
+              failure_threshold = 20;
+            };
+          };
+
+          frontend = {
+            command = lib.getExe frontendDevScript;
+            environment = {
+              VITE_API_PROXY_TARGET = "http://127.0.0.1:8080";
+            };
+            depends_on."backend".condition = "process_healthy";
+            readiness_probe = {
+              http_get = {
+                host = "127.0.0.1";
+                port = 5173;
+                path = "/";
+              };
+              initial_delay_seconds = 2;
+              period_seconds = 3;
+              timeout_seconds = 2;
+              failure_threshold = 20;
+            };
+          };
+        };
+      };
+
+      devShells.default = pkgs.mkShell {
+        inputsFrom = [
+          config.process-compose."dev".services.outputs.devShell
+        ];
+
+        packages = with pkgs; [
+          go
+          gopls
+          nodejs
+          pnpm
+          biome
+          watchexec
+          postgresql
+        ];
+
+        shellHook = ''
+          export BIOME_BINARY="${lib.getExe pkgs.biome}"
+          export TAN_DATABASE_URL="postgres://tan@127.0.0.1:5432/tan?sslmode=disable"
+          export PGHOST="127.0.0.1"
+          export PGPORT="5432"
+          export PGUSER="tan"
+          export PGDATABASE="tan"
+        '';
+      };
+    };
+}

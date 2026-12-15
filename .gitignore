@@ -1,0 +1,20 @@
+# Local runtime and Nix outputs
+.data/
+data/
+result
+result-*
+
+# Environment & OS files
+.env
+.env.local
+.DS_Store
+
+# Backend build artifacts
+backend/bin/
+backend/tmp/
+
+# Frontend dependencies and build artifacts
+frontend/node_modules/
+frontend/build/
+frontend/.svelte-kit/
+frontend/.vite/

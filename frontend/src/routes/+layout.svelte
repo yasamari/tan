@@ -1,0 +1,69 @@
+<script lang="ts">
+	import 'noph-ui/defaultTheme';
+	import '@fontsource-variable/material-symbols-outlined/full.css';
+	import '@fontsource/roboto/400.css';
+	import '@fontsource/roboto/500.css';
+	import '@fontsource/roboto/700.css';
+	import '@fontsource-variable/noto-sans-jp';
+	import '../app.css';
+
+	import { LoadingIndicator, Snackbar } from 'noph-ui';
+	import type { Snippet } from 'svelte';
+	import { onMount } from 'svelte';
+	import { auth } from '#lib/auth/auth.svelte.ts';
+	import AppShell from '#lib/components/AppShell.svelte';
+	import { theme } from '#lib/theme/theme.svelte.ts';
+	import { toast } from '#lib/ui/toast.svelte.ts';
+	import { goto } from '$app/navigation';
+	import { page } from '$app/state';
+
+	let { children }: { children: Snippet } = $props();
+
+	onMount(() => {
+		theme.init();
+		void auth.init();
+	});
+
+	const publicPaths = new Set(['/login', '/register']);
+	let currentPath = $derived(page.url.pathname);
+	let isPublicRoute = $derived(publicPaths.has(currentPath));
+
+	$effect(() => {
+		if (!auth.initialized) return;
+
+		if (!auth.isAuthenticated && !isPublicRoute) {
+			const target =
+				auth.config && !auth.config.has_users ? '/register' : '/login';
+			void goto(target, { replaceState: true });
+			return;
+		}
+
+		if (auth.isAuthenticated && isPublicRoute) {
+			void goto('/', { replaceState: true });
+		}
+	});
+</script>
+
+{#if !auth.initialized}
+	<div class="boot-screen">
+		<LoadingIndicator contained aria-label="読み込み中" />
+	</div>
+{:else if isPublicRoute}
+	{#if !auth.isAuthenticated}
+		{@render children()}
+	{/if}
+{:else if auth.isAuthenticated}
+	<AppShell> {@render children()} </AppShell>
+{/if}
+
+<Snackbar bind:open={toast.open} label={toast.message} />
+
+<style>
+	.boot-screen {
+		min-height: 100dvh;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background-color: var(--np-color-background);
+	}
+</style>

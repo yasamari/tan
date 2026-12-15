@@ -1,0 +1,78 @@
+{ ... }:
+{
+  perSystem =
+    { pkgs, lib, self', ... }:
+    let
+      version = "0.1.0";
+
+      tan-backend = pkgs.buildGoModule {
+        pname = "tan-backend";
+        inherit version;
+        src = ../backend;
+        subPackages = [ "cmd/tan" ];
+        vendorHash = "sha256-2TV6Egq02mJcNms2EIEukHnwDyaNL8ZcuqpVAeVpUl0=";
+
+        meta = with lib; {
+          description = "Self-hosted anime image library backend server";
+          mainProgram = "tan";
+          license = licenses.mit;
+        };
+      };
+
+      tan-frontend = pkgs.stdenv.mkDerivation (finalAttrs: {
+        pname = "tan-frontend";
+        inherit version;
+        src = ../frontend;
+
+        pnpmDeps = pkgs.fetchPnpmDeps {
+          inherit (finalAttrs) pname version src;
+          pnpm = pkgs.pnpm;
+          fetcherVersion = 5;
+          hash = "sha256-TB030ofP0eZdSAz89/eR7xt3GsnYCoBi3jkl8qqYN5o=";
+        };
+
+        nativeBuildInputs = [
+          pkgs.nodejs
+          pkgs.pnpm
+          pkgs.pnpmConfigHook
+        ];
+
+        buildPhase = ''
+          runHook preBuild
+          pnpm build
+          runHook postBuild
+        '';
+
+        installPhase = ''
+          runHook preInstall
+          mkdir -p "$out"
+          cp -r build/* "$out/"
+          runHook postInstall
+        '';
+
+        meta = with lib; {
+          description = "Self-hosted anime image library SPA frontend";
+          license = licenses.mit;
+        };
+      });
+
+      tan = pkgs.symlinkJoin {
+        name = "tan-${version}";
+        paths = [ tan-backend ];
+        nativeBuildInputs = [ pkgs.makeWrapper ];
+        postBuild = ''
+          mkdir -p "$out/share/tan"
+          ln -s "${tan-frontend}" "$out/share/tan/www"
+          wrapProgram "$out/bin/tan" \
+            --set-default TAN_STATIC_DIR "$out/share/tan/www"
+        '';
+        meta = tan-backend.meta;
+      };
+    in
+    {
+      packages = {
+        inherit tan-backend tan-frontend tan;
+        default = tan;
+      };
+    };
+}
