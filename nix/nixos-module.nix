@@ -5,6 +5,7 @@ let
   system = pkgs.stdenv.hostPlatform.system;
   defaultPackages = self.packages.${system};
   isUnixSocket = lib.hasPrefix "/" cfg.database.host;
+  usesCustomStorageDir = cfg.storageDir != "/var/lib/tan" && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
 in
 {
   options.services.tan = {
@@ -82,6 +83,18 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       description = "Additional trusted origins for cross-origin protection (e.g. https://tan.example.com).";
+    };
+
+    storageDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/tan/storage";
+      description = "Base directory for storing uploaded original image files.";
+    };
+
+    maxUploadBytes = lib.mkOption {
+      type = lib.types.int;
+      default = 50 * 1024 * 1024;
+      description = "Maximum allowed size in bytes for a single uploaded image file.";
     };
 
     environmentFile = lib.mkOption {
@@ -169,6 +182,8 @@ in
           TAN_AUTO_MIGRATE = lib.boolToString cfg.autoMigrate;
           TAN_TRUST_PROXY = lib.boolToString cfg.trustProxy;
           TAN_STATIC_DIR = "${cfg.frontendPackage}";
+          TAN_STORAGE_DIR = cfg.storageDir;
+          TAN_MAX_UPLOAD_BYTES = toString cfg.maxUploadBytes;
           TAN_DATABASE_NAME = cfg.database.name;
           TAN_DATABASE_USER = cfg.database.user;
           TAN_DATABASE_PORT = toString cfg.database.port;
@@ -228,9 +243,16 @@ in
         AmbientCapabilities = "";
         UMask = "0027";
       }
+      // lib.optionalAttrs usesCustomStorageDir {
+        ReadWritePaths = [ cfg.storageDir ];
+      }
       // lib.optionalAttrs (cfg.environmentFile != null) {
         EnvironmentFile = cfg.environmentFile;
       };
     };
+
+    systemd.tmpfiles.rules = lib.mkIf usesCustomStorageDir [
+      "d '${cfg.storageDir}' 0750 ${cfg.user} ${cfg.group} -"
+    ];
   };
 }

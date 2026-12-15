@@ -17,6 +17,9 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/media"
+	"github.com/yasamari/tan/backend/internal/storage"
 )
 
 func main() {
@@ -90,10 +93,23 @@ func runServe(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("init password hasher: %w", err)
 	}
 
+	localStore, err := storage.NewLocalStorage(cfg.StorageDir)
+	if err != nil {
+		return fmt.Errorf("init local storage: %w", err)
+	}
+
+	imaging.Startup(logger)
+	defer imaging.Shutdown()
+
 	repo := db.NewAuthRepository(bunDB)
 	authSvc := auth.NewService(repo, hasher, cfg.SessionTTL, cfg.AllowRegistration)
+	imageRepo := db.NewImageRepository(bunDB)
+	mediaSvc := media.NewService(imageRepo, localStore, cfg.MaxUploadBytes)
 
-	handler, _, err := api.NewRouter(cfg, authSvc, repo, api.RouterOptions{Logger: logger})
+	handler, _, err := api.NewRouter(cfg, authSvc, repo, api.RouterOptions{
+		Logger:       logger,
+		MediaService: mediaSvc,
+	})
 	if err != nil {
 		return fmt.Errorf("build router: %w", err)
 	}
@@ -104,14 +120,14 @@ func runServe(args []string, logger *slog.Logger) error {
 		Addr:              cfg.ListenAddr,
 		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout:       30 * time.Second,
+		ReadTimeout:       2 * time.Minute,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", cfg.ListenAddr, "static_dir", cfg.StaticDir)
+		logger.Info("listening", "addr", cfg.ListenAddr, "static_dir", cfg.StaticDir, "storage_dir", localStore.BaseDir())
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -210,9 +226,11 @@ func runOpenAPI(args []string) error {
 	}
 
 	cfg := config.Config{
-		ListenAddr: "127.0.0.1:8080",
-		CookieName: "tan_session",
-		SessionTTL: 720 * time.Hour,
+		ListenAddr:     "127.0.0.1:8080",
+		CookieName:     "tan_session",
+		SessionTTL:     720 * time.Hour,
+		StorageDir:     "./.data/storage",
+		MaxUploadBytes: 50 * 1024 * 1024,
 	}
 	_, humaAPI, err := api.NewRouter(cfg, nil, nil)
 	if err != nil {

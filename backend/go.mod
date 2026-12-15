@@ -3,8 +3,10 @@ module github.com/yasamari/tan/backend
 go 1.26.10
 
 require (
+	github.com/cshum/vipsgen/v2 v2.2.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
 	github.com/google/uuid v1.6.0
+	github.com/h2non/filetype v1.1.3
 	github.com/uptrace/bun v1.3.0
 	github.com/uptrace/bun/dialect/pgdialect v1.3.0
 	github.com/uptrace/bun/driver/pgdriver v1.3.0

@@ -23,6 +23,8 @@ type Config struct {
 	AllowRegistration bool
 	AutoMigrate       bool
 	StaticDir         string
+	StorageDir        string
+	MaxUploadBytes    int64
 	TrustedOrigins    []string
 	TrustProxy        bool
 }
@@ -42,10 +44,15 @@ func Load() (Config, error) {
 		AllowRegistration: true,
 		AutoMigrate:       true,
 		StaticDir:         strings.TrimSpace(os.Getenv("TAN_STATIC_DIR")),
+		StorageDir:        envString("TAN_STORAGE_DIR", "./.data/storage"),
+		MaxUploadBytes:    50 * 1024 * 1024,
 		TrustProxy:        false,
 	}
 
 	var err error
+	if cfg.MaxUploadBytes, err = envInt64("TAN_MAX_UPLOAD_BYTES", cfg.MaxUploadBytes); err != nil {
+		return Config{}, err
+	}
 	if cfg.DatabasePort, err = envInt("TAN_DATABASE_PORT", cfg.DatabasePort); err != nil {
 		return Config{}, err
 	}
@@ -90,6 +97,12 @@ func (c Config) Validate() error {
 	if c.SessionTTL <= 0 {
 		return errors.New("TAN_SESSION_TTL must be positive")
 	}
+	if strings.TrimSpace(c.StorageDir) == "" {
+		return errors.New("TAN_STORAGE_DIR must not be empty")
+	}
+	if c.MaxUploadBytes <= 0 {
+		return errors.New("TAN_MAX_UPLOAD_BYTES must be positive")
+	}
 	if c.DatabasePort <= 0 || c.DatabasePort > 65535 {
 		return fmt.Errorf("TAN_DATABASE_PORT out of range: %d", c.DatabasePort)
 	}
@@ -123,6 +136,18 @@ func envInt(key string, fallback int) (int, error) {
 		return fallback, nil
 	}
 	parsed, err := strconv.Atoi(strings.TrimSpace(v))
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
+	}
+	return parsed, nil
+}
+
+func envInt64(key string, fallback int64) (int64, error) {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return fallback, nil
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	if err != nil {
 		return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
 	}

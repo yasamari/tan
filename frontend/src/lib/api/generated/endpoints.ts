@@ -11,11 +11,13 @@ import type {
   ChangePasswordInputBody,
   ChangePasswordOutputBody,
   HealthOutputBody,
+  ImageResponse,
   ListSessionsOutputBody,
   LoginInputBody,
   MeOutputBody,
   RegisterInputBody,
-  RevokeOtherSessionsOutputBody
+  RevokeOtherSessionsOutputBody,
+  UploadImageBody
 } from './model';
 
 import { customFetch } from '../custom-fetch.ts';
@@ -329,6 +331,44 @@ export const getHealth = async ( options?: Parameters<typeof customFetch>[1]): P
 
 
   }
+);}
+
+
+
+export const getUploadImageUrl = () => {
+
+
+
+
+  return `/api/v1/images`
+}
+
+/**
+ * Uploads an original image file, stores it on local disk, and records its metadata.
+ * @summary Upload image
+ */
+export const uploadImage = async (uploadImageBody?: UploadImageBody, options?: Parameters<typeof customFetch>[1]): Promise<ImageResponse> => {
+    const formData = uploadImageBody === undefined ? undefined : (() => {
+const formData = new FormData();
+if(uploadImageBody?.file !== undefined) {
+ formData.append(`file`, uploadImageBody.file);
+ }
+return formData;
+})();
+
+  const requestInit: { body?: unknown } & NonNullable<Parameters<typeof customFetch>[1]> = {
+    ...options,
+    method: 'POST'
+
+
+  };
+  if (formData === undefined) {
+    delete requestInit.body;
+  } else {
+    requestInit.body = formData;
+  }
+  return customFetch<ImageResponse>(getUploadImageUrl(),
+  requestInit
 );}
 
 

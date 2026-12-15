@@ -8,9 +8,18 @@
         runtimeInputs = [
           pkgs.go
           pkgs.watchexec
+          pkgs.stdenv.cc
+          pkgs.pkg-config-unwrapped
         ];
         text = ''
           set -euo pipefail
+          export PKG_CONFIG_PATH="${
+            lib.makeSearchPathOutput "dev" "lib/pkgconfig" [
+              pkgs.vips
+              pkgs.glib
+            ]
+          }''${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
+          export TAN_STORAGE_DIR="''${TAN_STORAGE_DIR:-$PWD/.data/storage}"
           cd backend
           exec watchexec -r -e go,sql -- go run ./cmd/tan serve
         '';
@@ -52,7 +61,7 @@
           backend = {
             command = lib.getExe backendDevScript;
             environment = {
-              CGO_ENABLED = "0";
+              CGO_ENABLED = "1";
               TAN_LISTEN_ADDR = "127.0.0.1:8080";
               TAN_DATABASE_URL = "postgres://tan@127.0.0.1:5432/tan?sslmode=disable";
               TAN_COOKIE_SECURE = "false";
@@ -99,6 +108,14 @@
           config.process-compose."dev".services.outputs.devShell
         ];
 
+        nativeBuildInputs = [
+          pkgs.pkg-config
+        ];
+
+        buildInputs = [
+          pkgs.vips
+        ];
+
         packages = with pkgs; [
           go
           gopls
@@ -111,6 +128,7 @@
 
         shellHook = ''
           export BIOME_BINARY="${lib.getExe pkgs.biome}"
+          export TAN_STORAGE_DIR="$PWD/.data/storage"
           export TAN_DATABASE_URL="postgres://tan@127.0.0.1:5432/tan?sslmode=disable"
           export PGHOST="127.0.0.1"
           export PGPORT="5432"

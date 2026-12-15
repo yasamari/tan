@@ -10,7 +10,10 @@
         inherit version;
         src = ../backend;
         subPackages = [ "cmd/tan" ];
-        vendorHash = "sha256-2TV6Egq02mJcNms2EIEukHnwDyaNL8ZcuqpVAeVpUl0=";
+        vendorHash = "sha256-vI+VZQr0OqfbG/bxOLt+QiNiCtfWmvgUDss4mN4wsUI=";
+
+        nativeBuildInputs = [ pkgs.pkg-config ];
+        buildInputs = [ pkgs.vips ];
 
         meta = with lib; {
           description = "Self-hosted anime image library backend server";

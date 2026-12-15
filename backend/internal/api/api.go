@@ -14,6 +14,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/media"
 )
 
 // Pinger checks backend dependencies (such as PostgreSQL) for readiness.
@@ -25,6 +26,7 @@ type Pinger interface {
 type RouterOptions struct {
 	AuthRateLimiter *RateLimiter
 	Logger          *slog.Logger
+	MediaService    *media.Service
 }
 
 // UserResponse represents the authenticated user payload returned to clients.
@@ -168,6 +170,7 @@ func NewRouter(cfg config.Config, authSvc *auth.Service, pinger Pinger, opts ...
 
 	registerPublicRoutes(cfg, public, authSvc, pinger)
 	registerProtectedRoutes(cfg, authed, authSvc)
+	registerMediaRoutes(cfg, authed, opt.MediaService)
 
 	if cfg.StaticDir != "" {
 		mux.Handle("/", newSPAHandler(cfg.StaticDir))

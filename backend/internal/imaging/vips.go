@@ -1,0 +1,67 @@
+package imaging
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+
+	"github.com/cshum/vipsgen/v2/vips"
+)
+
+// ErrInvalidImage indicates that uploaded image bytes could not be decoded or validated by libvips.
+var ErrInvalidImage = errors.New("invalid or corrupted image")
+
+// Metadata holds decoded image properties extracted via libvips.
+type Metadata struct {
+	Width  int
+	Height int
+}
+
+// Startup initializes libvips once for the current process and bridges warnings/errors to logger.
+func Startup(logger *slog.Logger) {
+	if logger != nil {
+		vips.SetLogging(func(domain string, level vips.LogLevel, message string) {
+			switch level {
+			case vips.LogLevelError, vips.LogLevelCritical:
+				logger.Error("libvips", "domain", domain, "message", message)
+			case vips.LogLevelWarning:
+				logger.Warn("libvips", "domain", domain, "message", message)
+			default:
+				logger.Debug("libvips", "domain", domain, "message", message)
+			}
+		}, vips.LogLevelWarning)
+	}
+	vips.Startup(nil)
+}
+
+// Shutdown tears down libvips. Shutdown is permanent for the process lifetime,
+// so callers should only invoke it right before process exit.
+func Shutdown() {
+	vips.Shutdown()
+}
+
+// InspectFile opens an image file with libvips and extracts its display-oriented dimensions.
+func InspectFile(filePath string) (*Metadata, error) {
+	img, err := vips.NewImageFromFile(filePath, &vips.LoadOptions{
+		FailOn: vips.FailOnError,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
+	defer img.Close()
+
+	w, h := img.Width(), img.Height()
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("%w: invalid dimensions %dx%d", ErrInvalidImage, w, h)
+	}
+
+	// EXIF orientations 5-8 swap visual width and height.
+	if orient := img.Orientation(); orient >= 5 && orient <= 8 {
+		w, h = h, w
+	}
+
+	return &Metadata{
+		Width:  w,
+		Height: h,
+	}, nil
+}

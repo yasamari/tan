@@ -38,3 +38,19 @@ type Session struct {
 	ExpiresAt  time.Time `bun:",notnull"`
 	User       *User     `bun:"rel:belongs-to,join:user_id=id"`
 }
+
+// Image represents an uploaded original image stored on disk.
+type Image struct {
+	bun.BaseModel `bun:"table:images,alias:i"`
+
+	ID               uuid.UUID `bun:",pk,type:uuid"`
+	UserID           uuid.UUID `bun:",notnull,type:uuid"`
+	OriginalFilename string    `bun:",notnull"`
+	StoragePath      string    `bun:",notnull"`
+	MimeType         string    `bun:",notnull"`
+	SizeBytes        int64     `bun:",notnull"`
+	SHA256           string    `bun:",notnull"`
+	Width            *int      `bun:","`
+	Height           *int      `bun:","`
+	CreatedAt        time.Time `bun:",notnull,default:current_timestamp"`
+}

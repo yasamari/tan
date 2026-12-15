@@ -1,6 +1,8 @@
 <script lang="ts">
 	import {
 		AppBar,
+		ExtendedFab,
+		Fab,
 		IconButton,
 		NavigationBar,
 		NavigationBarItem,
@@ -9,6 +11,7 @@
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import type { Snippet } from 'svelte';
+	import UploadDialog from '#lib/components/UploadDialog.svelte';
 	import { page } from '$app/state';
 
 	interface NavItem {
@@ -66,6 +69,7 @@
 	const initialBreakpoint = detectBreakpoint();
 	let breakpoint = $state<Breakpoint>(initialBreakpoint);
 	let railExpanded = $state(initialBreakpoint === 'expanded');
+	let uploadDialogOpen = $state(false);
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
@@ -122,6 +126,20 @@
 				bind:expanded={railExpanded}
 				aria-label="メインナビゲーション"
 			>
+				{#snippet fab({ expanded })}
+					<ExtendedFab
+						label="アップロード"
+						collapsed={!expanded}
+						onclick={() => {
+							uploadDialogOpen = true;
+						}}
+					>
+						{#snippet icon()}
+							<Icon>upload</Icon>
+						{/snippet}
+					</ExtendedFab>
+				{/snippet}
+
 				{#each navItems as item (item.href)}
 					<NavigationRailItem
 						href={item.href}
@@ -159,6 +177,19 @@
 </div>
 
 {#if showBottomBar}
+	<div class="shell-bottom-fab">
+		<Fab
+			label="アップロード"
+			onclick={() => {
+				uploadDialogOpen = true;
+			}}
+		>
+			{#snippet icon()}
+				<Icon>upload</Icon>
+			{/snippet}
+		</Fab>
+	</div>
+
 	<div class="shell-bottom-bar">
 		<NavigationBar aria-label="プライマリナビゲーション">
 			{#each navItems as item (item.href)}
@@ -175,6 +206,8 @@
 		</NavigationBar>
 	</div>
 {/if}
+
+<UploadDialog bind:open={uploadDialogOpen} />
 
 <style>
 	.shell {
@@ -211,12 +244,19 @@
 	}
 
 	.shell-compact .shell-content.with-bottom-bar {
-		padding-bottom: 5.5rem;
+		padding-bottom: 6rem;
 	}
 
 	.shell-content-inner {
 		max-width: 960px;
 		margin-inline: auto;
+	}
+
+	.shell-bottom-fab {
+		position: fixed;
+		inset-inline-end: 1rem;
+		inset-block-end: calc(5rem + env(safe-area-inset-bottom));
+		z-index: 12;
 	}
 
 	.shell-bottom-bar {

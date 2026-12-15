@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,12 +17,15 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cshum/vipsgen/v2/vips"
 	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/api"
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/media"
+	"github.com/yasamari/tan/backend/internal/storage"
 )
 
 type memoryRepo struct {
@@ -417,9 +421,11 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 
 func TestAPI_OpenAPIDowngradeNoDB(t *testing.T) {
 	cfg := config.Config{
-		ListenAddr: "127.0.0.1:8080",
-		CookieName: "tan_session",
-		SessionTTL: 24 * time.Hour,
+		ListenAddr:     "127.0.0.1:8080",
+		CookieName:     "tan_session",
+		SessionTTL:     24 * time.Hour,
+		StorageDir:     "./.data/storage",
+		MaxUploadBytes: 50 * 1024 * 1024,
 	}
 	_, humaAPI, err := api.NewRouter(cfg, nil, nil)
 	if err != nil {
@@ -433,4 +439,153 @@ func TestAPI_OpenAPIDowngradeNoDB(t *testing.T) {
 		t.Fatalf("expected openapi 3.0.3 output, got:\n%s", string(yamlBytes[:min(len(yamlBytes), 400)]))
 	}
 	_ = errors.New("")
+}
+
+type memoryImageRepo struct {
+	mu     sync.Mutex
+	images []*db.Image
+}
+
+func (m *memoryImageRepo) CreateImage(_ context.Context, img *db.Image) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *img
+	m.images = append(m.images, &cp)
+	return nil
+}
+
+func doMultipartUpload(t *testing.T, h http.Handler, filename string, payload []byte, cookies ...*http.Cookie) *httptest.ResponseRecorder {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", filename)
+	if err != nil {
+		t.Fatalf("CreateFormFile: %v", err)
+	}
+	if _, err := part.Write(payload); err != nil {
+		t.Fatalf("part.Write: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("writer.Close: %v", err)
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/images", &body)
+	req.RemoteAddr = "192.0.2.10:12345"
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestAPI_UploadImage(t *testing.T) {
+	hasher, err := auth.NewPasswordHasher()
+	if err != nil {
+		t.Fatalf("NewPasswordHasher: %v", err)
+	}
+	authRepo := newMemoryRepo()
+	authSvc := auth.NewService(authRepo, hasher, 24*time.Hour, true)
+
+	storeDir := t.TempDir()
+	store, err := storage.NewLocalStorage(storeDir)
+	if err != nil {
+		t.Fatalf("NewLocalStorage: %v", err)
+	}
+	imgRepo := &memoryImageRepo{}
+	const maxBytes = 1024
+	mediaSvc := media.NewService(imgRepo, store, maxBytes)
+
+	cfg := config.Config{
+		ListenAddr:        "127.0.0.1:8080",
+		CookieName:        "tan_session",
+		CookieSecure:      false,
+		SessionTTL:        24 * time.Hour,
+		AllowRegistration: true,
+		StorageDir:        storeDir,
+		MaxUploadBytes:    maxBytes,
+	}
+	h, _, err := api.NewRouter(cfg, authSvc, authRepo, api.RouterOptions{
+		AuthRateLimiter: api.NewRateLimiter(10, 50),
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
+		MediaService:    mediaSvc,
+	})
+	if err != nil {
+		t.Fatalf("NewRouter: %v", err)
+	}
+
+	rawPNG, err := vips.NewBlack(2, 3, &vips.BlackOptions{Bands: 3})
+	if err != nil {
+		t.Fatalf("vips.NewBlack: %v", err)
+	}
+	defer rawPNG.Close()
+	imgPNG, err := rawPNG.Copy(&vips.CopyOptions{Interpretation: vips.InterpretationSrgb})
+	if err != nil {
+		t.Fatalf("vips.Copy: %v", err)
+	}
+	defer imgPNG.Close()
+	pngBytes, err := imgPNG.PngsaveBuffer(nil)
+	if err != nil {
+		t.Fatalf("PngsaveBuffer: %v", err)
+	}
+
+	// Unauthenticated upload returns 401
+	unauthRec := doMultipartUpload(t, h, "sample.png", pngBytes)
+	if unauthRec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated upload status = %d, want 401", unauthRec.Code)
+	}
+
+	// Register and capture session cookie
+	regRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", map[string]string{
+		"username": "uploader",
+		"password": "super-secret-password",
+	})
+	if regRec.Code != http.StatusCreated {
+		t.Fatalf("register status = %d, body = %s", regRec.Code, regRec.Body.String())
+	}
+	cookie := findCookie(regRec.Result().Cookies(), "tan_session")
+
+	// Valid PNG upload succeeds with 201 and writes file on disk
+	okRec := doMultipartUpload(t, h, "sample.png", pngBytes, cookie)
+	if okRec.Code != http.StatusCreated {
+		t.Fatalf("valid upload status = %d, body = %s", okRec.Code, okRec.Body.String())
+	}
+	var resp api.ImageResponse
+	if err := json.Unmarshal(okRec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode ImageResponse: %v", err)
+	}
+	if resp.MimeType != "image/png" || resp.Width == nil || *resp.Width != 2 || resp.Height == nil || *resp.Height != 3 {
+		t.Fatalf("unexpected ImageResponse: %+v", resp)
+	}
+	if len(imgRepo.images) != 1 {
+		t.Fatalf("len(images) = %d, want 1", len(imgRepo.images))
+	}
+	diskPath, err := store.ResolvePath(imgRepo.images[0].StoragePath)
+	if err != nil {
+		t.Fatalf("ResolvePath: %v", err)
+	}
+	diskData, err := os.ReadFile(diskPath)
+	if err != nil || !bytes.Equal(diskData, pngBytes) {
+		t.Fatalf("disk file mismatch err=%v", err)
+	}
+
+	// Corrupted image payload with valid PNG header returns 422
+	corruptRec := doMultipartUpload(t, h, "corrupt.png", []byte("\x89PNG\r\n\x1a\ncorrupted-payload"), cookie)
+	if corruptRec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("corrupt png upload status = %d, want 422", corruptRec.Code)
+	}
+
+	// Unsupported media type returns 415
+	badTypeRec := doMultipartUpload(t, h, "fake.png", []byte("<html>not an image</html>"), cookie)
+	if badTypeRec.Code != http.StatusUnsupportedMediaType {
+		t.Fatalf("non-image upload status = %d, want 415", badTypeRec.Code)
+	}
+
+	// Oversized file returns 413
+	oversized := append(bytes.Clone(pngBytes), make([]byte, maxBytes)...)
+	tooLargeRec := doMultipartUpload(t, h, "huge.png", oversized, cookie)
+	if tooLargeRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized upload status = %d, want 413", tooLargeRec.Code)
+	}
 }
