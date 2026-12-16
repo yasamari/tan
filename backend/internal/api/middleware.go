@@ -6,13 +6,13 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/yasamari/tan/backend/internal/auth"
-	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 )
 
@@ -50,7 +50,10 @@ func GetRequestMeta(ctx context.Context) RequestMeta {
 }
 
 // RequireAuth validates the session cookie and injects the authenticated session into ctx.
-func RequireAuth(api huma.API, authSvc *auth.Service, cookieName string) func(huma.Context, func(huma.Context)) {
+func RequireAuth(api huma.API, authSvc AuthService, cookieName string, logger *slog.Logger) func(huma.Context, func(huma.Context)) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	return func(ctx huma.Context, next func(huma.Context)) {
 		if authSvc == nil {
 			_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "Authentication service unavailable")
@@ -69,7 +72,7 @@ func RequireAuth(api huma.API, authSvc *auth.Service, cookieName string) func(hu
 				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
 				return
 			}
-			slog.Error("failed to verify session", "error", err)
+			logger.Error("failed to verify session", "error", err)
 			_ = huma.WriteErr(api, ctx, http.StatusInternalServerError, "Failed to verify session")
 			return
 		}
@@ -100,45 +103,6 @@ func RequireAdmin(api huma.API) func(huma.Context, func(huma.Context)) {
 	}
 }
 
-func readCookie(rawHeader, name string) string {
-	if rawHeader == "" {
-		return ""
-	}
-	req := &http.Request{Header: http.Header{"Cookie": {rawHeader}}}
-	cookie, err := req.Cookie(name)
-	if err != nil {
-		return ""
-	}
-	return cookie.Value
-}
-
-func buildSessionCookie(cfg config.Config, rawToken string, expiresAt time.Time) *http.Cookie {
-	maxAge := max(int(time.Until(expiresAt).Seconds()), 0)
-	return &http.Cookie{
-		Name:     cfg.CookieName,
-		Value:    rawToken,
-		Path:     "/",
-		Expires:  expiresAt.UTC(),
-		MaxAge:   maxAge,
-		HttpOnly: true,
-		Secure:   cfg.CookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	}
-}
-
-func clearSessionCookie(cfg config.Config) *http.Cookie {
-	return &http.Cookie{
-		Name:     cfg.CookieName,
-		Value:    "",
-		Path:     "/",
-		Expires:  time.Unix(0, 0).UTC(),
-		MaxAge:   -1,
-		HttpOnly: true,
-		Secure:   cfg.CookieSecure,
-		SameSite: http.SameSiteLaxMode,
-	}
-}
-
 func extractClientIP(r *http.Request, trustProxy bool) string {
 	if trustProxy {
 		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
@@ -162,45 +126,52 @@ func extractClientIP(r *http.Request, trustProxy bool) string {
 	return host
 }
 
-func mapAuthError(err error) error {
-	var valErr *auth.ValidationError
-	if errors.As(err, &valErr) {
-		details := make([]error, 0, len(valErr.Fields))
-		for _, f := range valErr.Fields {
-			details = append(details, &huma.ErrorDetail{
-				Location: "body." + f.Field,
-				Message:  f.Message,
-			})
-		}
-		return huma.Error422UnprocessableEntity("Validation failed", details...)
-	}
+func withSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("X-Frame-Options", "DENY")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		next.ServeHTTP(w, r)
+	})
+}
 
-	switch {
-	case errors.Is(err, auth.ErrInvalidCredentials):
-		return huma.Error401Unauthorized("Invalid username or password")
-	case errors.Is(err, auth.ErrInvalidCurrentPassword):
-		return huma.Error422UnprocessableEntity(
-			"Current password is incorrect",
-			&huma.ErrorDetail{
-				Location: "body.current_password",
-				Message:  "Current password is incorrect",
-			},
-		)
-	case errors.Is(err, auth.ErrUsernameTaken):
-		return huma.Error409Conflict(
-			"Username is already taken",
-			&huma.ErrorDetail{
-				Location: "body.username",
-				Message:  "Username is already taken",
-			},
-		)
-	case errors.Is(err, auth.ErrRegistrationDisabled):
-		return huma.Error403Forbidden("User registration is disabled")
-	case errors.Is(err, auth.ErrSessionNotFound):
-		return huma.Error404NotFound("Session not found")
-	case errors.Is(err, auth.ErrUnauthorized):
-		return huma.Error401Unauthorized("Authentication required")
-	default:
-		return huma.Error500InternalServerError("Internal server error")
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(status int) {
+	sr.status = status
+	sr.ResponseWriter.WriteHeader(status)
+}
+
+func withRequestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			logger.Info(
+				"http request",
+				"method", r.Method,
+				"path", r.URL.Path,
+				"status", rec.status,
+				"duration_ms", time.Since(start).Milliseconds(),
+			)
+		})
+	}
+}
+
+func withRecovery(logger *slog.Logger) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			defer func() {
+				if rec := recover(); rec != nil {
+					logger.Error("panic recovered", "panic", rec, "stack", string(debug.Stack()))
+					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				}
+			}()
+			next.ServeHTTP(w, r)
+		})
 	}
 }

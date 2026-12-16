@@ -1,0 +1,165 @@
+package jobs
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+
+	"github.com/google/uuid"
+	"github.com/riverqueue/river"
+	"github.com/riverqueue/river/rivertype"
+)
+
+func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
+	tasks, err := m.loadTaskSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+
+	listRes, err := m.client.JobList(
+		ctx,
+		river.NewJobListParams().
+			First(50).
+			States(rivertype.JobStateDiscarded).
+			OrderBy(river.JobListOrderByFinalizedAt, river.SortOrderDesc),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list failed river jobs: %w", err)
+	}
+
+	imageIDs := make([]uuid.UUID, 0, len(listRes.Jobs))
+	parsedImageIDs := make(map[int64]uuid.UUID, len(listRes.Jobs))
+	for _, row := range listRes.Jobs {
+		if row.Kind == KindGenerateImageVariants && len(row.EncodedArgs) > 0 {
+			var args GenerateImageVariantsArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil && args.ImageID != uuid.Nil {
+				parsedImageIDs[row.ID] = args.ImageID
+				imageIDs = append(imageIDs, args.ImageID)
+			}
+		}
+	}
+
+	filenames := map[uuid.UUID]string{}
+	if m.imageRepo != nil && len(imageIDs) > 0 {
+		filenames, err = m.imageRepo.GetImageFilenamesByIDs(ctx, imageIDs)
+		if err != nil {
+			return nil, fmt.Errorf("resolve failed job filenames: %w", err)
+		}
+	}
+
+	failedJobs := make([]FailedJobItem, 0, len(listRes.Jobs))
+	for _, row := range listRes.Jobs {
+		target := ""
+		if imgID, ok := parsedImageIDs[row.ID]; ok {
+			if name, found := filenames[imgID]; found && name != "" {
+				target = name
+			} else {
+				target = imgID.String()
+			}
+		}
+
+		var errMsg, trace string
+		if len(row.Errors) > 0 {
+			lastErr := row.Errors[len(row.Errors)-1]
+			errMsg = lastErr.Error
+			trace = lastErr.Trace
+		}
+
+		failedAt := row.CreatedAt
+		if row.FinalizedAt != nil {
+			failedAt = *row.FinalizedAt
+		}
+
+		failedJobs = append(failedJobs, FailedJobItem{
+			ID:          row.ID,
+			TaskID:      taskIDForQueue(row.Queue),
+			Target:      target,
+			Error:       errMsg,
+			Trace:       trace,
+			FailedAt:    failedAt,
+			Attempts:    row.Attempt,
+			MaxAttempts: row.MaxAttempts,
+		})
+	}
+
+	return &Overview{
+		Tasks:      tasks,
+		FailedJobs: failedJobs,
+	}, nil
+}
+
+func (m *Manager) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) {
+	queueNames := make([]string, 0, len(registeredTasks))
+	byQueue := make(map[string]*TaskSummary, len(registeredTasks))
+	summaries := make([]TaskSummary, len(registeredTasks))
+	for i, def := range registeredTasks {
+		summaries[i] = TaskSummary{ID: def.id}
+		byQueue[def.queueName] = &summaries[i]
+		queueNames = append(queueNames, def.queueName)
+	}
+
+	rows, err := m.pool.Query(ctx, `
+		SELECT queue, state::text, COUNT(*)
+		FROM river_job
+		WHERE queue = ANY($1)
+		GROUP BY queue, state
+	`, queueNames)
+	if err != nil {
+		return nil, fmt.Errorf("count river jobs by task: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var (
+			queueName string
+			state     string
+			cnt       int64
+		)
+		if err := rows.Scan(&queueName, &state, &cnt); err != nil {
+			return nil, fmt.Errorf("scan task counts: %w", err)
+		}
+		summary, ok := byQueue[queueName]
+		if !ok {
+			continue
+		}
+		switch rivertype.JobState(state) {
+		case rivertype.JobStateRunning:
+			summary.ActiveCount += cnt
+		case rivertype.JobStateAvailable,
+			rivertype.JobStatePending,
+			rivertype.JobStateScheduled,
+			rivertype.JobStateRetryable:
+			summary.WaitingCount += cnt
+		case rivertype.JobStateDiscarded:
+			summary.FailedCount += cnt
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate task counts: %w", err)
+	}
+
+	queueRes, err := m.client.QueueList(ctx, river.NewQueueListParams().First(100))
+	if err != nil {
+		return nil, fmt.Errorf("list river queues: %w", err)
+	}
+	for _, q := range queueRes.Queues {
+		if summary, ok := byQueue[q.Name]; ok {
+			summary.Paused = q.PausedAt != nil
+		}
+	}
+
+	return summaries, nil
+}
+
+func (m *Manager) loadTaskSummary(ctx context.Context, taskID string) (*TaskSummary, error) {
+	summaries, err := m.loadTaskSummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range summaries {
+		if summaries[i].ID == taskID {
+			return &summaries[i], nil
+		}
+	}
+	return nil, ErrUnknownTask
+}

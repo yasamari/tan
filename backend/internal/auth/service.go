@@ -12,94 +12,23 @@ import (
 	"github.com/yasamari/tan/backend/internal/db"
 )
 
-var (
-	ErrInvalidCredentials     = errors.New("invalid username or password")
-	ErrInvalidCurrentPassword = errors.New("current password is incorrect")
-	ErrUsernameTaken          = errors.New("username already taken")
-	ErrRegistrationDisabled   = errors.New("registration is disabled")
-	ErrSessionNotFound        = errors.New("session not found")
-	ErrUnauthorized           = errors.New("authentication required")
-)
-
 const (
 	sessionTouchInterval = 5 * time.Minute
 	maxUserAgentLen      = 512
 	maxIPAddressLen      = 64
 )
 
-// AuthConfig reports public authentication capabilities.
-type AuthConfig struct {
-	RegistrationEnabled bool
-	HasUsers            bool
-}
-
-// RegisterParams carries inputs for registering a user and starting a session.
-type RegisterParams struct {
-	Username  string
-	Password  string
-	UserAgent string
-	IPAddress string
-}
-
-// LoginParams carries inputs for authenticating an existing user.
-type LoginParams struct {
-	Username  string
-	Password  string
-	UserAgent string
-	IPAddress string
-}
-
-// ChangePasswordParams carries inputs for updating the authenticated user's password.
-type ChangePasswordParams struct {
-	UserID              uuid.UUID
-	CurrentSessionID    uuid.UUID
-	CurrentPassword     string
-	NewPassword         string
-	RevokeOtherSessions bool
-}
-
-// AuthResult contains the authenticated user, session metadata, and raw cookie secret.
-type AuthResult struct {
-	User     *db.User
-	Session  *db.Session
-	RawToken string
-}
-
-// AuthenticatedSession binds an active session to its owning user.
-type AuthenticatedSession struct {
-	User    *db.User
-	Session *db.Session
-}
-
-// ChangePasswordResult returns the rotated current session and count of revoked sessions.
-type ChangePasswordResult struct {
-	Session      *db.Session
-	RawToken     string
-	RevokedCount int64
-}
-
-// SessionInfo exposes session metadata without sensitive token digests.
-type SessionInfo struct {
-	ID         uuid.UUID
-	UserAgent  string
-	IPAddress  string
-	CreatedAt  time.Time
-	LastUsedAt time.Time
-	ExpiresAt  time.Time
-	Current    bool
-}
-
 // Service implements user authentication and session management workflows.
 type Service struct {
 	repo              db.AuthRepository
-	hasher            *PasswordHasher
+	hasher            Hasher
 	sessionTTL        time.Duration
 	allowRegistration bool
 	now               func() time.Time
 }
 
 // NewService constructs an authentication Service.
-func NewService(repo db.AuthRepository, hasher *PasswordHasher, sessionTTL time.Duration, allowRegistration bool) *Service {
+func NewService(repo db.AuthRepository, hasher Hasher, sessionTTL time.Duration, allowRegistration bool) *Service {
 	return &Service{
 		repo:              repo,
 		hasher:            hasher,
@@ -326,54 +255,6 @@ func (s *Service) ChangePassword(ctx context.Context, params ChangePasswordParam
 		RawToken:     newRawToken,
 		RevokedCount: revokedCount,
 	}, nil
-}
-
-// ListSessions lists active non-expired sessions for the given user.
-func (s *Service) ListSessions(ctx context.Context, userID, currentSessionID uuid.UUID) ([]SessionInfo, error) {
-	rows, err := s.repo.ListUserSessions(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
-	}
-
-	out := make([]SessionInfo, 0, len(rows))
-	for _, row := range rows {
-		out = append(out, SessionInfo{
-			ID:         row.ID,
-			UserAgent:  row.UserAgent,
-			IPAddress:  row.IPAddress,
-			CreatedAt:  row.CreatedAt,
-			LastUsedAt: row.LastUsedAt,
-			ExpiresAt:  row.ExpiresAt,
-			Current:    row.ID == currentSessionID,
-		})
-	}
-	return out, nil
-}
-
-// RevokeSession deletes a specific session owned by userID.
-func (s *Service) RevokeSession(ctx context.Context, userID, targetSessionID uuid.UUID) error {
-	deleted, err := s.repo.DeleteSession(ctx, targetSessionID, userID)
-	if err != nil {
-		return fmt.Errorf("delete session: %w", err)
-	}
-	if !deleted {
-		return ErrSessionNotFound
-	}
-	return nil
-}
-
-// RevokeOtherSessions deletes all active sessions for userID except currentSessionID.
-func (s *Service) RevokeOtherSessions(ctx context.Context, userID, currentSessionID uuid.UUID) (int64, error) {
-	count, err := s.repo.DeleteOtherSessions(ctx, userID, currentSessionID)
-	if err != nil {
-		return 0, fmt.Errorf("delete other sessions: %w", err)
-	}
-	return count, nil
-}
-
-// CleanupExpiredSessions deletes expired sessions from storage.
-func (s *Service) CleanupExpiredSessions(ctx context.Context) (int64, error) {
-	return s.repo.DeleteExpiredSessions(ctx)
 }
 
 func (s *Service) newSession(ctx context.Context, userID uuid.UUID, userAgent, ipAddress string) (*db.Session, string, error) {

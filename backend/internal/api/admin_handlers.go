@@ -5,83 +5,17 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/yasamari/tan/backend/internal/jobs"
 )
 
-type AdminJobTaskResponse struct {
-	ID           string `json:"id" doc:"Task identifier"`
-	ActiveCount  int64  `json:"active_count" doc:"Number of currently running jobs"`
-	WaitingCount int64  `json:"waiting_count" doc:"Number of queued/waiting jobs"`
-	FailedCount  int64  `json:"failed_count" doc:"Number of failed jobs"`
-	Paused       bool   `json:"paused" doc:"Whether this task is paused"`
-}
-
-type AdminFailedJobResponse struct {
-	ID          int64     `json:"id" doc:"Job ID"`
-	TaskID      string    `json:"task_id" doc:"Task identifier"`
-	Target      string    `json:"target" doc:"Human-readable target (e.g. original filename)"`
-	Error       string    `json:"error" doc:"Latest error message"`
-	Trace       string    `json:"trace,omitempty" doc:"Optional panic stack trace"`
-	FailedAt    time.Time `json:"failed_at" doc:"Timestamp when the job failed"`
-	Attempts    int       `json:"attempts" doc:"Attempts made"`
-	MaxAttempts int       `json:"max_attempts" doc:"Maximum configured attempts"`
-}
-
-type AdminJobsOverviewOutput struct {
-	Body struct {
-		Tasks      []AdminJobTaskResponse   `json:"tasks"`
-		FailedJobs []AdminFailedJobResponse `json:"failed_jobs"`
+func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.Default()
 	}
-}
 
-type AdminTaskPathInput struct {
-	TaskID string `path:"task_id" minLength:"1" maxLength:"64" doc:"Background task identifier"`
-}
-
-type RunAdminTaskInput struct {
-	TaskID string `path:"task_id" minLength:"1" maxLength:"64" doc:"Background task identifier"`
-	Body   struct {
-		Scope string `json:"scope" enum:"missing,all" doc:"Run scope: missing (only ungenerated) or all (regenerate everything)"`
-	}
-}
-
-type RunAdminTaskOutput struct {
-	Body struct {
-		EnqueuedCount int `json:"enqueued_count" doc:"Number of new jobs enqueued"`
-	}
-}
-
-type AdminTaskOutput struct {
-	Body AdminJobTaskResponse
-}
-
-type CancelWaitingAdminTaskOutput struct {
-	Body struct {
-		CancelledCount int `json:"cancelled_count" doc:"Number of waiting jobs cancelled"`
-	}
-}
-
-type RetryFailedAdminTaskOutput struct {
-	Body struct {
-		RetriedCount int `json:"retried_count" doc:"Number of failed jobs re-queued"`
-	}
-}
-
-type ClearFailedAdminTaskOutput struct {
-	Body struct {
-		DeletedCount int `json:"deleted_count" doc:"Number of failed jobs removed"`
-	}
-}
-
-type AdminFailedJobIDInput struct {
-	ID int64 `path:"id" minimum:"1" doc:"Failed job ID"`
-}
-
-func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 	huma.Register(group, huma.Operation{
 		OperationID: "getAdminJobsOverview",
 		Method:      http.MethodGet,
@@ -95,7 +29,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		overview, err := adminSvc.GetOverview(ctx)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 
 		tasks := make([]AdminJobTaskResponse, 0, len(overview.Tasks))
@@ -135,7 +69,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		count, err := adminSvc.RunTask(ctx, input.TaskID, input.Body.Scope)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		out := &RunAdminTaskOutput{}
 		out.Body.EnqueuedCount = count
@@ -155,7 +89,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		task, err := adminSvc.PauseTask(ctx, input.TaskID)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		return &AdminTaskOutput{Body: toAdminJobTaskResponse(*task)}, nil
 	})
@@ -173,7 +107,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		task, err := adminSvc.ResumeTask(ctx, input.TaskID)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		return &AdminTaskOutput{Body: toAdminJobTaskResponse(*task)}, nil
 	})
@@ -191,7 +125,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		count, err := adminSvc.CancelWaitingTask(ctx, input.TaskID)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		out := &CancelWaitingAdminTaskOutput{}
 		out.Body.CancelledCount = count
@@ -211,7 +145,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		count, err := adminSvc.RetryFailedTask(ctx, input.TaskID)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		out := &RetryFailedAdminTaskOutput{}
 		out.Body.RetriedCount = count
@@ -231,7 +165,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 		}
 		count, err := adminSvc.ClearFailedTask(ctx, input.TaskID)
 		if err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		out := &ClearFailedAdminTaskOutput{}
 		out.Body.DeletedCount = count
@@ -251,7 +185,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
 		}
 		if err := adminSvc.RetryFailedJob(ctx, input.ID); err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		return nil, nil
 	})
@@ -269,7 +203,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService) {
 			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
 		}
 		if err := adminSvc.DeleteFailedJob(ctx, input.ID); err != nil {
-			return nil, mapAdminJobError(err)
+			return nil, mapAdminJobError(logger, err)
 		}
 		return nil, nil
 	})
@@ -285,7 +219,7 @@ func toAdminJobTaskResponse(t jobs.TaskSummary) AdminJobTaskResponse {
 	}
 }
 
-func mapAdminJobError(err error) error {
+func mapAdminJobError(logger *slog.Logger, err error) error {
 	switch {
 	case errors.Is(err, jobs.ErrUnknownTask):
 		return huma.Error404NotFound("Task not found")
@@ -299,7 +233,7 @@ func mapAdminJobError(err error) error {
 			&huma.ErrorDetail{Location: "body.scope", Message: "Must be 'missing' or 'all'"},
 		)
 	default:
-		slog.Error("admin job operation failed", "error", err)
+		logger.Error("admin job operation failed", "error", err)
 		return huma.Error500InternalServerError("Admin job operation failed")
 	}
 }

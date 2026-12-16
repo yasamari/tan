@@ -1,6 +1,11 @@
 package config
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -35,34 +40,21 @@ func TestLoadDefaults(t *testing.T) {
 	clearEnv(t)
 
 	cfg, err := Load()
-	if err != nil {
-		t.Fatalf("Load() error = %v", err)
-	}
-	if cfg.EnableFrontend {
-		t.Errorf("EnableFrontend = true, want false when TAN_STATIC_DIR is empty")
-	}
-	if !cfg.EnableAPI {
-		t.Errorf("EnableAPI = false, want true")
-	}
-	if !cfg.EnableImageVariantWorker {
-		t.Errorf("EnableImageVariantWorker = false, want true")
-	}
-	if cfg.ImageVariantWorkerConcurrency != 4 {
-		t.Errorf("ImageVariantWorkerConcurrency = %d, want 4", cfg.ImageVariantWorkerConcurrency)
-	}
-	if !cfg.NeedsHTTP() || !cfg.NeedsDB() || !cfg.NeedsStorage() || !cfg.NeedsVips() {
-		t.Errorf("expected all Needs* helpers true with API+worker enabled")
-	}
+	require.NoError(t, err)
+	assert.False(t, cfg.EnableFrontend)
+	assert.True(t, cfg.EnableAPI)
+	assert.True(t, cfg.EnableImageVariantWorker)
+	assert.Equal(t, 4, cfg.ImageVariantWorkerConcurrency)
+	assert.True(t, cfg.NeedsHTTP())
+	assert.True(t, cfg.NeedsDB())
+	assert.True(t, cfg.NeedsStorage())
+	assert.True(t, cfg.NeedsVips())
 
 	// Setting TAN_STATIC_DIR without explicit TAN_ENABLE_FRONTEND enables frontend by default.
 	t.Setenv("TAN_STATIC_DIR", "/var/lib/www")
 	cfg, err = Load()
-	if err != nil {
-		t.Fatalf("Load() with TAN_STATIC_DIR error = %v", err)
-	}
-	if !cfg.EnableFrontend {
-		t.Errorf("EnableFrontend = false, want true when TAN_STATIC_DIR is set")
-	}
+	require.NoError(t, err)
+	assert.True(t, cfg.EnableFrontend)
 }
 
 func TestLoadFeatureModes(t *testing.T) {
@@ -74,15 +66,11 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 
 		cfg, err := Load()
-		if err != nil {
-			t.Fatalf("Load() error = %v", err)
-		}
-		if !cfg.NeedsHTTP() {
-			t.Errorf("NeedsHTTP() = false, want true")
-		}
-		if cfg.NeedsDB() || cfg.NeedsStorage() || cfg.NeedsVips() {
-			t.Errorf("frontend-only mode should not require DB, storage, or libvips")
-		}
+		require.NoError(t, err)
+		assert.True(t, cfg.NeedsHTTP())
+		assert.False(t, cfg.NeedsDB())
+		assert.False(t, cfg.NeedsStorage())
+		assert.False(t, cfg.NeedsVips())
 	})
 
 	t.Run("api-only", func(t *testing.T) {
@@ -93,15 +81,14 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 
 		cfg, err := Load()
-		if err != nil {
-			t.Fatalf("Load() error = %v", err)
-		}
-		if cfg.EnableFrontend || !cfg.EnableAPI || cfg.EnableImageVariantWorker {
-			t.Errorf("unexpected flags: %+v", cfg)
-		}
-		if !cfg.NeedsHTTP() || !cfg.NeedsDB() || !cfg.NeedsStorage() || !cfg.NeedsVips() {
-			t.Errorf("api-only mode should require HTTP, DB, storage, and libvips")
-		}
+		require.NoError(t, err)
+		assert.False(t, cfg.EnableFrontend)
+		assert.True(t, cfg.EnableAPI)
+		assert.False(t, cfg.EnableImageVariantWorker)
+		assert.True(t, cfg.NeedsHTTP())
+		assert.True(t, cfg.NeedsDB())
+		assert.True(t, cfg.NeedsStorage())
+		assert.True(t, cfg.NeedsVips())
 	})
 
 	t.Run("worker-only", func(t *testing.T) {
@@ -112,18 +99,12 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY", "8")
 
 		cfg, err := Load()
-		if err != nil {
-			t.Fatalf("Load() error = %v", err)
-		}
-		if cfg.NeedsHTTP() {
-			t.Errorf("NeedsHTTP() = true, want false for worker-only")
-		}
-		if !cfg.NeedsDB() || !cfg.NeedsStorage() || !cfg.NeedsVips() {
-			t.Errorf("worker-only mode should require DB, storage, and libvips")
-		}
-		if cfg.ImageVariantWorkerConcurrency != 8 {
-			t.Errorf("ImageVariantWorkerConcurrency = %d, want 8", cfg.ImageVariantWorkerConcurrency)
-		}
+		require.NoError(t, err)
+		assert.False(t, cfg.NeedsHTTP())
+		assert.True(t, cfg.NeedsDB())
+		assert.True(t, cfg.NeedsStorage())
+		assert.True(t, cfg.NeedsVips())
+		assert.Equal(t, 8, cfg.ImageVariantWorkerConcurrency)
 	})
 
 	t.Run("all-disabled fails", func(t *testing.T) {
@@ -132,26 +113,23 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 
-		if _, err := Load(); err == nil {
-			t.Fatal("expected error when all features are disabled")
-		}
+		_, err := Load()
+		require.Error(t, err)
 	})
 
 	t.Run("frontend-without-static-dir fails", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_ENABLE_FRONTEND", "true")
 
-		if _, err := Load(); err == nil {
-			t.Fatal("expected error when TAN_ENABLE_FRONTEND=true without TAN_STATIC_DIR")
-		}
+		_, err := Load()
+		require.Error(t, err)
 	})
 
 	t.Run("invalid-worker-concurrency fails", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY", "0")
 
-		if _, err := Load(); err == nil {
-			t.Fatal("expected error when worker concurrency < 1")
-		}
+		_, err := Load()
+		require.Error(t, err)
 	})
 }

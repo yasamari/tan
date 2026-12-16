@@ -1,0 +1,118 @@
+package api_test
+
+import (
+	"net/http"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/samber/do/v2"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yasamari/tan/backend/internal/api"
+	"github.com/yasamari/tan/backend/internal/config"
+)
+
+func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
+	staticDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>tan</title>"), 0o644))
+	require.NoError(t, os.MkdirAll(filepath.Join(staticDir, "_app", "immutable"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "_app", "immutable", "app.js"), []byte("console.log('tan')"), 0o644))
+
+	harness := setupTestRouter(t, config.Config{
+		AllowRegistration: true,
+		StaticDir:         staticDir,
+		EnableAPI:         true,
+		EnableFrontend:    true,
+	}, func(inj do.Injector) {
+		do.OverrideValue(inj, api.NewRateLimiter(0.01, 2))
+	})
+	h := harness.Router.Handler
+
+	// First two login attempts allowed (401 invalid credentials), third hits 429
+	for i := range 2 {
+		rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
+			"username": "nobody",
+			"password": "wrong-password",
+		})
+		require.Equal(t, http.StatusUnauthorized, rec.Code, "attempt %d", i+1)
+	}
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"username": "nobody",
+		"password": "wrong-password",
+	})
+	require.Equal(t, http.StatusTooManyRequests, rec.Code)
+	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
+
+	// SPA route fallback serves index.html
+	spaRec := doJSON(t, h, http.MethodGet, "/settings", nil)
+	assert.Equal(t, http.StatusOK, spaRec.Code)
+	assert.Contains(t, spaRec.Body.String(), "<title>tan</title>")
+
+	// Immutable asset sets immutable cache header
+	assetRec := doJSON(t, h, http.MethodGet, "/_app/immutable/app.js", nil)
+	assert.Equal(t, http.StatusOK, assetRec.Code)
+	assert.Contains(t, assetRec.Header().Get("Cache-Control"), "immutable")
+
+	// Unknown /api/* route returns 404 JSON instead of SPA HTML
+	api404 := doJSON(t, h, http.MethodGet, "/api/v1/does-not-exist", nil)
+	assert.Equal(t, http.StatusNotFound, api404.Code)
+	assert.Contains(t, api404.Header().Get("Content-Type"), "problem+json")
+}
+
+func TestAPI_OpenAPIDowngradeNoDB(t *testing.T) {
+	cfg := config.Config{
+		ListenAddr:     "127.0.0.1:8080",
+		CookieName:     "tan_session",
+		SessionTTL:     24 * time.Hour,
+		StorageDir:     "./.data/storage",
+		MaxUploadBytes: 50 * 1024 * 1024,
+		EnableAPI:      true,
+	}
+	router, err := api.NewRouter(cfg, api.RouterDeps{})
+	require.NoError(t, err)
+
+	yamlBytes, err := router.API.OpenAPI().DowngradeYAML()
+	require.NoError(t, err)
+	assert.Contains(t, string(yamlBytes), "openapi: 3.0.3")
+}
+
+func TestAPI_FeatureModes(t *testing.T) {
+	staticDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>tan-frontend-only</title>"), 0o644))
+
+	t.Run("frontend-only serves SPA and 404s API", func(t *testing.T) {
+		harness := setupTestRouter(t, config.Config{
+			StaticDir:      staticDir,
+			EnableFrontend: true,
+			EnableAPI:      false,
+		})
+		require.Nil(t, harness.Router.API)
+		h := harness.Router.Handler
+
+		spaRec := doJSON(t, h, http.MethodGet, "/admin/jobs", nil)
+		assert.Equal(t, http.StatusOK, spaRec.Code)
+		assert.Contains(t, spaRec.Body.String(), "tan-frontend-only")
+
+		apiRec := doJSON(t, h, http.MethodGet, "/api/v1/health", nil)
+		assert.Equal(t, http.StatusNotFound, apiRec.Code)
+	})
+
+	t.Run("api-only serves API and omits SPA", func(t *testing.T) {
+		harness := setupTestRouter(t, config.Config{
+			StaticDir:      staticDir,
+			EnableFrontend: false,
+			EnableAPI:      true,
+		})
+		require.NotNil(t, harness.Router.API)
+		h := harness.Router.Handler
+
+		healthRec := doJSON(t, h, http.MethodGet, "/api/v1/health", nil)
+		assert.Equal(t, http.StatusOK, healthRec.Code)
+
+		rootRec := doJSON(t, h, http.MethodGet, "/", nil)
+		assert.Equal(t, http.StatusNotFound, rootRec.Code)
+	})
+}

@@ -32,7 +32,7 @@ type UploadParams struct {
 // Service coordinates saving uploaded media files and persisting metadata.
 type Service struct {
 	repo           db.ImageRepository
-	store          *storage.LocalStorage
+	store          storage.Store
 	maxUploadBytes int64
 	enqueuer       VariantJobEnqueuer
 }
@@ -40,7 +40,7 @@ type Service struct {
 // NewService constructs a media Service.
 func NewService(
 	repo db.ImageRepository,
-	store *storage.LocalStorage,
+	store storage.Store,
 	maxUploadBytes int64,
 	enqueuer VariantJobEnqueuer,
 ) *Service {

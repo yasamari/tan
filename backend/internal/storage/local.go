@@ -17,31 +17,21 @@ import (
 	"github.com/yasamari/tan/backend/internal/imaging"
 )
 
-var (
-	ErrEmptyFile            = errors.New("uploaded file is empty")
-	ErrFileTooLarge         = errors.New("uploaded file exceeds maximum allowed size")
-	ErrUnsupportedMediaType = errors.New("unsupported image media type")
-	ErrInvalidImage         = imaging.ErrInvalidImage
-	ErrInvalidStoragePath   = errors.New("invalid storage path")
-)
-
-// StoredFile describes an original image saved to local storage.
-type StoredFile struct {
-	RelativePath string
-	MimeType     string
-	SizeBytes    int64
-	SHA256       string
-	Width        *int
-	Height       *int
-}
+var _ Store = (*LocalStorage)(nil)
 
 // LocalStorage saves and deletes original uploaded image files under a configured base directory.
 type LocalStorage struct {
-	baseDir string
+	baseDir   string
+	processor imaging.Processor
 }
 
-// NewLocalStorage initializes local file storage under baseDir, creating directories if needed.
+// NewLocalStorage initializes local file storage under baseDir using the default libvips processor.
 func NewLocalStorage(baseDir string) (*LocalStorage, error) {
+	return NewLocalStorageWithProcessor(baseDir, nil)
+}
+
+// NewLocalStorageWithProcessor initializes local file storage under baseDir with the provided processor.
+func NewLocalStorageWithProcessor(baseDir string, processor imaging.Processor) (*LocalStorage, error) {
 	trimmed := strings.TrimSpace(baseDir)
 	if trimmed == "" {
 		return nil, errors.New("storage base directory must not be empty")
@@ -56,7 +46,13 @@ func NewLocalStorage(baseDir string) (*LocalStorage, error) {
 	if err := os.MkdirAll(filepath.Join(absDir, "variants", ".tmp"), 0o750); err != nil {
 		return nil, fmt.Errorf("create variants directory: %w", err)
 	}
-	return &LocalStorage{baseDir: absDir}, nil
+	if processor == nil {
+		processor = imaging.NewVipsProcessor(nil)
+	}
+	return &LocalStorage{
+		baseDir:   absDir,
+		processor: processor,
+	}, nil
 }
 
 // BaseDir returns the resolved absolute storage base directory.
@@ -128,7 +124,7 @@ func (s *LocalStorage) SaveOriginal(id uuid.UUID, r io.Reader, maxBytes int64) (
 	}
 	tmpFile = nil
 
-	meta, err := imaging.InspectFile(tmpPath)
+	meta, err := s.processor.InspectFile(tmpPath)
 	if err != nil {
 		return nil, err
 	}

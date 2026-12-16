@@ -10,7 +10,7 @@
         inherit version;
         src = ../backend;
         subPackages = [ "cmd/tan" ];
-        vendorHash = "sha256-/bqo0SQVnS8R2epranFeqKizSsJeQ+SMsc3Zwmy4GyA=";
+        vendorHash = "sha256-eUPgVWXwA2dLiqKL/iiBt8L/QvF9KoCUXNlgNHsTtS8=";
 
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.vips ];

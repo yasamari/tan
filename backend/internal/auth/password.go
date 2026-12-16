@@ -29,6 +29,8 @@ type PasswordHasher struct {
 	dummyHash   string
 }
 
+var _ Hasher = (*PasswordHasher)(nil)
+
 // NewPasswordHasher constructs a PasswordHasher with OWASP Argon2id parameters.
 func NewPasswordHasher() (*PasswordHasher, error) {
 	h := &PasswordHasher{

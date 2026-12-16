@@ -12,12 +12,6 @@ import (
 	"github.com/uptrace/bun"
 )
 
-var (
-	ErrNotFound             = errors.New("record not found")
-	ErrUsernameTaken        = errors.New("username already taken")
-	ErrRegistrationDisabled = errors.New("registration is disabled")
-)
-
 const bootstrapLockID int64 = 74616e01
 
 // AuthRepository abstracts persistence operations for users and sessions.

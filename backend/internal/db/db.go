@@ -12,12 +12,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/samber/do/v2"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
-	"github.com/uptrace/bun/migrate"
 
 	"github.com/yasamari/tan/backend/internal/config"
-	"github.com/yasamari/tan/backend/internal/db/migrations"
+)
+
+var (
+	_ do.HealthcheckerWithContext = (*Handle)(nil)
+	_ do.ShutdownerWithError      = (*Handle)(nil)
 )
 
 // Handle owns both the native pgxpool.Pool (used by River and pgx transactions)
@@ -26,6 +30,16 @@ type Handle struct {
 	Bun   *bun.DB
 	Pool  *pgxpool.Pool
 	sqlDB *sql.DB
+}
+
+// HealthCheck implements do.HealthcheckerWithContext.
+func (h *Handle) HealthCheck(ctx context.Context) error {
+	return h.Ping(ctx)
+}
+
+// Shutdown implements do.ShutdownerWithError.
+func (h *Handle) Shutdown() error {
+	return h.Close()
 }
 
 // Ping verifies connectivity on both the pgx pool and Bun database handle.
@@ -123,66 +137,4 @@ func buildPoolConfig(cfg config.Config) (*pgxpool.Config, error) {
 	poolCfg.MinConns = 1
 	poolCfg.MaxConnLifetime = 30 * time.Minute
 	return poolCfg, nil
-}
-
-// Migrate initializes the migration table, acquires a lock, and runs pending migrations.
-func Migrate(ctx context.Context, db *bun.DB) (*migrate.MigrationGroup, error) {
-	migrator, err := newMigrator(db)
-	if err != nil {
-		return nil, err
-	}
-	if err := migrator.Init(ctx); err != nil {
-		return nil, fmt.Errorf("init migrator: %w", err)
-	}
-	if err := migrator.Lock(ctx); err != nil {
-		return nil, fmt.Errorf("lock migrations: %w", err)
-	}
-	defer func() { _ = migrator.Unlock(ctx) }()
-
-	group, err := migrator.Migrate(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("run migrations: %w", err)
-	}
-	return group, nil
-}
-
-// Rollback rolls back the latest applied migration group.
-func Rollback(ctx context.Context, db *bun.DB) (*migrate.MigrationGroup, error) {
-	migrator, err := newMigrator(db)
-	if err != nil {
-		return nil, err
-	}
-	if err := migrator.Init(ctx); err != nil {
-		return nil, fmt.Errorf("init migrator: %w", err)
-	}
-	if err := migrator.Lock(ctx); err != nil {
-		return nil, fmt.Errorf("lock migrations: %w", err)
-	}
-	defer func() { _ = migrator.Unlock(ctx) }()
-
-	group, err := migrator.Rollback(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("rollback migrations: %w", err)
-	}
-	return group, nil
-}
-
-// MigrationStatus returns applied and unapplied migrations.
-func MigrationStatus(ctx context.Context, db *bun.DB) (migrate.MigrationSlice, error) {
-	migrator, err := newMigrator(db)
-	if err != nil {
-		return nil, err
-	}
-	if err := migrator.Init(ctx); err != nil {
-		return nil, fmt.Errorf("init migrator: %w", err)
-	}
-	return migrator.MigrationsWithStatus(ctx)
-}
-
-func newMigrator(db *bun.DB) (*migrate.Migrator, error) {
-	m, err := migrations.New()
-	if err != nil {
-		return nil, fmt.Errorf("discover migrations: %w", err)
-	}
-	return migrate.NewMigrator(db, m), nil
 }

@@ -12,11 +12,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
-	"github.com/yasamari/tan/backend/internal/storage"
 )
+
+var _ do.ShutdownerWithContextAndError = (*Manager)(nil)
 
 // Manager owns the RiverQueue client lifecycle, job enqueueing, and admin inspection operations.
 type Manager struct {
@@ -38,7 +40,7 @@ func NewManager(
 	cfg config.Config,
 	pool *pgxpool.Pool,
 	imageRepo db.ImageRepository,
-	store *storage.LocalStorage,
+	variantWorker *GenerateImageVariantsWorker,
 	logger *slog.Logger,
 ) (*Manager, error) {
 	if pool == nil {
@@ -52,9 +54,9 @@ func NewManager(
 		Logger: logger,
 	}
 
-	if imageRepo != nil && store != nil {
+	if variantWorker != nil {
 		workers := river.NewWorkers()
-		river.AddWorker(workers, NewGenerateImageVariantsWorker(imageRepo, store, logger))
+		river.AddWorker(workers, variantWorker)
 		riverCfg.Workers = workers
 	} else {
 		riverCfg.SkipUnknownJobCheck = true
@@ -79,6 +81,11 @@ func NewManager(
 		logger:        logger,
 		workerEnabled: cfg.EnableImageVariantWorker,
 	}, nil
+}
+
+// Shutdown implements do.ShutdownerWithContextAndError.
+func (m *Manager) Shutdown(ctx context.Context) error {
+	return m.Stop(ctx)
 }
 
 // Start launches background queue processing when the image variant worker feature is enabled.

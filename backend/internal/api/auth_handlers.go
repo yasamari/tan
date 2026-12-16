@@ -2,34 +2,16 @@ package api
 
 import (
 	"context"
-	"log/slog"
+	"errors"
 	"net/http"
-	"runtime/debug"
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humago"
-	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
-	"github.com/yasamari/tan/backend/internal/jobs"
-	"github.com/yasamari/tan/backend/internal/media"
 )
-
-// Pinger checks backend dependencies (such as PostgreSQL) for readiness.
-type Pinger interface {
-	Ping(ctx context.Context) error
-}
-
-// RouterOptions configures optional overrides for testing and customization.
-type RouterOptions struct {
-	AuthRateLimiter *RateLimiter
-	Logger          *slog.Logger
-	MediaService    *media.Service
-	AdminJobService jobs.AdminService
-}
 
 // UserResponse represents the authenticated user payload returned to clients.
 type UserResponse struct {
@@ -48,12 +30,6 @@ type SessionResponse struct {
 	LastUsedAt time.Time `json:"last_used_at" doc:"Last activity timestamp"`
 	ExpiresAt  time.Time `json:"expires_at" doc:"Session expiration timestamp"`
 	Current    bool      `json:"current" doc:"Whether this session is the caller's current session"`
-}
-
-type HealthOutput struct {
-	Body struct {
-		Status string `json:"status" example:"ok" doc:"Service status"`
-	}
 }
 
 type AuthConfigOutput struct {
@@ -112,138 +88,7 @@ type ChangePasswordOutput struct {
 	}
 }
 
-type ListSessionsOutput struct {
-	Body struct {
-		Sessions []SessionResponse `json:"sessions"`
-	}
-}
-
-type RevokeSessionInput struct {
-	ID string `path:"id" format:"uuid" doc:"Target session ID"`
-}
-
-type RevokeSessionOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"Cleared session cookie when revoking the current session"`
-}
-
-type RevokeOtherSessionsOutput struct {
-	Body struct {
-		RevokedCount int64 `json:"revoked_count" doc:"Number of other sessions revoked"`
-	}
-}
-
-// NewRouter constructs the HTTP handler and Huma v2 API instance.
-// authSvc and pinger may be nil when building the router strictly to export the OpenAPI schema.
-func NewRouter(cfg config.Config, authSvc *auth.Service, pinger Pinger, opts ...RouterOptions) (http.Handler, huma.API, error) {
-	var opt RouterOptions
-	if len(opts) > 0 {
-		opt = opts[0]
-	}
-	if opt.Logger == nil {
-		opt.Logger = slog.Default()
-	}
-	if opt.AuthRateLimiter == nil {
-		// 15 burst attempts, replenishing 1 every 4 seconds per client IP.
-		opt.AuthRateLimiter = NewRateLimiter(0.25, 15)
-	}
-
-	mux := http.NewServeMux()
-	var api huma.API
-
-	if cfg.EnableAPI {
-		humaCfg := huma.DefaultConfig("tan API", "0.1.0")
-		humaCfg.Info.Description = "Self-hosted anime image library API"
-		humaCfg.OpenAPIPath = "/api/openapi"
-		humaCfg.DocsPath = "/api/docs"
-		humaCfg.SchemasPath = "/api/schemas"
-		humaCfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-			"sessionCookie": {
-				Type: "apiKey",
-				In:   "cookie",
-				Name: cfg.CookieName,
-			},
-		}
-
-		api = humago.New(mux, humaCfg)
-
-		public := huma.NewGroup(api, "/api/v1")
-		authed := huma.NewGroup(api, "/api/v1")
-		authed.UseSimpleModifier(func(op *huma.Operation) {
-			op.Security = []map[string][]string{{"sessionCookie": {}}}
-		})
-		authed.UseMiddleware(RequireAuth(api, authSvc, cfg.CookieName))
-
-		admin := huma.NewGroup(api, "/api/v1/admin")
-		admin.UseSimpleModifier(func(op *huma.Operation) {
-			op.Security = []map[string][]string{{"sessionCookie": {}}}
-		})
-		admin.UseMiddleware(RequireAuth(api, authSvc, cfg.CookieName))
-		admin.UseMiddleware(RequireAdmin(api))
-
-		registerPublicRoutes(cfg, public, authSvc, pinger)
-		registerProtectedRoutes(cfg, authed, authSvc)
-		registerMediaRoutes(cfg, authed, opt.MediaService)
-		registerAdminRoutes(admin, opt.AdminJobService)
-	}
-
-	if cfg.EnableFrontend && cfg.StaticDir != "" {
-		mux.Handle("/", newSPAHandler(cfg.StaticDir))
-	} else {
-		mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-			writeProblemNotFound(w)
-		})
-	}
-
-	cop := http.NewCrossOriginProtection()
-	for _, origin := range cfg.TrustedOrigins {
-		if err := cop.AddTrustedOrigin(origin); err != nil {
-			return nil, nil, err
-		}
-	}
-
-	rateLimitMiddleware := opt.AuthRateLimiter.Middleware(func(r *http.Request) bool {
-		if r.Method != http.MethodPost {
-			return false
-		}
-		return r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/register"
-	})
-
-	handler := withRecovery(opt.Logger)(
-		withRequestLogging(opt.Logger)(
-			withSecurityHeaders(
-				WithRequestMeta(cfg.TrustProxy)(
-					cop.Handler(
-						rateLimitMiddleware(mux),
-					),
-				),
-			),
-		),
-	)
-
-	return handler, api, nil
-}
-
-func registerPublicRoutes(cfg config.Config, group *huma.Group, authSvc *auth.Service, pinger Pinger) {
-	huma.Register(group, huma.Operation{
-		OperationID: "getHealth",
-		Method:      http.MethodGet,
-		Path:        "/health",
-		Summary:     "Health check",
-		Description: "Checks server and PostgreSQL readiness.",
-		Tags:        []string{"System"},
-	}, func(ctx context.Context, _ *struct{}) (*HealthOutput, error) {
-		if pinger != nil {
-			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if err := pinger.Ping(pingCtx); err != nil {
-				return nil, huma.Error503ServiceUnavailable("Database unavailable")
-			}
-		}
-		out := &HealthOutput{}
-		out.Body.Status = "ok"
-		return out, nil
-	})
-
+func registerPublicAuthRoutes(cfg config.Config, group *huma.Group, authSvc AuthService) {
 	huma.Register(group, huma.Operation{
 		OperationID: "getAuthConfig",
 		Method:      http.MethodGet,
@@ -325,7 +170,7 @@ func registerPublicRoutes(cfg config.Config, group *huma.Group, authSvc *auth.Se
 	})
 }
 
-func registerProtectedRoutes(cfg config.Config, group *huma.Group, authSvc *auth.Service) {
+func registerProtectedAuthRoutes(cfg config.Config, group *huma.Group, authSvc AuthService) {
 	huma.Register(group, huma.Operation{
 		OperationID:   "logout",
 		Method:        http.MethodPost,
@@ -399,94 +244,6 @@ func registerProtectedRoutes(cfg config.Config, group *huma.Group, authSvc *auth
 		out.Body.RevokedSessions = res.RevokedCount
 		return out, nil
 	})
-
-	huma.Register(group, huma.Operation{
-		OperationID: "listSessions",
-		Method:      http.MethodGet,
-		Path:        "/auth/sessions",
-		Summary:     "List active sessions",
-		Description: "Lists all non-expired sessions belonging to the authenticated user.",
-		Tags:        []string{"Sessions"},
-	}, func(ctx context.Context, _ *struct{}) (*ListSessionsOutput, error) {
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
-		sessions, err := authSvc.ListSessions(ctx, authCtx.User.ID, authCtx.Session.ID)
-		if err != nil {
-			return nil, mapAuthError(err)
-		}
-
-		items := make([]SessionResponse, 0, len(sessions))
-		for _, s := range sessions {
-			items = append(items, SessionResponse{
-				ID:         s.ID.String(),
-				UserAgent:  s.UserAgent,
-				IPAddress:  s.IPAddress,
-				CreatedAt:  s.CreatedAt,
-				LastUsedAt: s.LastUsedAt,
-				ExpiresAt:  s.ExpiresAt,
-				Current:    s.Current,
-			})
-		}
-
-		out := &ListSessionsOutput{}
-		out.Body.Sessions = items
-		return out, nil
-	})
-
-	huma.Register(group, huma.Operation{
-		OperationID:   "revokeSession",
-		Method:        http.MethodDelete,
-		Path:          "/auth/sessions/{id}",
-		Summary:       "Revoke session",
-		Description:   "Revokes a specific active session owned by the authenticated user.",
-		Tags:          []string{"Sessions"},
-		DefaultStatus: http.StatusNoContent,
-	}, func(ctx context.Context, input *RevokeSessionInput) (*RevokeSessionOutput, error) {
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
-		targetID, err := uuid.Parse(input.ID)
-		if err != nil {
-			return nil, huma.Error422UnprocessableEntity(
-				"Invalid session ID",
-				&huma.ErrorDetail{Location: "path.id", Message: "Must be a valid UUID"},
-			)
-		}
-
-		if err := authSvc.RevokeSession(ctx, authCtx.User.ID, targetID); err != nil {
-			return nil, mapAuthError(err)
-		}
-
-		out := &RevokeSessionOutput{}
-		if targetID == authCtx.Session.ID {
-			out.SetCookie = clearSessionCookie(cfg).String()
-		}
-		return out, nil
-	})
-
-	huma.Register(group, huma.Operation{
-		OperationID: "revokeOtherSessions",
-		Method:      http.MethodDelete,
-		Path:        "/auth/sessions",
-		Summary:     "Revoke other sessions",
-		Description: "Revokes all active sessions for the current user except the current session.",
-		Tags:        []string{"Sessions"},
-	}, func(ctx context.Context, _ *struct{}) (*RevokeOtherSessionsOutput, error) {
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
-		count, err := authSvc.RevokeOtherSessions(ctx, authCtx.User.ID, authCtx.Session.ID)
-		if err != nil {
-			return nil, mapAuthError(err)
-		}
-		out := &RevokeOtherSessionsOutput{}
-		out.Body.RevokedCount = count
-		return out, nil
-	})
 }
 
 func toUserResponse(u *db.User) UserResponse {
@@ -510,52 +267,45 @@ func toSessionResponse(s *db.Session, current bool) SessionResponse {
 	}
 }
 
-func withSecurityHeaders(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
-		next.ServeHTTP(w, r)
-	})
-}
-
-type statusRecorder struct {
-	http.ResponseWriter
-	status int
-}
-
-func (sr *statusRecorder) WriteHeader(status int) {
-	sr.status = status
-	sr.ResponseWriter.WriteHeader(status)
-}
-
-func withRequestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			start := time.Now()
-			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
-			next.ServeHTTP(rec, r)
-			logger.Info(
-				"http request",
-				"method", r.Method,
-				"path", r.URL.Path,
-				"status", rec.status,
-				"duration_ms", time.Since(start).Milliseconds(),
-			)
-		})
+func mapAuthError(err error) error {
+	var valErr *auth.ValidationError
+	if errors.As(err, &valErr) {
+		details := make([]error, 0, len(valErr.Fields))
+		for _, f := range valErr.Fields {
+			details = append(details, &huma.ErrorDetail{
+				Location: "body." + f.Field,
+				Message:  f.Message,
+			})
+		}
+		return huma.Error422UnprocessableEntity("Validation failed", details...)
 	}
-}
 
-func withRecovery(logger *slog.Logger) func(http.Handler) http.Handler {
-	return func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			defer func() {
-				if rec := recover(); rec != nil {
-					logger.Error("panic recovered", "panic", rec, "stack", string(debug.Stack()))
-					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
-				}
-			}()
-			next.ServeHTTP(w, r)
-		})
+	switch {
+	case errors.Is(err, auth.ErrInvalidCredentials):
+		return huma.Error401Unauthorized("Invalid username or password")
+	case errors.Is(err, auth.ErrInvalidCurrentPassword):
+		return huma.Error422UnprocessableEntity(
+			"Current password is incorrect",
+			&huma.ErrorDetail{
+				Location: "body.current_password",
+				Message:  "Current password is incorrect",
+			},
+		)
+	case errors.Is(err, auth.ErrUsernameTaken):
+		return huma.Error409Conflict(
+			"Username is already taken",
+			&huma.ErrorDetail{
+				Location: "body.username",
+				Message:  "Username is already taken",
+			},
+		)
+	case errors.Is(err, auth.ErrRegistrationDisabled):
+		return huma.Error403Forbidden("User registration is disabled")
+	case errors.Is(err, auth.ErrSessionNotFound):
+		return huma.Error404NotFound("Session not found")
+	case errors.Is(err, auth.ErrUnauthorized):
+		return huma.Error401Unauthorized("Authentication required")
+	default:
+		return huma.Error500InternalServerError("Internal server error")
 	}
 }

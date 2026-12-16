@@ -36,7 +36,11 @@ type UploadImageOutput struct {
 	Body ImageResponse
 }
 
-func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc *media.Service) {
+func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc MediaService, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
 	maxBodyBytes := cfg.MaxUploadBytes
 	if maxBodyBytes <= 0 {
 		maxBodyBytes = 50 * 1024 * 1024
@@ -77,7 +81,7 @@ func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc *media.S
 			Reader:           data.File,
 		})
 		if err != nil {
-			return nil, mapMediaError(err)
+			return nil, mapMediaError(logger, err)
 		}
 
 		return &UploadImageOutput{
@@ -95,7 +99,7 @@ func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc *media.S
 	})
 }
 
-func mapMediaError(err error) error {
+func mapMediaError(logger *slog.Logger, err error) error {
 	switch {
 	case errors.Is(err, storage.ErrEmptyFile):
 		return huma.Error422UnprocessableEntity(
@@ -118,7 +122,7 @@ func mapMediaError(err error) error {
 			"Uploaded file exceeds maximum allowed size",
 		)
 	default:
-		slog.Error("failed to upload image", "error", err)
+		logger.Error("failed to upload image", "error", err)
 		return huma.Error500InternalServerError("Failed to store uploaded image")
 	}
 }

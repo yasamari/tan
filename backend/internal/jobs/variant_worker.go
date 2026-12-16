@@ -52,24 +52,30 @@ func (GenerateImageVariantsArgs) InsertOpts() river.InsertOpts {
 // GenerateImageVariantsWorker produces WebP thumbnail and preview variants for uploaded images.
 type GenerateImageVariantsWorker struct {
 	river.WorkerDefaults[GenerateImageVariantsArgs]
-	repo   db.ImageRepository
-	store  *storage.LocalStorage
-	logger *slog.Logger
+	repo      db.ImageRepository
+	store     storage.Store
+	processor imaging.Processor
+	logger    *slog.Logger
 }
 
 // NewGenerateImageVariantsWorker constructs a GenerateImageVariantsWorker.
 func NewGenerateImageVariantsWorker(
 	repo db.ImageRepository,
-	store *storage.LocalStorage,
+	store storage.Store,
+	processor imaging.Processor,
 	logger *slog.Logger,
 ) *GenerateImageVariantsWorker {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	if processor == nil {
+		processor = imaging.NewVipsProcessor(logger)
+	}
 	return &GenerateImageVariantsWorker{
-		repo:   repo,
-		store:  store,
-		logger: logger,
+		repo:      repo,
+		store:     store,
+		processor: processor,
+		logger:    logger,
 	}
 }
 
@@ -103,7 +109,7 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		var meta *imaging.Metadata
 		relPath, sizeBytes, err := w.store.SaveVariant(spec.Kind, img.SHA256, img.ID, ".webp", func(tmpPath string) error {
 			var genErr error
-			meta, genErr = imaging.GenerateWebPVariant(srcPath, tmpPath, spec)
+			meta, genErr = w.processor.GenerateWebPVariant(srcPath, tmpPath, spec)
 			return genErr
 		})
 		if err != nil {

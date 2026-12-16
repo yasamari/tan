@@ -3,46 +3,35 @@ package auth
 import (
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPasswordHasher_HashAndVerify(t *testing.T) {
 	hasher, err := NewPasswordHasher()
-	if err != nil {
-		t.Fatalf("NewPasswordHasher() error = %v", err)
-	}
+	require.NoError(t, err)
 
 	hash1, err := hasher.Hash("secret-anime-password")
-	if err != nil {
-		t.Fatalf("Hash() error = %v", err)
-	}
-	if !strings.HasPrefix(hash1, "$argon2id$v=19$m=65536,t=3,p=4$") {
-		t.Fatalf("unexpected PHC hash format: %q", hash1)
-	}
+	require.NoError(t, err)
+	assert.True(t, strings.HasPrefix(hash1, "$argon2id$v=19$m=65536,t=3,p=4$"), "unexpected PHC hash format: %q", hash1)
 
 	hash2, err := hasher.Hash("secret-anime-password")
-	if err != nil {
-		t.Fatalf("second Hash() error = %v", err)
-	}
-	if hash1 == hash2 {
-		t.Fatalf("expected unique salts for identical passwords")
-	}
+	require.NoError(t, err)
+	assert.NotEqual(t, hash1, hash2, "expected unique salts for identical passwords")
 
 	ok, err := hasher.Verify("secret-anime-password", hash1)
-	if err != nil || !ok {
-		t.Fatalf("Verify(correct) = (%v, %v), want (true, nil)", ok, err)
-	}
+	require.NoError(t, err)
+	assert.True(t, ok)
 
 	ok, err = hasher.Verify("wrong-password", hash1)
-	if err != nil || ok {
-		t.Fatalf("Verify(wrong) = (%v, %v), want (false, nil)", ok, err)
-	}
+	require.NoError(t, err)
+	assert.False(t, ok)
 }
 
 func TestPasswordHasher_MalformedHash(t *testing.T) {
 	hasher, err := NewPasswordHasher()
-	if err != nil {
-		t.Fatalf("NewPasswordHasher() error = %v", err)
-	}
+	require.NoError(t, err)
 
 	cases := []string{
 		"",
@@ -55,8 +44,7 @@ func TestPasswordHasher_MalformedHash(t *testing.T) {
 
 	for _, tc := range cases {
 		ok, err := hasher.Verify("password", tc)
-		if ok || err == nil {
-			t.Errorf("Verify(%q) = (%v, %v), want (false, non-nil error)", tc, ok, err)
-		}
+		assert.False(t, ok, "Verify(%q)", tc)
+		assert.Error(t, err, "Verify(%q)", tc)
 	}
 }
