@@ -65,6 +65,8 @@ func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		registerProtectedAuthRoutes(cfg, authed, deps.AuthService)
 		registerSessionRoutes(cfg, authed, deps.AuthService)
 		registerMediaRoutes(cfg, authed, deps.MediaService, deps.Logger)
+		registerImageRoutes(authed, deps.MediaService, deps.Logger)
+		registerTagRoutes(authed, deps.MediaService, deps.Logger)
 		registerAdminRoutes(admin, deps.AdminJobService, deps.Logger)
 	}
 

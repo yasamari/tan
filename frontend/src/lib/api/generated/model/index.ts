@@ -6,6 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './addImageTagInputBody.ts';
+export * from './addImageTagInputBodyCategory.ts';
 export * from './adminFailedJobResponse.ts';
 export * from './adminJobsOverviewOutputBody.ts';
 export * from './adminJobTaskResponse.ts';
@@ -18,9 +20,27 @@ export * from './changePasswordOutputBody.ts';
 export * from './clearFailedAdminTaskOutputBody.ts';
 export * from './errorDetail.ts';
 export * from './errorModel.ts';
+export * from './getImageFileParams.ts';
+export * from './getImageFileVariant.ts';
 export * from './healthOutputBody.ts';
+export * from './imageDetailResponse.ts';
 export * from './imageResponse.ts';
+export * from './imageSummaryResponse.ts';
+export * from './imageTagResponse.ts';
+export * from './imageTagsOutputBody.ts';
+export * from './imageVariantResponse.ts';
+export * from './listImagesOutputBody.ts';
+export * from './listImagesParams.ts';
+export * from './listImagesSort.ts';
+export * from './listImagesTagged.ts';
 export * from './listSessionsOutputBody.ts';
+export * from './listSimilarImagesOutputBody.ts';
+export * from './listSimilarImagesParams.ts';
+export * from './listTagsCategory.ts';
+export * from './listTagsOutputBody.ts';
+export * from './listTagsOutputBodyCategoryCounts.ts';
+export * from './listTagsParams.ts';
+export * from './listTagsSort.ts';
 export * from './loginInputBody.ts';
 export * from './meOutputBody.ts';
 export * from './registerInputBody.ts';
@@ -30,6 +50,11 @@ export * from './runAdminTaskInputBody.ts';
 export * from './runAdminTaskInputBodyScope.ts';
 export * from './runAdminTaskOutputBody.ts';
 export * from './sessionResponse.ts';
+export * from './similarImageResponse.ts';
+export * from './tagResponse.ts';
+export * from './tagSummaryResponse.ts';
+export * from './updateTagInputBody.ts';
+export * from './updateTagInputBodyCategory.ts';
 export * from './uploadImageBody.ts';
 export * from './userResponse.ts';
 export * from './userResponseRole.ts';

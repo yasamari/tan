@@ -30,6 +30,7 @@ type testHarness struct {
 	Router    *api.Router
 	AuthRepo  *testutil.MemoryAuthRepo
 	ImageRepo *testutil.MemoryImageRepo
+	TagRepo   *testutil.MemoryTagRepo
 }
 
 func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injector)) *testHarness {
@@ -54,6 +55,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	authRepo := testutil.NewMemoryAuthRepo()
 	imageRepo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
 
 	inj := do.New(
 		do.Eager(cfg),
@@ -66,6 +68,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	)
 	do.OverrideValue[db.AuthRepository](inj, authRepo)
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
+	do.OverrideValue[db.TagRepository](inj, tagRepo)
 	do.OverrideValue[api.Pinger](inj, authRepo)
 	do.OverrideValue[media.VariantJobEnqueuer](inj, nil)
 	do.OverrideValue[jobs.AdminService](inj, nil)
@@ -91,6 +94,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 		Router:    router,
 		AuthRepo:  authRepo,
 		ImageRepo: imageRepo,
+		TagRepo:   tagRepo,
 	}
 }
 

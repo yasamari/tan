@@ -119,6 +119,11 @@
 	});
 
 	let currentPath = $derived(page.url.pathname);
+	let hasCustomShellBar = $derived(
+		currentPath === '/' ||
+			currentPath === '/tags' ||
+			currentPath.startsWith('/images/'),
+	);
 
 	let routeMeta = $derived.by<RouteMeta>(() => {
 		if (currentPath in subRouteMeta) {
@@ -132,10 +137,17 @@
 		return { title: matched?.label ?? 'ライブラリ' };
 	});
 
-	let showBottomBar = $derived(breakpoint === 'compact' && !routeMeta.backHref);
+	let showBottomBar = $derived(
+		breakpoint === 'compact' &&
+			!routeMeta.backHref &&
+			!currentPath.startsWith('/images/'),
+	);
 
 	function isSelected(href: string): boolean {
-		return href === '/' ? currentPath === '/' : currentPath.startsWith(href);
+		if (href === '/') {
+			return currentPath === '/' || currentPath.startsWith('/images/');
+		}
+		return currentPath.startsWith(href);
 	}
 </script>
 
@@ -178,23 +190,35 @@
 	{/if}
 
 	<div class="shell-main-pane">
-		{#if routeMeta.backHref}
-			<AppBar variant="small" headline={routeMeta.title} headlineLevel={1}>
-				{#snippet leading()}
-					<IconButton href={routeMeta.backHref} aria-label="戻る">
-						<Icon>arrow_back</Icon>
-					</IconButton>
-				{/snippet}
-			</AppBar>
-		{:else}
-			<AppBar variant="small" headline={routeMeta.title} headlineLevel={1} />
-		{/if}
+		{#if !hasCustomShellBar}
+			{#if routeMeta.backHref}
+				<AppBar variant="small" headline={routeMeta.title} headlineLevel={1}>
+					{#snippet leading()}
+						<IconButton href={routeMeta.backHref} aria-label="戻る">
+							<Icon>arrow_back</Icon>
+						</IconButton>
+					{/snippet}
+				</AppBar>
+			{:else}
+				<AppBar variant="small" headline={routeMeta.title} headlineLevel={1} />
+			{/if}
 
-		<main class={['shell-content', showBottomBar && 'with-bottom-bar']}>
-			<div class="shell-content-inner">
+			<main class={['shell-content', showBottomBar && 'with-bottom-bar']}>
+				<div class="shell-content-inner">
+					{@render children()}
+				</div>
+			</main>
+		{:else}
+			<main
+				class={[
+					'shell-content',
+					'shell-content-wide',
+					showBottomBar && 'with-bottom-bar',
+				]}
+			>
 				{@render children()}
-			</div>
-		</main>
+			</main>
+		{/if}
 	</div>
 </div>
 
@@ -266,6 +290,14 @@
 	}
 
 	.shell-compact .shell-content.with-bottom-bar {
+		padding-bottom: 6rem;
+	}
+
+	.shell-content.shell-content-wide {
+		padding: 0;
+	}
+
+	.shell-compact .shell-content.shell-content-wide.with-bottom-bar {
 		padding-bottom: 6rem;
 	}
 

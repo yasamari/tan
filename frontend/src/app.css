@@ -26,3 +26,49 @@ body {
 a {
 	color: inherit;
 }
+
+.tag-tone-copyright {
+	--tan-tag-bg: light-dark(#f4dbff, #4c2361);
+	--tan-tag-fg: light-dark(#561e70, #f0c2ff);
+	--tan-tag-border: light-dark(#d8a6f0, #764490);
+}
+
+.tag-tone-character {
+	--tan-tag-bg: light-dark(#cdeed8, #19452c);
+	--tan-tag-fg: light-dark(#0f4f2b, #9ce6b9);
+	--tan-tag-border: light-dark(#89c9a2, #38714f);
+}
+
+.tag-tone-artist {
+	--tan-tag-bg: light-dark(#ffddd4, #59251b);
+	--tan-tag-fg: light-dark(#782718, #ffb5a4);
+	--tan-tag-border: light-dark(#e8a291, #8a4436);
+}
+
+.tag-tone-style {
+	--tan-tag-bg: light-dark(#e0e2ff, #2a3166);
+	--tan-tag-fg: light-dark(#2b3375, #c2c6ff);
+	--tan-tag-border: light-dark(#aeb4f0, #4f579c);
+}
+
+.tag-tone-rating {
+	--tan-tag-bg: light-dark(#ffebc4, #4c370c);
+	--tan-tag-fg: light-dark(#614500, #ffd47b);
+	--tan-tag-border: light-dark(#dfb86b, #7d5f1d);
+}
+
+.tag-tone-general {
+	--tan-tag-bg: var(--np-color-secondary-container);
+	--tan-tag-fg: var(--np-color-on-secondary-container);
+	--tan-tag-border: color-mix(
+		in srgb,
+		var(--np-color-secondary) 35%,
+		transparent
+	);
+}
+
+.tag-tone-meta {
+	--tan-tag-bg: light-dark(#cfd9e3, #35414d);
+	--tan-tag-fg: light-dark(#24313d, #d8e3ee);
+	--tan-tag-border: light-dark(#9eb0c2, #546575);
+}

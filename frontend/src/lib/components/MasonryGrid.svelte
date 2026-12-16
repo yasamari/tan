@@ -1,0 +1,190 @@
+<script lang="ts">
+	import { createWindowVirtualizer } from '@tanstack/svelte-virtual';
+	import { onMount, untrack } from 'svelte';
+	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
+	import ImageCard from '#lib/components/ImageCard.svelte';
+
+	export type MasonryDensity = 'compact' | 'comfortable' | 'large';
+
+	const TARGET_COLUMN_WIDTH: Record<MasonryDensity, number> = {
+		compact: 200,
+		comfortable: 264,
+		large: 344,
+	};
+
+	let {
+		items,
+		density = 'comfortable',
+		hasMore = false,
+		loadingMore = false,
+		onLoadMore,
+	}: {
+		items: ImageSummaryResponse[];
+		density?: MasonryDensity;
+		hasMore?: boolean;
+		loadingMore?: boolean;
+		onLoadMore?: () => void;
+	} = $props();
+
+	let gridElement = $state<HTMLDivElement | undefined>(undefined);
+	let containerWidth = $state(0);
+	let scrollMargin = $state(0);
+
+	let gap = $derived(containerWidth > 0 && containerWidth < 600 ? 10 : 14);
+
+	let lanes = $derived.by(() => {
+		if (containerWidth <= 0) return 2;
+		if (containerWidth < 340) return 1;
+		const target = TARGET_COLUMN_WIDTH[density];
+		const raw = Math.round((containerWidth + gap) / (target + gap));
+		return Math.min(7, Math.max(2, raw));
+	});
+
+	let columnWidth = $derived(
+		containerWidth > 0
+			? Math.max(120, (containerWidth - gap * (lanes - 1)) / lanes)
+			: 240,
+	);
+
+	function estimateItemHeight(index: number, colWidth: number): number {
+		const item = items[index];
+		if (!item) return Math.round(colWidth);
+		const w = item.thumbnail_width ?? item.width;
+		const h = item.thumbnail_height ?? item.height;
+		if (!w || !h || w <= 0 || h <= 0) return Math.round(colWidth);
+		const clampedRatio = Math.min(2.6, Math.max(0.38, h / w));
+		return Math.max(84, Math.round(colWidth * clampedRatio));
+	}
+
+	const virtualizer = createWindowVirtualizer<HTMLDivElement, string>({
+		count: untrack(() => items.length),
+		lanes: untrack(() => lanes),
+		gap: untrack(() => gap),
+		scrollMargin: 0,
+		overscan: 6,
+		getItemKey: (index) => items[index]?.id ?? index,
+		estimateSize: (index) => estimateItemHeight(index, columnWidth),
+	});
+
+	function updateScrollMargin() {
+		if (!gridElement || typeof window === 'undefined') return;
+		const next = Math.max(
+			0,
+			Math.round(gridElement.getBoundingClientRect().top + window.scrollY),
+		);
+		if (Math.abs(next - scrollMargin) >= 1) {
+			scrollMargin = next;
+		}
+	}
+
+	onMount(() => {
+		updateScrollMargin();
+		if (typeof window === 'undefined') return;
+
+		const observer = new ResizeObserver(() => {
+			updateScrollMargin();
+		});
+		if (gridElement?.parentElement) {
+			observer.observe(gridElement.parentElement);
+		}
+		window.addEventListener('resize', updateScrollMargin, { passive: true });
+		return () => {
+			observer.disconnect();
+			window.removeEventListener('resize', updateScrollMargin);
+		};
+	});
+
+	let prevLanes = untrack(() => lanes);
+	let prevColWidth = untrack(() => columnWidth);
+	let prevGap = untrack(() => gap);
+	let prevFirstId = untrack(() => items[0]?.id ?? '');
+	let prevCount = untrack(() => items.length);
+
+	$effect(() => {
+		const count = items.length;
+		const currentLanes = lanes;
+		const currentGap = gap;
+		const currentColWidth = columnWidth;
+		const currentMargin = scrollMargin;
+		const currentFirstId = items[0]?.id ?? '';
+
+		const layoutChanged =
+			currentLanes !== prevLanes ||
+			currentGap !== prevGap ||
+			Math.abs(currentColWidth - prevColWidth) >= 0.5;
+		const datasetReplaced = currentFirstId !== prevFirstId || count < prevCount;
+
+		prevLanes = currentLanes;
+		prevGap = currentGap;
+		prevColWidth = currentColWidth;
+		prevFirstId = currentFirstId;
+		prevCount = count;
+
+		untrack(() => {
+			$virtualizer.setOptions({
+				count,
+				lanes: currentLanes,
+				gap: currentGap,
+				scrollMargin: currentMargin,
+				getItemKey: (index) => items[index]?.id ?? index,
+				estimateSize: (index) => estimateItemHeight(index, currentColWidth),
+			});
+			if (layoutChanged || datasetReplaced) {
+				$virtualizer.measure();
+			}
+		});
+	});
+
+	let virtualItems = $derived($virtualizer.getVirtualItems());
+	let totalHeight = $derived(
+		items.length === 0
+			? 0
+			: Math.max(0, $virtualizer.getTotalSize() - scrollMargin),
+	);
+
+	// Prefetch the next page as the user approaches the end of the virtualized masonry list.
+	$effect(() => {
+		if (!hasMore || loadingMore || !onLoadMore || items.length === 0) return;
+		const lastItem = virtualItems[virtualItems.length - 1];
+		if (!lastItem) return;
+		if (lastItem.index >= items.length - lanes * 3) {
+			onLoadMore();
+		}
+	});
+</script>
+
+<div
+	bind:this={gridElement}
+	bind:clientWidth={containerWidth}
+	class="masonry-grid"
+	style={`height: ${totalHeight}px;`}
+>
+	{#each virtualItems as virtualItem (virtualItem.key)}
+		{@const item = items[virtualItem.index]}
+		{#if item}
+			{@const left = virtualItem.lane * (columnWidth + gap)}
+			{@const top = virtualItem.start - scrollMargin}
+			<div
+				class="masonry-item"
+				style={`width: ${columnWidth}px; height: ${virtualItem.size}px; transform: translate3d(${left}px, ${top}px, 0);`}
+			>
+				<ImageCard {item} fillHeight />
+			</div>
+		{/if}
+	{/each}
+</div>
+
+<style>
+	.masonry-grid {
+		position: relative;
+		width: 100%;
+		min-width: 0;
+	}
+
+	.masonry-item {
+		position: absolute;
+		inset-block-start: 0;
+		inset-inline-start: 0;
+		will-change: transform;
+	}
+</style>

@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"fmt"
 	"sort"
 	"strings"
 	"sync"
@@ -28,7 +29,7 @@ type MemoryTagRepo struct {
 
 // NewMemoryTagRepo creates a MemoryTagRepo optionally backed by imageRepo for missing/preview queries.
 func NewMemoryTagRepo(imageRepo *MemoryImageRepo) *MemoryTagRepo {
-	return &MemoryTagRepo{
+	m := &MemoryTagRepo{
 		nextTagID:  1,
 		tagsByName: make(map[string]db.Tag),
 		tagsByID:   make(map[int64]db.Tag),
@@ -36,6 +37,27 @@ func NewMemoryTagRepo(imageRepo *MemoryImageRepo) *MemoryTagRepo {
 		embeddings: make(map[uuid.UUID]db.ImageEmbedding),
 		imageRepo:  imageRepo,
 	}
+	if imageRepo != nil {
+		imageRepo.AttachTagRepo(m)
+	}
+	return m
+}
+
+func (m *MemoryTagRepo) deleteImageData(imageID uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.imageTags, imageID)
+	delete(m.embeddings, imageID)
+}
+
+func (m *MemoryTagRepo) allEmbeddings() map[uuid.UUID]db.ImageEmbedding {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[uuid.UUID]db.ImageEmbedding, len(m.embeddings))
+	for k, v := range m.embeddings {
+		out[k] = v
+	}
+	return out
 }
 
 func (m *MemoryTagRepo) upsertTagLocked(name, category string) db.Tag {
@@ -126,12 +148,25 @@ func (m *MemoryTagRepo) SaveAutoTaggingResult(_ context.Context, params db.SaveA
 }
 
 func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, name, category string) error {
+	name = db.NormalizeTagName(name)
+	if name == "" {
+		return fmt.Errorf("tag name must not be empty")
+	}
+	if category != "" && !db.IsValidTagCategory(category) {
+		return fmt.Errorf("invalid tag category %q", category)
+	}
+	if m.imageRepo != nil {
+		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
+			return err
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
 		return m.Err
 	}
-	tag := m.upsertTagLocked(strings.TrimSpace(name), category)
+	tag := m.upsertTagLocked(name, category)
 	perImage := m.imageTags[imageID]
 	if perImage == nil {
 		perImage = make(map[int64]db.ImageTag)
@@ -149,12 +184,25 @@ func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, 
 }
 
 func (m *MemoryTagRepo) RemoveManualImageTag(_ context.Context, imageID uuid.UUID, name, category string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return fmt.Errorf("tag name must not be empty")
+	}
+	if category != "" && !db.IsValidTagCategory(category) {
+		return fmt.Errorf("invalid tag category %q", category)
+	}
+	if m.imageRepo != nil {
+		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
+			return err
+		}
+	}
+
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
 		return m.Err
 	}
-	tag := m.upsertTagLocked(strings.TrimSpace(name), category)
+	tag := m.upsertTagLocked(name, category)
 	perImage := m.imageTags[imageID]
 	if perImage == nil {
 		perImage = make(map[int64]db.ImageTag)
@@ -164,6 +212,37 @@ func (m *MemoryTagRepo) RemoveManualImageTag(_ context.Context, imageID uuid.UUI
 	perImage[tag.ID] = db.ImageTag{
 		ImageID:   imageID,
 		TagID:     tag.ID,
+		Source:    db.TagSourceManualRemoved,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	return nil
+}
+
+func (m *MemoryTagRepo) RemoveManualImageTagByID(_ context.Context, imageID uuid.UUID, tagID int64) error {
+	if m.imageRepo != nil {
+		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
+			return err
+		}
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	if _, ok := m.tagsByID[tagID]; !ok {
+		return db.ErrNotFound
+	}
+	perImage := m.imageTags[imageID]
+	if perImage == nil {
+		perImage = make(map[int64]db.ImageTag)
+		m.imageTags[imageID] = perImage
+	}
+	now := time.Now().UTC()
+	perImage[tagID] = db.ImageTag{
+		ImageID:   imageID,
+		TagID:     tagID,
 		Source:    db.TagSourceManualRemoved,
 		CreatedAt: now,
 		UpdatedAt: now,
@@ -194,6 +273,16 @@ func (m *MemoryTagRepo) ListImageTags(_ context.Context, imageID uuid.UUID) ([]d
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Category != out[j].Category {
 			return out[i].Category < out[j].Category
+		}
+		var ci, cj float32
+		if out[i].Confidence != nil {
+			ci = *out[i].Confidence
+		}
+		if out[j].Confidence != nil {
+			cj = *out[j].Confidence
+		}
+		if ci != cj {
+			return ci > cj
 		}
 		return out[i].Name < out[j].Name
 	})
@@ -251,4 +340,212 @@ func (m *MemoryTagRepo) listPreviewIDs(ctx context.Context, afterID *uuid.UUID, 
 		}
 	}
 	return ids, nil
+}
+
+func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*db.TagListResult, error) {
+	if filter.Category != "" && !db.IsValidTagCategory(filter.Category) {
+		return nil, fmt.Errorf("invalid tag category %q", filter.Category)
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	sortMode := filter.Sort
+	if sortMode == "" {
+		sortMode = db.TagSortCount
+	}
+
+	imageMeta := make(map[uuid.UUID]*db.Image)
+	if m.imageRepo != nil {
+		for _, img := range m.imageRepo.Images() {
+			imageMeta[img.ID] = img
+		}
+	}
+
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return nil, err
+	}
+
+	imagesByTag := make(map[int64][]uuid.UUID)
+	for imgID, perImg := range m.imageTags {
+		for tagID, it := range perImg {
+			if it.Source == db.TagSourceManualRemoved {
+				continue
+			}
+			imagesByTag[tagID] = append(imagesByTag[tagID], imgID)
+		}
+	}
+
+	q := strings.TrimSpace(filter.Query)
+	qLower := strings.ToLower(q)
+	qNorm := db.NormalizeTagName(q)
+
+	var nameFilterSet map[string]struct{}
+	if len(filter.Names) > 0 {
+		for _, raw := range filter.Names {
+			if norm := db.NormalizeTagName(raw); norm != "" {
+				if nameFilterSet == nil {
+					nameFilterSet = make(map[string]struct{}, len(filter.Names))
+				}
+				nameFilterSet[norm] = struct{}{}
+			}
+		}
+	}
+
+	categoryCounts := make(map[string]int64, len(db.AllTagCategories))
+	for _, cat := range db.AllTagCategories {
+		categoryCounts[cat] = 0
+	}
+
+	var matched []db.TagWithStats
+	for _, tag := range m.tagsByID {
+		imgIDs := imagesByTag[tag.ID]
+		imgCount := int64(len(imgIDs))
+		if filter.OnlyUsed && imgCount == 0 {
+			continue
+		}
+		if nameFilterSet != nil {
+			if _, ok := nameFilterSet[strings.ToLower(tag.Name)]; !ok {
+				continue
+			}
+		}
+		if qNorm != "" {
+			nameLower := strings.ToLower(tag.Name)
+			nameSpaced := strings.ReplaceAll(nameLower, "_", " ")
+			if !strings.Contains(nameLower, qNorm) && !strings.Contains(nameSpaced, qLower) {
+				continue
+			}
+		}
+
+		categoryCounts[tag.Category]++
+
+		if filter.Category != "" && tag.Category != filter.Category {
+			continue
+		}
+
+		var samples []uuid.UUID
+		if filter.IncludeSamples && len(imgIDs) > 0 {
+			sortedIDs := append([]uuid.UUID(nil), imgIDs...)
+			sort.Slice(sortedIDs, func(i, j int) bool {
+				ai, aok := imageMeta[sortedIDs[i]]
+				bi, bok := imageMeta[sortedIDs[j]]
+				if aok && bok && !ai.CreatedAt.Equal(bi.CreatedAt) {
+					return ai.CreatedAt.After(bi.CreatedAt)
+				}
+				return sortedIDs[i].String() > sortedIDs[j].String()
+			})
+			if len(sortedIDs) > 4 {
+				sortedIDs = sortedIDs[:4]
+			}
+			samples = sortedIDs
+		} else {
+			samples = []uuid.UUID{}
+		}
+
+		matched = append(matched, db.TagWithStats{
+			ID:             tag.ID,
+			Name:           tag.Name,
+			Category:       tag.Category,
+			ImageCount:     imgCount,
+			SampleImageIDs: samples,
+			CreatedAt:      tag.CreatedAt,
+			UpdatedAt:      tag.UpdatedAt,
+		})
+	}
+	m.mu.Unlock()
+
+	sort.Slice(matched, func(i, j int) bool {
+		a, b := matched[i], matched[j]
+		switch sortMode {
+		case db.TagSortName:
+			al, bl := strings.ToLower(a.Name), strings.ToLower(b.Name)
+			if al != bl {
+				return al < bl
+			}
+			return a.ID < b.ID
+		case db.TagSortRecent:
+			if !a.UpdatedAt.Equal(b.UpdatedAt) {
+				return a.UpdatedAt.After(b.UpdatedAt)
+			}
+			return a.ID > b.ID
+		default:
+			if qNorm != "" {
+				al, bl := strings.ToLower(a.Name), strings.ToLower(b.Name)
+				aExact, bExact := al == qNorm, bl == qNorm
+				if aExact != bExact {
+					return aExact
+				}
+				aPref := strings.HasPrefix(al, qNorm) || strings.HasPrefix(strings.ReplaceAll(al, "_", " "), qLower)
+				bPref := strings.HasPrefix(bl, qNorm) || strings.HasPrefix(strings.ReplaceAll(bl, "_", " "), qLower)
+				if aPref != bPref {
+					return aPref
+				}
+			}
+			if a.ImageCount != b.ImageCount {
+				return a.ImageCount > b.ImageCount
+			}
+			al, bl := strings.ToLower(a.Name), strings.ToLower(b.Name)
+			if al != bl {
+				return al < bl
+			}
+			return a.ID < b.ID
+		}
+	})
+
+	totalCount := int64(len(matched))
+	if offset >= len(matched) {
+		return &db.TagListResult{
+			Items:          []db.TagWithStats{},
+			TotalCount:     totalCount,
+			CategoryCounts: categoryCounts,
+			HasMore:        false,
+		}, nil
+	}
+
+	end := offset + limit
+	hasMore := false
+	if end < len(matched) {
+		hasMore = true
+	} else {
+		end = len(matched)
+	}
+	return &db.TagListResult{
+		Items:          matched[offset:end],
+		TotalCount:     totalCount,
+		CategoryCounts: categoryCounts,
+		HasMore:        hasMore,
+	}, nil
+}
+
+func (m *MemoryTagRepo) UpdateTagCategory(_ context.Context, tagID int64, category string) (*db.Tag, error) {
+	if !db.IsValidTagCategory(category) {
+		return nil, fmt.Errorf("invalid tag category %q", category)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	tag, ok := m.tagsByID[tagID]
+	if !ok {
+		return nil, db.ErrNotFound
+	}
+	tag.Category = category
+	tag.UpdatedAt = time.Now().UTC()
+	m.tagsByID[tagID] = tag
+	m.tagsByName[tag.Name] = tag
+	cp := tag
+	return &cp, nil
 }

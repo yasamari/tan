@@ -1,0 +1,148 @@
+<script lang="ts">
+	import { Card, LoadingIndicator } from 'noph-ui';
+	import { Icon } from 'noph-ui/icons';
+	import { listSimilarImages } from '#lib/api/generated/endpoints.ts';
+	import type { SimilarImageResponse } from '#lib/api/generated/model/index.ts';
+	import ImageCard from '#lib/components/ImageCard.svelte';
+
+	let {
+		imageId,
+		detailHasEmbedding,
+	}: {
+		imageId: string;
+		detailHasEmbedding: boolean;
+	} = $props();
+
+	let items = $state<SimilarImageResponse[]>([]);
+	let hasEmbedding = $state(false);
+	let loading = $state(true);
+	let errorMessage = $state('');
+	let requestSeq = 0;
+
+	$effect(() => {
+		const id = imageId;
+		void detailHasEmbedding;
+		const seq = ++requestSeq;
+		loading = true;
+		errorMessage = '';
+
+		void (async () => {
+			try {
+				const res = await listSimilarImages(id, { limit: 12 });
+				if (seq !== requestSeq) return;
+				items = res.items;
+				hasEmbedding = res.has_embedding;
+			} catch {
+				if (seq !== requestSeq) return;
+				items = [];
+				errorMessage = '類似作品の読み込みに失敗しました';
+			} finally {
+				if (seq === requestSeq) {
+					loading = false;
+				}
+			}
+		})();
+	});
+</script>
+
+<section class="similar-section" aria-labelledby="similar-heading">
+	<div class="similar-header">
+		<Icon>auto_awesome</Icon>
+		<h2 id="similar-heading">類似する作品</h2>
+	</div>
+
+	{#if loading}
+		<div class="similar-loading">
+			<LoadingIndicator aria-label="類似作品を検索中" />
+		</div>
+	{:else if errorMessage}
+		<p class="similar-muted">{errorMessage}</p>
+	{:else if !hasEmbedding}
+		<Card variant="filled" class="similar-status-card">
+			<div class="similar-status-inner">
+				<Icon>hourglass_top</Icon>
+				<p>
+					この作品の視覚特徴ベクトルはまだ生成されていません（タグ付けジョブ完了後に類似作品が表示されます）。
+				</p>
+			</div>
+		</Card>
+	{:else if items.length === 0}
+		<Card variant="filled" class="similar-status-card">
+			<div class="similar-status-inner">
+				<Icon>image_search</Icon>
+				<p>比較対象の類似作品がまだありません。</p>
+			</div>
+		</Card>
+	{:else}
+		<div class="similar-masonry">
+			{#each items as item (item.id)}
+				<div class="similar-item">
+					<ImageCard {item} similarity={item.similarity} />
+				</div>
+			{/each}
+		</div>
+	{/if}
+</section>
+
+<style>
+	.similar-section {
+		display: flex;
+		flex-direction: column;
+		gap: 0.875rem;
+	}
+
+	.similar-header {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		color: var(--np-color-on-surface);
+		--np-icon-size: 1.375rem;
+	}
+
+	.similar-header h2 {
+		margin: 0;
+		font-size: 1.125rem;
+		font-weight: 500;
+	}
+
+	.similar-loading {
+		display: flex;
+		justify-content: center;
+		padding: 2rem;
+	}
+
+	.similar-muted {
+		margin: 0;
+		font-size: 0.875rem;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	:global(.similar-status-card) {
+		border-radius: var(--np-shape-corner-large);
+	}
+
+	.similar-status-inner {
+		display: flex;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 1rem 1.25rem;
+		color: var(--np-color-on-surface-variant);
+		--np-icon-size: 1.25rem;
+	}
+
+	.similar-status-inner p {
+		margin: 0;
+		font-size: 0.875rem;
+		line-height: 1.43;
+	}
+
+	.similar-masonry {
+		columns: 185px;
+		column-gap: 0.875rem;
+	}
+
+	.similar-item {
+		break-inside: avoid;
+		margin-bottom: 0.875rem;
+	}
+</style>

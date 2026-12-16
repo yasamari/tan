@@ -29,9 +29,10 @@ type UploadParams struct {
 	Reader           io.Reader
 }
 
-// Service coordinates saving uploaded media files and persisting metadata.
+// Service coordinates saving uploaded media files, library queries, and tag/metadata management.
 type Service struct {
 	repo           db.ImageRepository
+	tagRepo        db.TagRepository
 	store          storage.Store
 	maxUploadBytes int64
 	enqueuer       VariantJobEnqueuer
@@ -40,12 +41,14 @@ type Service struct {
 // NewService constructs a media Service.
 func NewService(
 	repo db.ImageRepository,
+	tagRepo db.TagRepository,
 	store storage.Store,
 	maxUploadBytes int64,
 	enqueuer VariantJobEnqueuer,
 ) *Service {
 	return &Service{
 		repo:           repo,
+		tagRepo:        tagRepo,
 		store:          store,
 		maxUploadBytes: maxUploadBytes,
 		enqueuer:       enqueuer,

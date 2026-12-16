@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type {
+  AddImageTagInputBody,
   AdminJobTaskResponse,
   AdminJobsOverviewOutputBody,
   AuthConfigOutputBody,
@@ -14,9 +15,18 @@ import type {
   ChangePasswordInputBody,
   ChangePasswordOutputBody,
   ClearFailedAdminTaskOutputBody,
+  GetImageFileParams,
   HealthOutputBody,
+  ImageDetailResponse,
   ImageResponse,
+  ImageTagsOutputBody,
+  ListImagesOutputBody,
+  ListImagesParams,
   ListSessionsOutputBody,
+  ListSimilarImagesOutputBody,
+  ListSimilarImagesParams,
+  ListTagsOutputBody,
+  ListTagsParams,
   LoginInputBody,
   MeOutputBody,
   RegisterInputBody,
@@ -24,6 +34,8 @@ import type {
   RevokeOtherSessionsOutputBody,
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
+  TagResponse,
+  UpdateTagInputBody,
   UploadImageBody
 } from './model';
 
@@ -566,6 +578,46 @@ export const getHealth = async ( options?: Parameters<typeof customFetch>[1]): P
 
 
 
+export const getListImagesUrl = (params?: ListImagesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["tags","exclude_tags"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/images?${stringifiedParams}` : `/api/v1/images`
+}
+
+/**
+ * Lists library images with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.
+ * @summary List library images
+ */
+export const listImages = async (params?: ListImagesParams, options?: Parameters<typeof customFetch>[1]): Promise<ListImagesOutputBody> => {
+
+  return customFetch<ListImagesOutputBody>(getListImagesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
 export const getUploadImageUrl = () => {
 
 
@@ -600,6 +652,239 @@ return formData;
   }
   return customFetch<ImageResponse>(getUploadImageUrl(),
   requestInit
+);}
+
+
+
+export const getDeleteImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/images/${id}`
+}
+
+/**
+ * Deletes an image owned by the authenticated user (or any image for administrators).
+ * @summary Delete artwork
+ */
+export const deleteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteImageUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getGetImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/images/${id}`
+}
+
+/**
+ * Returns full metadata, variants, active tags, embedding presence, and delete permission for an artwork.
+ * @summary Get artwork detail
+ */
+export const getImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImageDetailResponse> => {
+
+  return customFetch<ImageDetailResponse>(getGetImageUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getGetImageFileUrl = (id: string,
+    params?: GetImageFileParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/images/${id}/file?${stringifiedParams}` : `/api/v1/images/${id}/file`
+}
+
+/**
+ * Streams a thumbnail, preview, or original image file with ETag caching and range support.
+ * @summary Stream image file
+ */
+export const getImageFile = async (id: string,
+    params?: GetImageFileParams, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getGetImageFileUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getListSimilarImagesUrl = (id: string,
+    params?: ListSimilarImagesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/images/${id}/similar?${stringifiedParams}` : `/api/v1/images/${id}/similar`
+}
+
+/**
+ * Finds visually similar images using stored embedding vectors.
+ * @summary List visually similar artworks
+ */
+export const listSimilarImages = async (id: string,
+    params?: ListSimilarImagesParams, options?: Parameters<typeof customFetch>[1]): Promise<ListSimilarImagesOutputBody> => {
+
+  return customFetch<ListSimilarImagesOutputBody>(getListSimilarImagesUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getAddImageTagUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/images/${id}/tags`
+}
+
+/**
+ * Manually attaches a tag to an artwork and returns the updated active tags.
+ * @summary Add tag to artwork
+ */
+export const addImageTag = async (id: string,
+    addImageTagInputBody: NonReadonly<AddImageTagInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImageTagsOutputBody> => {
+
+  return customFetch<ImageTagsOutputBody>(getAddImageTagUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', addImageTagInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getRemoveImageTagUrl = (id: string,
+    tagId: number,) => {
+
+
+
+
+  return `/api/v1/images/${id}/tags/${tagId}`
+}
+
+/**
+ * Suppresses a tag on an artwork (recording a manual tombstone) and returns the updated active tags.
+ * @summary Remove tag from artwork
+ */
+export const removeImageTag = async (id: string,
+    tagId: number, options?: Parameters<typeof customFetch>[1]): Promise<ImageTagsOutputBody> => {
+
+  return customFetch<ImageTagsOutputBody>(getRemoveImageTagUrl(id,tagId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getListTagsUrl = (params?: ListTagsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["names"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/tags?${stringifiedParams}` : `/api/v1/tags`
+}
+
+/**
+ * Lists tags with search, category filtering, active usage counts, category breakdown, and optional sample image IDs.
+ * @summary List tags
+ */
+export const listTags = async (params?: ListTagsParams, options?: Parameters<typeof customFetch>[1]): Promise<ListTagsOutputBody> => {
+
+  return customFetch<ListTagsOutputBody>(getListTagsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getUpdateTagUrl = (id: number,) => {
+
+
+
+
+  return `/api/v1/tags/${id}`
+}
+
+/**
+ * Changes the category of a canonical tag.
+ * @summary Update tag category
+ */
+export const updateTag = async (id: number,
+    updateTagInputBody: NonReadonly<UpdateTagInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<TagResponse> => {
+
+  return customFetch<TagResponse>(getUpdateTagUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('PATCH', updateTagInputBody, options?.headers)
+  }
 );}
 
 

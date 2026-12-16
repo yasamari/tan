@@ -14,6 +14,7 @@
 	import { uploadImage } from '#lib/api/generated/endpoints.ts';
 	import type { ImageResponse } from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 
@@ -178,10 +179,12 @@
 		}
 
 		if (actionableCount === 0 && uploadedNow > 0) {
+			libraryEvents.notifyChanged();
 			toast.show(`${uploadedNow} 件の画像をアップロードしました`);
 			queue = [];
 			open = false;
 		} else if (uploadedNow > 0) {
+			libraryEvents.notifyChanged();
 			toast.show(
 				`${uploadedNow} 件アップロードしました（一部エラーがあります）`,
 			);

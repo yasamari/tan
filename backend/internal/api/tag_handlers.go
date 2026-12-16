@@ -1,0 +1,146 @@
+package api
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/danielgtaylor/huma/v2"
+
+	"github.com/yasamari/tan/backend/internal/db"
+)
+
+type ListTagsInput struct {
+	Query          string   `query:"q" maxLength:"200" doc:"Substring filter on tag name (spaces match underscores)"`
+	Names          []string `query:"names,explode" nullable:"false" doc:"Filter by exact canonical tag names"`
+	Category       string   `query:"category" enum:"general,character,copyright,style,artist,meta,rating" doc:"Filter by tag category"`
+	Sort           string `query:"sort" enum:"count,name,recent" default:"count" doc:"Sort order"`
+	OnlyUsed       bool   `query:"only_used" default:"true" doc:"Only include tags currently attached to at least one image"`
+	IncludeSamples bool   `query:"include_samples" default:"false" doc:"Include up to 4 recent sample image IDs per tag"`
+	Limit          int    `query:"limit" minimum:"1" maximum:"100" default:"50" doc:"Maximum tags per page"`
+	Offset         int    `query:"offset" minimum:"0" default:"0" doc:"Pagination offset"`
+}
+
+type TagSummaryResponse struct {
+	ID             int64     `json:"id" doc:"Tag ID"`
+	Name           string    `json:"name" doc:"Canonical tag name"`
+	Category       string    `json:"category" doc:"Tag category"`
+	ImageCount     int64     `json:"image_count" doc:"Active image count"`
+	SampleImageIDs []string  `json:"sample_image_ids" nullable:"false" doc:"Up to 4 sample image IDs"`
+	CreatedAt      time.Time `json:"created_at" doc:"Creation timestamp"`
+	UpdatedAt      time.Time `json:"updated_at" doc:"Last updated timestamp"`
+}
+
+type ListTagsOutput struct {
+	Body struct {
+		Items          []TagSummaryResponse `json:"items" nullable:"false" doc:"Matching tags"`
+		TotalCount     int64                `json:"total_count" doc:"Total matching tags"`
+		CategoryCounts map[string]int64     `json:"category_counts" doc:"Matching tag counts per category"`
+		HasMore        bool                 `json:"has_more" doc:"Whether more tags are available after this page"`
+	}
+}
+
+type UpdateTagInput struct {
+	ID   int64 `path:"id" minimum:"1" doc:"Tag ID"`
+	Body struct {
+		Category string `json:"category" enum:"general,character,copyright,style,artist,meta,rating" doc:"New tag category"`
+	}
+}
+
+type TagResponse struct {
+	ID        int64     `json:"id" doc:"Tag ID"`
+	Name      string    `json:"name" doc:"Canonical tag name"`
+	Category  string    `json:"category" doc:"Tag category"`
+	CreatedAt time.Time `json:"created_at" doc:"Creation timestamp"`
+	UpdatedAt time.Time `json:"updated_at" doc:"Last updated timestamp"`
+}
+
+type UpdateTagOutput struct {
+	Body TagResponse
+}
+
+func registerTagRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Logger) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+
+	huma.Register(group, huma.Operation{
+		OperationID: "listTags",
+		Method:      http.MethodGet,
+		Path:        "/tags",
+		Summary:     "List tags",
+		Description: "Lists tags with search, category filtering, active usage counts, category breakdown, and optional sample image IDs.",
+		Tags:        []string{"Tags"},
+	}, func(ctx context.Context, input *ListTagsInput) (*ListTagsOutput, error) {
+		if mediaSvc == nil {
+			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
+		}
+
+		res, err := mediaSvc.ListTags(ctx, db.TagListFilter{
+			Query:          input.Query,
+			Names:          input.Names,
+			Category:       input.Category,
+			Sort:           input.Sort,
+			OnlyUsed:       input.OnlyUsed,
+			IncludeSamples: input.IncludeSamples,
+			Limit:          input.Limit,
+			Offset:         input.Offset,
+		})
+		if err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+
+		items := make([]TagSummaryResponse, 0, len(res.Items))
+		for _, item := range res.Items {
+			samples := make([]string, 0, len(item.SampleImageIDs))
+			for _, id := range item.SampleImageIDs {
+				samples = append(samples, id.String())
+			}
+			items = append(items, TagSummaryResponse{
+				ID:             item.ID,
+				Name:           item.Name,
+				Category:       item.Category,
+				ImageCount:     item.ImageCount,
+				SampleImageIDs: samples,
+				CreatedAt:      item.CreatedAt,
+				UpdatedAt:      item.UpdatedAt,
+			})
+		}
+
+		out := &ListTagsOutput{}
+		out.Body.Items = items
+		out.Body.TotalCount = res.TotalCount
+		out.Body.CategoryCounts = res.CategoryCounts
+		out.Body.HasMore = res.HasMore
+		return out, nil
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateTag",
+		Method:      http.MethodPatch,
+		Path:        "/tags/{id}",
+		Summary:     "Update tag category",
+		Description: "Changes the category of a canonical tag.",
+		Tags:        []string{"Tags"},
+	}, func(ctx context.Context, input *UpdateTagInput) (*UpdateTagOutput, error) {
+		if mediaSvc == nil {
+			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
+		}
+
+		updated, err := mediaSvc.UpdateTagCategory(ctx, input.ID, input.Body.Category)
+		if err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+
+		return &UpdateTagOutput{
+			Body: TagResponse{
+				ID:        updated.ID,
+				Name:      updated.Name,
+				Category:  updated.Category,
+				CreatedAt: updated.CreatedAt,
+				UpdatedAt: updated.UpdatedAt,
+			},
+		}, nil
+	})
+}

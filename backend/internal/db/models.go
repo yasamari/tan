@@ -27,6 +27,17 @@ const (
 	TagSourceManualRemoved = "manual_removed"
 )
 
+// AllTagCategories lists every supported Danbooru/tagger tag category.
+var AllTagCategories = []string{
+	TagCategoryGeneral,
+	TagCategoryCharacter,
+	TagCategoryCopyright,
+	TagCategoryStyle,
+	TagCategoryArtist,
+	TagCategoryMeta,
+	TagCategoryRating,
+}
+
 // IsValidTagCategory reports whether category is a recognized Danbooru/tagger tag category.
 func IsValidTagCategory(category string) bool {
 	switch category {

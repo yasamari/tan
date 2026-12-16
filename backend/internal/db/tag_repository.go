@@ -34,10 +34,23 @@ type TagRepository interface {
 	SaveAutoTaggingResult(ctx context.Context, params SaveAutoTaggingParams) error
 	AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
 	RemoveManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
+	RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error
 	ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error)
 	HasImageEmbedding(ctx context.Context, imageID uuid.UUID) (bool, error)
 	ListImageIDsMissingTagging(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListImageIDsWithPreview(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
+	ListTags(ctx context.Context, filter TagListFilter) (*TagListResult, error)
+	UpdateTagCategory(ctx context.Context, tagID int64, category string) (*Tag, error)
+}
+
+// NormalizeTagName canonicalizes a user-supplied tag name by trimming, collapsing internal
+// whitespace runs to underscores, and lowercasing.
+func NormalizeTagName(raw string) string {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return ""
+	}
+	return strings.ToLower(strings.Join(fields, "_"))
 }
 
 // BunTagRepository implements TagRepository backed by PostgreSQL via Bun and pgxpool.
@@ -198,18 +211,16 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 }
 
 // AddManualImageTag attaches or overrides a tag on an image with source = manual_added.
+// When category is empty, an existing tag's category is preserved and new tags default to general.
 func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error {
 	if r.pool == nil {
 		return errors.New("pgx pool is required to add manual tag")
 	}
-	name = strings.TrimSpace(name)
+	name = NormalizeTagName(name)
 	if name == "" {
 		return errors.New("tag name must not be empty")
 	}
-	if category == "" {
-		category = TagCategoryGeneral
-	}
-	if !IsValidTagCategory(category) {
+	if category != "" && !IsValidTagCategory(category) {
 		return fmt.Errorf("invalid tag category %q", category)
 	}
 
@@ -228,14 +239,25 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 	}
 
 	var tagID int64
-	if err := tx.QueryRow(ctx, `
-		INSERT INTO tags (name, category, created_at, updated_at)
-		VALUES ($1, $2, NOW(), NOW())
-		ON CONFLICT (name) DO UPDATE SET
-			category = EXCLUDED.category,
-			updated_at = NOW()
-		RETURNING id
-	`, name, category).Scan(&tagID); err != nil {
+	if category == "" {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO tags (name, category, created_at, updated_at)
+			VALUES ($1, $2, NOW(), NOW())
+			ON CONFLICT (name) DO UPDATE SET
+				updated_at = NOW()
+			RETURNING id
+		`, name, TagCategoryGeneral).Scan(&tagID)
+	} else {
+		err = tx.QueryRow(ctx, `
+			INSERT INTO tags (name, category, created_at, updated_at)
+			VALUES ($1, $2, NOW(), NOW())
+			ON CONFLICT (name) DO UPDATE SET
+				category = EXCLUDED.category,
+				updated_at = NOW()
+			RETURNING id
+		`, name, category).Scan(&tagID)
+	}
+	if err != nil {
 		return fmt.Errorf("upsert manual tag: %w", err)
 	}
 
@@ -453,6 +475,329 @@ func (r *BunTagRepository) ListImageIDsWithPreview(ctx context.Context, afterID 
 		return nil, err
 	}
 	return ids, nil
+}
+
+// RemoveManualImageTagByID records a manual_removed tombstone for an existing image and tag ID.
+func (r *BunTagRepository) RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error {
+	if r.pool == nil {
+		return errors.New("pgx pool is required to remove manual tag")
+	}
+
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin manual remove tag by id tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var imageExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM images WHERE id = $1)`, imageID).Scan(&imageExists); err != nil {
+		return fmt.Errorf("check image existence: %w", err)
+	}
+	if !imageExists {
+		return ErrNotFound
+	}
+
+	var tagExists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM tags WHERE id = $1)`, tagID).Scan(&tagExists); err != nil {
+		return fmt.Errorf("check tag existence: %w", err)
+	}
+	if !tagExists {
+		return ErrNotFound
+	}
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO image_tags (image_id, tag_id, source, confidence, created_at, updated_at)
+		VALUES ($1, $2, $3, NULL, NOW(), NOW())
+		ON CONFLICT (image_id, tag_id) DO UPDATE SET
+			source = EXCLUDED.source,
+			confidence = NULL,
+			updated_at = NOW()
+	`, imageID, tagID, TagSourceManualRemoved); err != nil {
+		return fmt.Errorf("upsert manual_removed image_tag: %w", err)
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit manual remove tag by id tx: %w", err)
+	}
+	return nil
+}
+
+// ListTags returns paginated tags with active image counts, per-category totals, and optional sample image IDs.
+func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (*TagListResult, error) {
+	if r.pool == nil {
+		return nil, errors.New("pgx pool is required to list tags")
+	}
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	offset := filter.Offset
+	if offset < 0 {
+		offset = 0
+	}
+	sortMode := filter.Sort
+	if sortMode == "" {
+		sortMode = TagSortCount
+	}
+	if filter.Category != "" && !IsValidTagCategory(filter.Category) {
+		return nil, fmt.Errorf("invalid tag category %q", filter.Category)
+	}
+
+	const tagStatsCTE = `
+		WITH tag_stats AS (
+			SELECT
+				t.id,
+				t.name,
+				t.category,
+				t.created_at,
+				t.updated_at,
+				COUNT(it.image_id)::bigint AS image_count
+			FROM tags t
+			LEFT JOIN image_tags it ON it.tag_id = t.id AND it.source <> '` + TagSourceManualRemoved + `'
+			GROUP BY t.id
+		)
+	`
+
+	var (
+		baseClauses []string
+		baseArgs    []any
+	)
+	if filter.OnlyUsed {
+		baseClauses = append(baseClauses, "image_count > 0")
+	}
+
+	q := strings.TrimSpace(filter.Query)
+	qLower := strings.ToLower(q)
+	qNorm := NormalizeTagName(q)
+	if qNorm != "" {
+		normPattern := "%" + EscapeLikePattern(qNorm) + "%"
+		rawPattern := "%" + EscapeLikePattern(qLower) + "%"
+		baseArgs = append(baseArgs, normPattern, rawPattern)
+		baseClauses = append(baseClauses, fmt.Sprintf(
+			`(LOWER(name) LIKE $%d ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE $%d ESCAPE '\')`,
+			len(baseArgs)-1, len(baseArgs),
+		))
+	}
+	if len(filter.Names) > 0 {
+		normNames := make([]string, 0, len(filter.Names))
+		for _, raw := range filter.Names {
+			if norm := NormalizeTagName(raw); norm != "" {
+				normNames = append(normNames, norm)
+			}
+		}
+		if len(normNames) > 0 {
+			baseArgs = append(baseArgs, normNames)
+			baseClauses = append(baseClauses, fmt.Sprintf("LOWER(name) = ANY($%d)", len(baseArgs)))
+		}
+	}
+
+	baseWhereSQL := ""
+	if len(baseClauses) > 0 {
+		baseWhereSQL = " WHERE " + strings.Join(baseClauses, " AND ")
+	}
+
+	categoryCounts := make(map[string]int64, len(AllTagCategories))
+	for _, cat := range AllTagCategories {
+		categoryCounts[cat] = 0
+	}
+
+	catRows, err := r.pool.Query(ctx, tagStatsCTE+`
+		SELECT category, COUNT(*)::bigint
+		FROM tag_stats`+baseWhereSQL+`
+		GROUP BY category
+	`, baseArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("count tag categories: %w", err)
+	}
+	for catRows.Next() {
+		var (
+			cat string
+			cnt int64
+		)
+		if err := catRows.Scan(&cat, &cnt); err != nil {
+			catRows.Close()
+			return nil, fmt.Errorf("scan tag category count: %w", err)
+		}
+		categoryCounts[cat] = cnt
+	}
+	if err := catRows.Err(); err != nil {
+		catRows.Close()
+		return nil, fmt.Errorf("iterate tag category counts: %w", err)
+	}
+	catRows.Close()
+
+	filteredClauses := append([]string(nil), baseClauses...)
+	filteredArgs := append([]any(nil), baseArgs...)
+	if filter.Category != "" {
+		filteredArgs = append(filteredArgs, filter.Category)
+		filteredClauses = append(filteredClauses, fmt.Sprintf("category = $%d", len(filteredArgs)))
+	}
+
+	filteredWhereSQL := ""
+	if len(filteredClauses) > 0 {
+		filteredWhereSQL = " WHERE " + strings.Join(filteredClauses, " AND ")
+	}
+
+	var totalCount int64
+	if err := r.pool.QueryRow(ctx, tagStatsCTE+`
+		SELECT COUNT(*) FROM tag_stats`+filteredWhereSQL,
+		filteredArgs...,
+	).Scan(&totalCount); err != nil {
+		return nil, fmt.Errorf("count filtered tags: %w", err)
+	}
+
+	pageArgs := append([]any(nil), filteredArgs...)
+	var orderSQL string
+	switch sortMode {
+	case TagSortName:
+		orderSQL = "LOWER(name) ASC, id ASC"
+	case TagSortRecent:
+		orderSQL = "updated_at DESC, id DESC"
+	default:
+		if qNorm != "" {
+			prefixNorm := EscapeLikePattern(qNorm) + "%"
+			prefixRaw := EscapeLikePattern(qLower) + "%"
+			pageArgs = append(pageArgs, qNorm, prefixNorm, prefixRaw)
+			exactIdx := len(pageArgs) - 2
+			prefNormIdx := len(pageArgs) - 1
+			prefRawIdx := len(pageArgs)
+			orderSQL = fmt.Sprintf(
+				`(LOWER(name) = $%d) DESC, (LOWER(name) LIKE $%d ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE $%d ESCAPE '\') DESC, image_count DESC, LOWER(name) ASC, id ASC`,
+				exactIdx, prefNormIdx, prefRawIdx,
+			)
+		} else {
+			orderSQL = "image_count DESC, LOWER(name) ASC, id ASC"
+		}
+	}
+
+	pageArgs = append(pageArgs, limit+1, offset)
+	limitIdx := len(pageArgs) - 1
+	offsetIdx := len(pageArgs)
+
+	rows, err := r.pool.Query(ctx, tagStatsCTE+fmt.Sprintf(`
+		SELECT id, name, category, image_count, created_at, updated_at
+		FROM tag_stats%s
+		ORDER BY %s
+		LIMIT $%d OFFSET $%d
+	`, filteredWhereSQL, orderSQL, limitIdx, offsetIdx), pageArgs...)
+	if err != nil {
+		return nil, fmt.Errorf("query tags: %w", err)
+	}
+	defer rows.Close()
+
+	items := make([]TagWithStats, 0, min(limit, 32))
+	for rows.Next() {
+		var item TagWithStats
+		if err := rows.Scan(
+			&item.ID,
+			&item.Name,
+			&item.Category,
+			&item.ImageCount,
+			&item.CreatedAt,
+			&item.UpdatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("scan tag: %w", err)
+		}
+		item.SampleImageIDs = []uuid.UUID{}
+		items = append(items, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("iterate tags: %w", err)
+	}
+
+	hasMore := false
+	if len(items) > limit {
+		hasMore = true
+		items = items[:limit]
+	}
+
+	if filter.IncludeSamples && len(items) > 0 {
+		tagIDs := make([]int64, len(items))
+		idxByTagID := make(map[int64]int, len(items))
+		for i, item := range items {
+			tagIDs[i] = item.ID
+			idxByTagID[item.ID] = i
+		}
+
+		sampleRows, err := r.pool.Query(ctx, `
+			SELECT tag_id, image_id
+			FROM (
+				SELECT
+					it.tag_id,
+					it.image_id,
+					ROW_NUMBER() OVER (PARTITION BY it.tag_id ORDER BY i.created_at DESC, i.id DESC) AS rn
+				FROM image_tags it
+				JOIN images i ON i.id = it.image_id
+				WHERE it.tag_id = ANY($1)
+					AND it.source <> '`+TagSourceManualRemoved+`'
+			) s
+			WHERE rn <= 4
+			ORDER BY tag_id ASC, rn ASC
+		`, tagIDs)
+		if err != nil {
+			return nil, fmt.Errorf("query tag samples: %w", err)
+		}
+		for sampleRows.Next() {
+			var (
+				tagID   int64
+				imageID uuid.UUID
+			)
+			if err := sampleRows.Scan(&tagID, &imageID); err != nil {
+				sampleRows.Close()
+				return nil, fmt.Errorf("scan tag sample: %w", err)
+			}
+			if idx, ok := idxByTagID[tagID]; ok {
+				items[idx].SampleImageIDs = append(items[idx].SampleImageIDs, imageID)
+			}
+		}
+		if err := sampleRows.Err(); err != nil {
+			sampleRows.Close()
+			return nil, fmt.Errorf("iterate tag samples: %w", err)
+		}
+		sampleRows.Close()
+	}
+
+	return &TagListResult{
+		Items:          items,
+		TotalCount:     totalCount,
+		CategoryCounts: categoryCounts,
+		HasMore:        hasMore,
+	}, nil
+}
+
+// UpdateTagCategory changes a tag's category and returns the updated tag record.
+func (r *BunTagRepository) UpdateTagCategory(ctx context.Context, tagID int64, category string) (*Tag, error) {
+	if r.pool == nil {
+		return nil, errors.New("pgx pool is required to update tag category")
+	}
+	if !IsValidTagCategory(category) {
+		return nil, fmt.Errorf("invalid tag category %q", category)
+	}
+
+	var tag Tag
+	err := r.pool.QueryRow(ctx, `
+		UPDATE tags
+		SET category = $2, updated_at = NOW()
+		WHERE id = $1
+		RETURNING id, name, category, created_at, updated_at
+	`, tagID, category).Scan(
+		&tag.ID,
+		&tag.Name,
+		&tag.Category,
+		&tag.CreatedAt,
+		&tag.UpdatedAt,
+	)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("update tag category: %w", err)
+	}
+	return &tag, nil
 }
 
 func deduplicatePredictedTags(tags []PredictedTagInput) []PredictedTagInput {

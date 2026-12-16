@@ -23,6 +23,10 @@ type ImageRepository interface {
 	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
+	ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error)
+	GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error)
+	DeleteImage(ctx context.Context, id uuid.UUID) error
+	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error)
 }
 
 // BunImageRepository implements ImageRepository using Bun and pgxpool on PostgreSQL.

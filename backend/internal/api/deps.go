@@ -30,9 +30,18 @@ type AuthService interface {
 	RevokeOtherSessions(ctx context.Context, userID, currentSessionID uuid.UUID) (int64, error)
 }
 
-// MediaService defines the image upload operation required by the HTTP API.
+// MediaService defines the image, library, and tag operations required by the HTTP API.
 type MediaService interface {
 	Upload(ctx context.Context, params media.UploadParams) (*db.Image, error)
+	ListImages(ctx context.Context, params media.ListImagesParams) (*db.LibraryPage, string, error)
+	GetImageDetail(ctx context.Context, imageID, viewerID uuid.UUID, viewerRole string) (*media.ImageDetail, error)
+	OpenImageFile(ctx context.Context, imageID uuid.UUID, variantKind string) (*media.OpenedImageFile, error)
+	DeleteImage(ctx context.Context, imageID, actorID uuid.UUID, actorRole string) error
+	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]db.SimilarImageItem, bool, error)
+	AddImageTag(ctx context.Context, imageID uuid.UUID, name, category string) ([]db.ImageTagWithDetails, error)
+	RemoveImageTag(ctx context.Context, imageID uuid.UUID, tagID int64) ([]db.ImageTagWithDetails, error)
+	ListTags(ctx context.Context, filter db.TagListFilter) (*db.TagListResult, error)
+	UpdateTagCategory(ctx context.Context, tagID int64, category string) (*db.Tag, error)
 }
 
 var (

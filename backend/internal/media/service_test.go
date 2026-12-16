@@ -35,8 +35,9 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	require.NoError(t, err)
 
 	repo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(repo)
 	enqueuer := &fakeEnqueuer{}
-	svc := NewService(repo, store, 1024*1024, enqueuer)
+	svc := NewService(repo, tagRepo, store, 1024*1024, enqueuer)
 	userID, err := uuid.NewV7()
 	require.NoError(t, err)
 
@@ -61,7 +62,7 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	// Simulate DB failure: stored file must be deleted cleanly
 	failingRepo := testutil.NewMemoryImageRepo()
 	failingRepo.Err = errors.New("db failure")
-	failingSvc := NewService(failingRepo, store, 1024*1024, enqueuer)
+	failingSvc := NewService(failingRepo, testutil.NewMemoryTagRepo(failingRepo), store, 1024*1024, enqueuer)
 	_, err = failingSvc.Upload(ctx, UploadParams{
 		UserID:           userID,
 		OriginalFilename: "rollback.png",
@@ -71,7 +72,7 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 
 	// Simulate River enqueue failure: stored file must be deleted cleanly and repo rolled back
 	failingEnq := &fakeEnqueuer{err: errors.New("river insert failed")}
-	failingEnqSvc := NewService(repo, store, 1024*1024, failingEnq)
+	failingEnqSvc := NewService(repo, tagRepo, store, 1024*1024, failingEnq)
 	_, err = failingEnqSvc.Upload(ctx, UploadParams{
 		UserID:           userID,
 		OriginalFilename: "enqueue-fail.png",
