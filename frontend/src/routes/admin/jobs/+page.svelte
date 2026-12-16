@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, CircularProgress } from 'noph-ui';
+	import { Button, LoadingIndicator } from 'noph-ui';
 	import { onMount } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
@@ -296,7 +296,7 @@
 
 	{#if initialLoading}
 		<div class="jobs-loading">
-			<CircularProgress indeterminate aria-label="ジョブ状況を読み込み中" />
+			<LoadingIndicator contained aria-label="ジョブ状況を読み込み中" />
 		</div>
 	{:else if errorMessage}
 		<div class="jobs-error-row" role="alert">

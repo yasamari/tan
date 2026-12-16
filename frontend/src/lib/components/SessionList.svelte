@@ -1,11 +1,11 @@
 <script lang="ts">
 	import {
 		Button,
-		CircularProgress,
 		Dialog,
 		Divider,
 		List,
 		ListItem,
+		LoadingIndicator,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
@@ -170,7 +170,7 @@
 
 	{#if loading}
 		<div class="sessions-loading">
-			<CircularProgress indeterminate aria-label="セッションを読み込み中" />
+			<LoadingIndicator contained aria-label="セッションを読み込み中" />
 		</div>
 	{:else if errorMessage}
 		<p class="sessions-error" role="alert">{errorMessage}</p>

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Button, CircularProgress, List, ListItem } from 'noph-ui';
+	import { Button, List, ListItem, LoadingIndicator } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { onMount } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
@@ -96,7 +96,7 @@
 <div class="admin-hub">
 	{#if loading && !overview}
 		<div class="admin-loading">
-			<CircularProgress indeterminate aria-label="管理情報を読み込み中" />
+			<LoadingIndicator contained aria-label="管理情報を読み込み中" />
 		</div>
 	{:else if errorMessage && !overview}
 		<div class="admin-error-row" role="alert">
