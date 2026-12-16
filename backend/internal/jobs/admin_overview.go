@@ -8,6 +8,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+
+	"github.com/yasamari/tan/backend/internal/db"
 )
 
 func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
@@ -29,12 +31,44 @@ func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
 
 	imageIDs := make([]uuid.UUID, 0, len(listRes.Jobs))
 	parsedImageIDs := make(map[int64]uuid.UUID, len(listRes.Jobs))
+	targetKinds := make(map[int64]string, len(listRes.Jobs))
+
 	for _, row := range listRes.Jobs {
-		if row.Kind == KindGenerateImageVariants && len(row.EncodedArgs) > 0 {
+		if len(row.EncodedArgs) == 0 {
+			continue
+		}
+		switch row.Kind {
+		case KindGenerateImageVariants:
+			targetKinds[row.ID] = FailedJobTargetKindImage
 			var args GenerateImageVariantsArgs
 			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil && args.ImageID != uuid.Nil {
 				parsedImageIDs[row.ID] = args.ImageID
 				imageIDs = append(imageIDs, args.ImageID)
+			}
+		case KindTagImage:
+			targetKinds[row.ID] = FailedJobTargetKindImage
+			var args TagImageArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil && args.ImageID != uuid.Nil {
+				parsedImageIDs[row.ID] = args.ImageID
+				imageIDs = append(imageIDs, args.ImageID)
+			}
+		case KindBulkEnqueueTask:
+			var args BulkEnqueueTaskArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil {
+				if args.Scope == RunScopeAll {
+					targetKinds[row.ID] = FailedJobTargetKindBulkAll
+				} else {
+					targetKinds[row.ID] = FailedJobTargetKindBulkMissing
+				}
+			}
+		case KindMaintainVectorIndex:
+			var args MaintainVectorIndexArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil {
+				if args.Force {
+					targetKinds[row.ID] = FailedJobTargetKindIndexForce
+				} else {
+					targetKinds[row.ID] = FailedJobTargetKindIndexCheck
+				}
 			}
 		}
 	}
@@ -49,7 +83,7 @@ func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
 
 	failedJobs := make([]FailedJobItem, 0, len(listRes.Jobs))
 	for _, row := range listRes.Jobs {
-		target := ""
+		var target string
 		if imgID, ok := parsedImageIDs[row.ID]; ok {
 			if name, found := filenames[imgID]; found && name != "" {
 				target = name
@@ -74,6 +108,7 @@ func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
 			ID:          row.ID,
 			TaskID:      taskIDForQueue(row.Queue),
 			Target:      target,
+			TargetKind:  targetKinds[row.ID],
 			Error:       errMsg,
 			Trace:       trace,
 			FailedAt:    failedAt,
@@ -82,9 +117,18 @@ func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
 		})
 	}
 
+	var vectorIndexStatus *db.VectorIndexStatus
+	if m.vectorIndexRepo != nil {
+		vectorIndexStatus, err = m.vectorIndexRepo.GetVectorIndexStatus(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load vector index status: %w", err)
+		}
+	}
+
 	return &Overview{
-		Tasks:      tasks,
-		FailedJobs: failedJobs,
+		Tasks:       tasks,
+		FailedJobs:  failedJobs,
+		VectorIndex: vectorIndexStatus,
 	}, nil
 }
 

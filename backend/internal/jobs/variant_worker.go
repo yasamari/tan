@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -20,6 +21,11 @@ const (
 	QueueImageVariants        = "image_variants"
 	KindGenerateImageVariants = "generate_image_variants"
 )
+
+// TagJobEnqueuer enqueues automatic tagging jobs for processed images.
+type TagJobEnqueuer interface {
+	EnqueueTagImage(ctx context.Context, imageID uuid.UUID) error
+}
 
 // GenerateImageVariantsArgs is the River job payload for generating WebP thumbnail and preview variants.
 type GenerateImageVariantsArgs struct {
@@ -35,6 +41,7 @@ func (GenerateImageVariantsArgs) Kind() string {
 func (GenerateImageVariantsArgs) InsertOpts() river.InsertOpts {
 	return river.InsertOpts{
 		Queue:       QueueImageVariants,
+		Priority:    2,
 		MaxAttempts: 5,
 		UniqueOpts: river.UniqueOpts{
 			ByArgs: true,
@@ -52,10 +59,12 @@ func (GenerateImageVariantsArgs) InsertOpts() river.InsertOpts {
 // GenerateImageVariantsWorker produces WebP thumbnail and preview variants for uploaded images.
 type GenerateImageVariantsWorker struct {
 	river.WorkerDefaults[GenerateImageVariantsArgs]
-	repo      db.ImageRepository
-	store     storage.Store
-	processor imaging.Processor
-	logger    *slog.Logger
+	repo        db.ImageRepository
+	tagRepo     db.TagRepository
+	tagEnqueuer TagJobEnqueuer
+	store       storage.Store
+	processor   imaging.Processor
+	logger      *slog.Logger
 }
 
 // NewGenerateImageVariantsWorker constructs a GenerateImageVariantsWorker.
@@ -63,6 +72,8 @@ func NewGenerateImageVariantsWorker(
 	repo db.ImageRepository,
 	store storage.Store,
 	processor imaging.Processor,
+	tagRepo db.TagRepository,
+	tagEnqueuer TagJobEnqueuer,
 	logger *slog.Logger,
 ) *GenerateImageVariantsWorker {
 	if logger == nil {
@@ -72,10 +83,12 @@ func NewGenerateImageVariantsWorker(
 		processor = imaging.NewVipsProcessor(logger)
 	}
 	return &GenerateImageVariantsWorker{
-		repo:      repo,
-		store:     store,
-		processor: processor,
-		logger:    logger,
+		repo:        repo,
+		tagRepo:     tagRepo,
+		tagEnqueuer: tagEnqueuer,
+		store:       store,
+		processor:   processor,
+		logger:      logger,
 	}
 }
 
@@ -85,7 +98,7 @@ func (w *GenerateImageVariantsWorker) Timeout(*river.Job[GenerateImageVariantsAr
 }
 
 // Work loads the original image, renders all configured WebP variants atomically,
-// and upserts corresponding image_variants rows in PostgreSQL.
+// upserts corresponding image_variants rows in PostgreSQL, and enqueues tagging if missing.
 func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[GenerateImageVariantsArgs]) error {
 	img, err := w.repo.GetImageByID(ctx, job.Args.ImageID)
 	if err != nil {
@@ -101,6 +114,7 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 	}
 
 	specs := imaging.DefaultVariantSpecs()
+	hasPreview := false
 	for _, spec := range specs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -140,8 +154,36 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		if err := w.repo.UpsertImageVariant(ctx, variant); err != nil {
 			return fmt.Errorf("upsert %s variant row for %s: %w", spec.Kind, img.ID, err)
 		}
+		if spec.Kind == db.VariantKindPreview {
+			hasPreview = true
+		}
+	}
+
+	if hasPreview && w.tagRepo != nil {
+		hasEmbedding, err := w.tagRepo.HasImageEmbedding(ctx, img.ID)
+		if err != nil {
+			return fmt.Errorf("check image embedding for %s: %w", img.ID, err)
+		}
+		if !hasEmbedding {
+			if err := w.enqueueTagging(ctx, img.ID); err != nil {
+				return fmt.Errorf("enqueue tag image job for %s: %w", img.ID, err)
+			}
+		}
 	}
 
 	w.logger.Info("generated image variants", "image_id", img.ID, "job_id", job.ID, "variants", len(specs))
 	return nil
+}
+
+func (w *GenerateImageVariantsWorker) enqueueTagging(ctx context.Context, imageID uuid.UUID) error {
+	if w.tagEnqueuer != nil {
+		return w.tagEnqueuer.EnqueueTagImage(ctx, imageID)
+	}
+	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	if err != nil {
+		// No River client in context (e.g. direct test invocation without mock enqueuer).
+		return nil
+	}
+	_, err = client.Insert(ctx, TagImageArgs{ImageID: imageID}, nil)
+	return err
 }

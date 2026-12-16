@@ -5,92 +5,44 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
-
-	"github.com/yasamari/tan/backend/internal/imaging"
 )
 
-func (m *Manager) RunTask(ctx context.Context, taskID, scope string) (int, error) {
-	if _, ok := findTask(taskID); !ok {
-		return 0, ErrUnknownTask
+func (m *Manager) RunTask(ctx context.Context, taskID, scope string) (bool, error) {
+	def, ok := findTask(taskID)
+	if !ok {
+		return false, ErrUnknownTask
 	}
-	if m.imageRepo == nil {
-		return 0, errors.New("image repository is unavailable")
+	if scope != RunScopeMissing && scope != RunScopeAll {
+		return false, fmt.Errorf("%w: %q", ErrInvalidScope, scope)
 	}
 
-	switch scope {
-	case RunScopeMissing:
-		specs := imaging.DefaultVariantSpecs()
-		kinds := make([]string, 0, len(specs))
-		for _, spec := range specs {
-			kinds = append(kinds, spec.Kind)
-		}
-		missingIDs, err := m.imageRepo.ListImageIDsMissingVariants(ctx, kinds, 5000)
-		if err != nil {
-			return 0, fmt.Errorf("query images missing variants: %w", err)
-		}
-		return m.enqueueVariantChunks(ctx, missingIDs)
-
-	case RunScopeAll:
-		var (
-			total   int
-			afterID *uuid.UUID
+	switch taskID {
+	case TaskImageVariants, TaskImageTagging:
+		res, err := m.client.Insert(
+			ctx,
+			BulkEnqueueTaskArgs{TaskID: taskID, Scope: scope},
+			&river.InsertOpts{Queue: def.queueName},
 		)
-		const pageSize = 500
-		for {
-			ids, err := m.imageRepo.ListAllImageIDs(ctx, afterID, pageSize)
-			if err != nil {
-				return total, fmt.Errorf("list all image ids: %w", err)
-			}
-			if len(ids) == 0 {
-				break
-			}
-			inserted, err := m.enqueueVariantChunks(ctx, ids)
-			if err != nil {
-				return total, err
-			}
-			total += inserted
-			if len(ids) < pageSize {
-				break
-			}
-			last := ids[len(ids)-1]
-			afterID = &last
+		if err != nil {
+			return false, fmt.Errorf("enqueue bulk %s task: %w", taskID, err)
 		}
-		return total, nil
-
+		return !res.UniqueSkippedAsDuplicate, nil
+	case TaskVectorIndex:
+		return m.runVectorIndexTask(ctx, scope)
 	default:
-		return 0, fmt.Errorf("%w: %q", ErrInvalidScope, scope)
+		return false, ErrUnknownTask
 	}
 }
 
-func (m *Manager) enqueueVariantChunks(ctx context.Context, imageIDs []uuid.UUID) (int, error) {
-	if len(imageIDs) == 0 {
-		return 0, nil
+func (m *Manager) runVectorIndexTask(ctx context.Context, scope string) (bool, error) {
+	force := scope == RunScopeAll
+	res, err := m.client.Insert(ctx, MaintainVectorIndexArgs{Force: force}, nil)
+	if err != nil {
+		return false, fmt.Errorf("enqueue vector index maintenance job: %w", err)
 	}
-
-	const chunkSize = 500
-	var enqueued int
-	for start := 0; start < len(imageIDs); start += chunkSize {
-		end := min(start+chunkSize, len(imageIDs))
-		batch := make([]river.InsertManyParams, 0, end-start)
-		for _, id := range imageIDs[start:end] {
-			batch = append(batch, river.InsertManyParams{
-				Args: GenerateImageVariantsArgs{ImageID: id},
-			})
-		}
-		results, err := m.client.InsertMany(ctx, batch)
-		if err != nil {
-			return enqueued, fmt.Errorf("enqueue variant batch: %w", err)
-		}
-		for _, res := range results {
-			if !res.UniqueSkippedAsDuplicate {
-				enqueued++
-			}
-		}
-	}
-	return enqueued, nil
+	return !res.UniqueSkippedAsDuplicate, nil
 }
 
 func (m *Manager) PauseTask(ctx context.Context, taskID string) (*TaskSummary, error) {

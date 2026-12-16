@@ -7,6 +7,7 @@
  */
 import type { AdminFailedJobResponse } from './adminFailedJobResponse.ts';
 import type { AdminJobTaskResponse } from './adminJobTaskResponse.ts';
+import type { AdminVectorIndexStatusResponse } from './adminVectorIndexStatusResponse.ts';
 
 export interface AdminJobsOverviewOutputBody {
   /** A URL to the JSON Schema for this object. */
@@ -15,4 +16,6 @@ export interface AdminJobsOverviewOutputBody {
   failed_jobs: AdminFailedJobResponse[] | null;
   /** @nullable */
   tasks: AdminJobTaskResponse[] | null;
+  /** Current search index status */
+  vector_index?: AdminVectorIndexStatusResponse;
 }

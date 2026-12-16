@@ -17,8 +17,10 @@ export interface AdminFailedJobResponse {
   id: number;
   /** Maximum configured attempts */
   max_attempts: number;
-  /** Human-readable target (e.g. original filename) */
+  /** Target label when applicable (e.g. original filename) */
   target: string;
+  /** Machine-readable target category (image, bulk_missing, bulk_all, index_check, index_force) */
+  target_kind?: string;
   /** Task identifier */
   task_id: string;
   /** Optional panic stack trace */

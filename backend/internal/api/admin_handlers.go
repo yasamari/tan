@@ -42,6 +42,7 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 				ID:          f.ID,
 				TaskID:      f.TaskID,
 				Target:      f.Target,
+				TargetKind:  f.TargetKind,
 				Error:       f.Error,
 				Trace:       f.Trace,
 				FailedAt:    f.FailedAt,
@@ -53,6 +54,15 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		out := &AdminJobsOverviewOutput{}
 		out.Body.Tasks = tasks
 		out.Body.FailedJobs = failed
+		if overview.VectorIndex != nil {
+			out.Body.VectorIndex = &AdminVectorIndexStatusResponse{
+				Ready:           overview.VectorIndex.IndexExists && overview.VectorIndex.IndexValid,
+				CurrentRowCount: overview.VectorIndex.CurrentRowCount,
+				IndexedRowCount: overview.VectorIndex.IndexedRowCount,
+				LastRebuiltAt:   overview.VectorIndex.LastRebuiltAt,
+				NeedsRebuild:    overview.VectorIndex.NeedsRebuild,
+			}
+		}
 		return out, nil
 	})
 
@@ -67,12 +77,12 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		if adminSvc == nil {
 			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
 		}
-		count, err := adminSvc.RunTask(ctx, input.TaskID, input.Body.Scope)
+		queued, err := adminSvc.RunTask(ctx, input.TaskID, input.Body.Scope)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
 		}
 		out := &RunAdminTaskOutput{}
-		out.Body.EnqueuedCount = count
+		out.Body.Queued = queued
 		return out, nil
 	})
 

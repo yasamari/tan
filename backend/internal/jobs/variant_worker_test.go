@@ -22,6 +22,15 @@ import (
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
 
+type recordingTagEnqueuer struct {
+	ids []uuid.UUID
+}
+
+func (r *recordingTagEnqueuer) EnqueueTagImage(_ context.Context, imageID uuid.UUID) error {
+	r.ids = append(r.ids, imageID)
+	return nil
+}
+
 func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 	ctx := context.Background()
 
@@ -29,9 +38,11 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 	require.NoError(t, err)
 
 	repo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(repo)
+	enqueuer := &recordingTagEnqueuer{}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	processor := imaging.NewVipsProcessor(logger)
-	worker := NewGenerateImageVariantsWorker(repo, store, processor, logger)
+	worker := NewGenerateImageVariantsWorker(repo, store, processor, tagRepo, enqueuer, logger)
 
 	imageID, err := uuid.NewV7()
 	require.NoError(t, err)
@@ -60,10 +71,18 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 		Args:   GenerateImageVariantsArgs{ImageID: imageID},
 	}
 
-	// First run creates both variants.
+	// First run creates both variants and enqueues tagging because no embedding exists yet.
 	require.NoError(t, worker.Work(ctx, job))
-	// Second run is idempotent.
+	assert.Equal(t, []uuid.UUID{imageID}, enqueuer.ids)
+
+	// Once tagged, regenerating variants does NOT re-enqueue tagging automatically.
+	require.NoError(t, tagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID:   imageID,
+		ModelID:   "pixai-test",
+		Embedding: []float32{1, 0, 0},
+	}))
 	require.NoError(t, worker.Work(ctx, job))
+	assert.Len(t, enqueuer.ids, 1)
 
 	variants, err := repo.ListImageVariants(ctx, imageID)
 	require.NoError(t, err)

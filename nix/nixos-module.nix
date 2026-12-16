@@ -4,13 +4,27 @@ let
   cfg = config.services.tan;
   system = pkgs.stdenv.hostPlatform.system;
   defaultPackages = self.packages.${system};
-  usesDatabase = cfg.features.api || cfg.features.imageVariantWorker;
-  usesStorage = cfg.features.api || cfg.features.imageVariantWorker;
+  usesDatabase =
+    cfg.features.api
+    || cfg.features.imageVariantWorker
+    || cfg.features.taggerWorker
+    || cfg.features.vectorIndexWorker;
+  usesStorage = cfg.features.api || cfg.features.imageVariantWorker || cfg.features.taggerWorker;
   isUnixSocket = lib.hasPrefix "/" cfg.database.host;
   usesCustomStorageDir =
     usesStorage
     && cfg.storageDir != "/var/lib/tan"
     && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
+  usesCustomModelCacheDir =
+    cfg.features.taggerWorker
+    && cfg.tagger.modelDir == null
+    && cfg.modelCacheDir != "/var/lib/tan"
+    && !lib.hasPrefix "/var/lib/tan/" cfg.modelCacheDir;
+  usesCustomLocalModelDir = cfg.features.taggerWorker && cfg.tagger.modelDir != null;
+  onnxruntimeLibPath = "${cfg.onnxruntimePackage}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+  readWritePaths =
+    lib.optional usesCustomStorageDir cfg.storageDir
+    ++ lib.optional usesCustomModelCacheDir cfg.modelCacheDir;
 in
 {
   options.services.tan = {
@@ -28,6 +42,13 @@ in
       default = defaultPackages.tan-frontend;
       defaultText = lib.literalExpression "self.packages.\${pkgs.stdenv.hostPlatform.system}.tan-frontend";
       description = "The built SPA static assets package served by tan.";
+    };
+
+    onnxruntimePackage = lib.mkOption {
+      type = lib.types.package;
+      default = pkgs.onnxruntime;
+      defaultText = lib.literalExpression "pkgs.onnxruntime";
+      description = "ONNX Runtime package used for tagger inference (override with cudaSupport = true for CUDA acceleration).";
     };
 
     user = lib.mkOption {
@@ -96,6 +117,12 @@ in
       description = "Base directory for storing uploaded original image files.";
     };
 
+    modelCacheDir = lib.mkOption {
+      type = lib.types.str;
+      default = "/var/lib/tan/models";
+      description = "Cache directory used by go-huggingface and OpenVINO compilation cache.";
+    };
+
     maxUploadBytes = lib.mkOption {
       type = lib.types.int;
       default = 50 * 1024 * 1024;
@@ -125,6 +152,118 @@ in
         type = lib.types.int;
         default = 4;
         description = "Maximum concurrent jobs for the image variant River worker.";
+      };
+
+      taggerWorker = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run the RiverQueue worker generating Danbooru tags and image embeddings.";
+      };
+
+      taggerWorkerConcurrency = lib.mkOption {
+        type = lib.types.int;
+        default = 1;
+        description = "Maximum concurrent jobs for the image tagger River worker.";
+      };
+
+      vectorIndexWorker = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run the RiverQueue worker maintaining VectorChord vector indexes.";
+      };
+
+      vectorIndexMaintenanceInterval = lib.mkOption {
+        type = lib.types.str;
+        default = "6h";
+        description = "Periodic interval for VectorChord index maintenance checks (Go time.ParseDuration format).";
+      };
+    };
+
+    tagger = {
+      modelId = lib.mkOption {
+        type = lib.types.str;
+        default = "yasamari/pixai-tagger-v1.0-onnx";
+        description = "Hugging Face repository ID for the ONNX tagger model.";
+      };
+
+      modelRevision = lib.mkOption {
+        type = lib.types.str;
+        default = "main";
+        description = "Hugging Face revision (branch, tag, or commit hash) for the tagger model.";
+      };
+
+      modelDir = lib.mkOption {
+        type = lib.types.nullOr lib.types.str;
+        default = null;
+        description = "Optional local directory containing pre-downloaded model files (uses hub.NewLocal without network access when set).";
+      };
+
+      executionProvider = lib.mkOption {
+        type = lib.types.enum [
+          "auto"
+          "cuda"
+          "openvino"
+          "cpu"
+        ];
+        default = "auto";
+        description = "ONNX Runtime execution provider selection.";
+      };
+
+      cudaDeviceId = lib.mkOption {
+        type = lib.types.int;
+        default = 0;
+        description = "CUDA device index when CUDA execution provider is active.";
+      };
+
+      openvinoDeviceType = lib.mkOption {
+        type = lib.types.str;
+        default = "AUTO";
+        description = "OpenVINO device_type option (e.g. AUTO, CPU, GPU, NPU).";
+      };
+
+      intraOpThreads = lib.mkOption {
+        type = lib.types.int;
+        default = 0;
+        description = "ONNX Runtime intra-op thread count (0 uses ONNX Runtime default).";
+      };
+
+      interOpThreads = lib.mkOption {
+        type = lib.types.int;
+        default = 0;
+        description = "ONNX Runtime inter-op thread count (0 uses ONNX Runtime default).";
+      };
+
+      thresholds = {
+        general = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for general tags.";
+        };
+        character = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for character tags.";
+        };
+        copyright = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for copyright tags.";
+        };
+        style = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for style tags.";
+        };
+        meta = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for meta tags.";
+        };
+        rating = lib.mkOption {
+          type = lib.types.nullOr lib.types.float;
+          default = null;
+          description = "Optional override threshold for rating tags.";
+        };
       };
     };
 
@@ -176,17 +315,31 @@ in
   config = lib.mkIf cfg.enable {
     assertions = [
       {
-        assertion = cfg.features.frontend || cfg.features.api || cfg.features.imageVariantWorker;
-        message = "services.tan.features must enable at least one feature (frontend, api, or imageVariantWorker).";
+        assertion =
+          cfg.features.frontend
+          || cfg.features.api
+          || cfg.features.imageVariantWorker
+          || cfg.features.taggerWorker
+          || cfg.features.vectorIndexWorker;
+        message = "services.tan.features must enable at least one feature (frontend, api, imageVariantWorker, taggerWorker, or vectorIndexWorker).";
       }
       {
         assertion = !cfg.features.imageVariantWorker || cfg.features.imageVariantWorkerConcurrency >= 1;
         message = "services.tan.features.imageVariantWorkerConcurrency must be at least 1.";
       }
+      {
+        assertion = !cfg.features.taggerWorker || cfg.features.taggerWorkerConcurrency >= 1;
+        message = "services.tan.features.taggerWorkerConcurrency must be at least 1.";
+      }
     ];
 
     services.postgresql = lib.mkIf (cfg.database.createLocally && usesDatabase) {
       enable = true;
+      extensions = ps: [
+        ps.pgvector
+        (defaultPackages.vchord.override { postgresql = config.services.postgresql.package; })
+      ];
+      settings.shared_preload_libraries = [ "vchord" ];
       ensureDatabases = [ cfg.database.name ];
       ensureUsers = [
         {
@@ -194,6 +347,25 @@ in
           ensureDBOwnership = true;
         }
       ];
+    };
+
+    systemd.services.tan-db-extensions = lib.mkIf (cfg.database.createLocally && usesDatabase) {
+      description = "Ensure PostgreSQL extensions for tan are installed";
+      after = [ "postgresql.service" ];
+      requires = [ "postgresql.service" ];
+      before = [ "tan.service" ];
+      requiredBy = [ "tan.service" ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+        User = "postgres";
+        ExecStart =
+          let
+            pg = config.services.postgresql.package;
+            sql = "CREATE EXTENSION IF NOT EXISTS vchord CASCADE;";
+          in
+          "${pg}/bin/psql -v ON_ERROR_STOP=1 -d ${lib.escapeShellArg cfg.database.name} -c ${lib.escapeShellArg sql}";
+      };
     };
 
     users.users = lib.mkIf (cfg.user == "tan") {
@@ -231,6 +403,42 @@ in
           TAN_ENABLE_API = lib.boolToString cfg.features.api;
           TAN_ENABLE_IMAGE_VARIANT_WORKER = lib.boolToString cfg.features.imageVariantWorker;
           TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = toString cfg.features.imageVariantWorkerConcurrency;
+          TAN_ENABLE_TAGGER_WORKER = lib.boolToString cfg.features.taggerWorker;
+          TAN_TAGGER_WORKER_CONCURRENCY = toString cfg.features.taggerWorkerConcurrency;
+          TAN_ENABLE_VECTOR_INDEX_WORKER = lib.boolToString cfg.features.vectorIndexWorker;
+          TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL = cfg.features.vectorIndexMaintenanceInterval;
+          TAN_MODEL_CACHE_DIR = cfg.modelCacheDir;
+        }
+        // lib.optionalAttrs cfg.features.taggerWorker {
+          TAN_ONNXRUNTIME_LIB_PATH = onnxruntimeLibPath;
+          TAN_TAGGER_MODEL_ID = cfg.tagger.modelId;
+          TAN_TAGGER_MODEL_REVISION = cfg.tagger.modelRevision;
+          TAN_TAGGER_EXECUTION_PROVIDER = cfg.tagger.executionProvider;
+          TAN_TAGGER_CUDA_DEVICE_ID = toString cfg.tagger.cudaDeviceId;
+          TAN_TAGGER_OPENVINO_DEVICE_TYPE = cfg.tagger.openvinoDeviceType;
+          TAN_TAGGER_INTRA_OP_THREADS = toString cfg.tagger.intraOpThreads;
+          TAN_TAGGER_INTER_OP_THREADS = toString cfg.tagger.interOpThreads;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.modelDir != null) {
+          TAN_TAGGER_MODEL_DIR = cfg.tagger.modelDir;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.general != null) {
+          TAN_TAGGER_THRESHOLD_GENERAL = toString cfg.tagger.thresholds.general;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.character != null) {
+          TAN_TAGGER_THRESHOLD_CHARACTER = toString cfg.tagger.thresholds.character;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.copyright != null) {
+          TAN_TAGGER_THRESHOLD_COPYRIGHT = toString cfg.tagger.thresholds.copyright;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.style != null) {
+          TAN_TAGGER_THRESHOLD_STYLE = toString cfg.tagger.thresholds.style;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.meta != null) {
+          TAN_TAGGER_THRESHOLD_META = toString cfg.tagger.thresholds.meta;
+        }
+        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.rating != null) {
+          TAN_TAGGER_THRESHOLD_RATING = toString cfg.tagger.thresholds.rating;
         }
         // lib.optionalAttrs cfg.features.frontend {
           TAN_STATIC_DIR = "${cfg.frontendPackage}";
@@ -266,7 +474,7 @@ in
         # Hardening
         NoNewPrivileges = true;
         PrivateTmp = true;
-        PrivateDevices = true;
+        PrivateDevices = !cfg.features.taggerWorker;
         ProtectSystem = "strict";
         ProtectHome = true;
         ProtectKernelTunables = true;
@@ -284,7 +492,7 @@ in
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
         LockPersonality = true;
-        MemoryDenyWriteExecute = true;
+        MemoryDenyWriteExecute = !cfg.features.taggerWorker;
         SystemCallArchitectures = "native";
         SystemCallFilter = [
           "@system-service"
@@ -295,16 +503,25 @@ in
         AmbientCapabilities = "";
         UMask = "0027";
       }
-      // lib.optionalAttrs usesCustomStorageDir {
-        ReadWritePaths = [ cfg.storageDir ];
+      // lib.optionalAttrs cfg.features.taggerWorker {
+        SupplementaryGroups = [
+          "render"
+          "video"
+        ];
+      }
+      // lib.optionalAttrs (readWritePaths != [ ]) {
+        ReadWritePaths = readWritePaths;
+      }
+      // lib.optionalAttrs usesCustomLocalModelDir {
+        ReadOnlyPaths = [ cfg.tagger.modelDir ];
       }
       // lib.optionalAttrs (cfg.environmentFile != null) {
         EnvironmentFile = cfg.environmentFile;
       };
     };
 
-    systemd.tmpfiles.rules = lib.mkIf usesCustomStorageDir [
-      "d '${cfg.storageDir}' 0750 ${cfg.user} ${cfg.group} -"
-    ];
+    systemd.tmpfiles.rules =
+      lib.optional usesCustomStorageDir "d '${cfg.storageDir}' 0750 ${cfg.user} ${cfg.group} -"
+      ++ lib.optional usesCustomModelCacheDir "d '${cfg.modelCacheDir}' 0750 ${cfg.user} ${cfg.group} -";
   };
 }

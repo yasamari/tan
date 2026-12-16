@@ -16,6 +16,10 @@ var Package = do.Package(
 	do.Bind[*BunAuthRepository, AuthRepository](),
 	do.Lazy(provideImageRepository),
 	do.Bind[*BunImageRepository, ImageRepository](),
+	do.Lazy(provideTagRepository),
+	do.Bind[*BunTagRepository, TagRepository](),
+	do.Lazy(provideVectorIndexRepository),
+	do.Bind[*BunVectorIndexRepository, VectorIndexRepository](),
 )
 
 func provideHandle(i do.Injector) (*Handle, error) {
@@ -33,4 +37,14 @@ func provideAuthRepository(i do.Injector) (*BunAuthRepository, error) {
 func provideImageRepository(i do.Injector) (*BunImageRepository, error) {
 	h := do.MustInvoke[*Handle](i)
 	return NewImageRepository(h.Bun, h.Pool), nil
+}
+
+func provideTagRepository(i do.Injector) (*BunTagRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewTagRepository(h.Bun, h.Pool), nil
+}
+
+func provideVectorIndexRepository(i do.Injector) (*BunVectorIndexRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewVectorIndexRepository(h.Pool), nil
 }

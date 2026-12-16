@@ -2,7 +2,7 @@
 	import { Button, Divider, IconButton, List, ListItem } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import type { AdminFailedJobResponse } from '#lib/api/generated/model/index.ts';
-	import { formatJobDate, getTaskMeta } from './task-meta.ts';
+	import { formatJobDate, getFailedJobLabel } from './task-meta.ts';
 
 	interface Props {
 		failedJobs: AdminFailedJobResponse[];
@@ -72,7 +72,7 @@
 		<div class="failed-list-surface">
 			<List>
 				{#each failedJobs as job, idx (job.id)}
-					{@const meta = getTaskMeta(job.task_id)}
+					{@const label = getFailedJobLabel(job)}
 					{#if idx > 0}
 						<Divider />
 					{/if}
@@ -84,9 +84,9 @@
 						{/snippet}
 
 						<div class="failed-title-row">
-							<span class="failed-target">{job.target || meta.title}</span>
-							{#if job.target}
-								<span class="failed-task-name">{meta.title}</span>
+							<span class="failed-target">{label.primary}</span>
+							{#if label.secondary}
+								<span class="failed-task-name">{label.secondary}</span>
 							{/if}
 						</div>
 

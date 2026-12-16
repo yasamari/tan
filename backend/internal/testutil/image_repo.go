@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"context"
+	"sort"
 	"sync"
 
 	"github.com/google/uuid"
@@ -99,6 +100,21 @@ func (m *MemoryImageRepo) UpsertImageVariant(_ context.Context, variant *db.Imag
 	return nil
 }
 
+func (m *MemoryImageRepo) GetImageVariant(_ context.Context, imageID uuid.UUID, kind string) (*db.ImageVariant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	byKind := m.variants[imageID]
+	if byKind == nil {
+		return nil, db.ErrNotFound
+	}
+	v, ok := byKind[kind]
+	if !ok {
+		return nil, db.ErrNotFound
+	}
+	cp := v
+	return &cp, nil
+}
+
 func (m *MemoryImageRepo) ListImageVariants(_ context.Context, imageID uuid.UUID) ([]db.ImageVariant, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -110,27 +126,60 @@ func (m *MemoryImageRepo) ListImageVariants(_ context.Context, imageID uuid.UUID
 	return out, nil
 }
 
-func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, requiredKinds []string, limit int) ([]uuid.UUID, error) {
+func (m *MemoryImageRepo) sortedIDsLocked() []uuid.UUID {
+	ids := make([]uuid.UUID, 0, len(m.images))
+	for id := range m.images {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool {
+		return ids[i].String() < ids[j].String()
+	})
+	return ids
+}
+
+func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
+	if len(requiredKinds) == 0 {
+		return nil, nil
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
 	var ids []uuid.UUID
-	for _, id := range m.order {
-		byKind := m.variants[id]
-		if len(byKind) < len(requiredKinds) {
-			ids = append(ids, id)
+	for _, id := range m.sortedIDsLocked() {
+		if afterID != nil && *afterID != uuid.Nil && id.String() <= afterID.String() {
+			continue
 		}
-		if limit > 0 && len(ids) >= limit {
-			break
+		byKind := m.variants[id]
+		missing := false
+		for _, k := range requiredKinds {
+			if _, ok := byKind[k]; !ok {
+				missing = true
+				break
+			}
+		}
+		if missing {
+			ids = append(ids, id)
+			if limit > 0 && len(ids) >= limit {
+				break
+			}
 		}
 	}
 	return ids, nil
 }
 
-func (m *MemoryImageRepo) ListAllImageIDs(_ context.Context, _ *uuid.UUID, limit int) ([]uuid.UUID, error) {
+func (m *MemoryImageRepo) ListAllImageIDs(_ context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	ids := make([]uuid.UUID, 0, len(m.order))
-	for _, id := range m.order {
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	var ids []uuid.UUID
+	for _, id := range m.sortedIDsLocked() {
+		if afterID != nil && *afterID != uuid.Nil && id.String() <= afterID.String() {
+			continue
+		}
 		ids = append(ids, id)
 		if limit > 0 && len(ids) >= limit {
 			break

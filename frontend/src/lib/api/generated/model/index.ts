@@ -9,6 +9,7 @@
 export * from './adminFailedJobResponse.ts';
 export * from './adminJobsOverviewOutputBody.ts';
 export * from './adminJobTaskResponse.ts';
+export * from './adminVectorIndexStatusResponse.ts';
 export * from './authConfigOutputBody.ts';
 export * from './authSessionOutputBody.ts';
 export * from './cancelWaitingAdminTaskOutputBody.ts';

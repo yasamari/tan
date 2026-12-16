@@ -1,7 +1,7 @@
 { inputs, ... }:
 {
   perSystem =
-    { config, pkgs, lib, ... }:
+    { config, pkgs, lib, self', ... }:
     let
       backendDevScript = pkgs.writeShellApplication {
         name = "tan-dev-backend";
@@ -48,6 +48,13 @@
         services.postgres."postgres" = {
           enable = true;
           package = pkgs.postgresql;
+          extensions = ps: [
+            ps.pgvector
+            self'.packages.vchord
+          ];
+          settings = {
+            shared_preload_libraries = "vchord";
+          };
           dataDir = "./.data/postgres";
           listen_addresses = "127.0.0.1";
           port = 5432;
@@ -71,6 +78,11 @@
               TAN_ENABLE_API = "true";
               TAN_ENABLE_IMAGE_VARIANT_WORKER = "true";
               TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = "4";
+              TAN_ENABLE_TAGGER_WORKER = "true";
+              TAN_TAGGER_WORKER_CONCURRENCY = "1";
+              TAN_ENABLE_VECTOR_INDEX_WORKER = "true";
+              TAN_MODEL_CACHE_DIR = "./.data/models";
+              TAN_ONNXRUNTIME_LIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
             };
             depends_on."postgres".condition = "process_healthy";
             readiness_probe = {
@@ -127,12 +139,18 @@
           pnpm
           biome
           watchexec
-          postgresql
+          onnxruntime
+          (postgresql.withPackages (ps: [
+            ps.pgvector
+            self'.packages.vchord
+          ]))
         ];
 
         shellHook = ''
           export BIOME_BINARY="${lib.getExe pkgs.biome}"
           export TAN_STORAGE_DIR="$PWD/.data/storage"
+          export TAN_MODEL_CACHE_DIR="$PWD/.data/models"
+          export TAN_ONNXRUNTIME_LIB_PATH="${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
           export TAN_DATABASE_URL="postgres://tan@127.0.0.1:5432/tan?sslmode=disable"
           export PGHOST="127.0.0.1"
           export PGPORT="5432"

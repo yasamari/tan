@@ -5,12 +5,18 @@
     let
       version = "0.1.0";
 
+      vchord = pkgs.callPackage ./vchord.nix {
+        postgresql = pkgs.postgresql;
+      };
+
+      onnxruntimeLib = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
+
       tan-backend = pkgs.buildGoModule {
         pname = "tan-backend";
         inherit version;
         src = ../backend;
         subPackages = [ "cmd/tan" ];
-        vendorHash = "sha256-eUPgVWXwA2dLiqKL/iiBt8L/QvF9KoCUXNlgNHsTtS8=";
+        vendorHash = "sha256-JG/yzwGMIYIaVMFCjkB+GcATqtdDvaB/Iodxd1cn3ik=";
 
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.vips ];
@@ -67,14 +73,15 @@
           mkdir -p "$out/share/tan"
           ln -s "${tan-frontend}" "$out/share/tan/www"
           wrapProgram "$out/bin/tan" \
-            --set-default TAN_STATIC_DIR "$out/share/tan/www"
+            --set-default TAN_STATIC_DIR "$out/share/tan/www" \
+            --set-default TAN_ONNXRUNTIME_LIB_PATH "${onnxruntimeLib}"
         '';
         meta = tan-backend.meta;
       };
     in
     {
       packages = {
-        inherit tan-backend tan-frontend tan;
+        inherit tan-backend tan-frontend tan vchord;
         default = tan;
       };
     };

@@ -2,39 +2,68 @@ package api_test
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/samber/do/v2"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yasamari/tan/backend/internal/config"
+	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/jobs"
 )
 
 type fakeAdminJobService struct {
-	mu     sync.Mutex
-	task   jobs.TaskSummary
-	failed map[int64]jobs.FailedJobItem
+	mu          sync.Mutex
+	tasks       map[string]jobs.TaskSummary
+	order       []string
+	failed      map[int64]jobs.FailedJobItem
+	vectorIndex *db.VectorIndexStatus
 }
 
 func newFakeAdminJobService() *fakeAdminJobService {
 	now := time.Now().UTC()
-	return &fakeAdminJobService{
-		task: jobs.TaskSummary{
+	order := []string{
+		jobs.TaskImageVariants,
+		jobs.TaskImageTagging,
+		jobs.TaskVectorIndex,
+	}
+	tasks := map[string]jobs.TaskSummary{
+		jobs.TaskImageVariants: {
 			ID:           jobs.TaskImageVariants,
 			ActiveCount:  0,
 			WaitingCount: 2,
 			FailedCount:  1,
 			Paused:       false,
 		},
+		jobs.TaskImageTagging: {
+			ID:           jobs.TaskImageTagging,
+			ActiveCount:  1,
+			WaitingCount: 0,
+			FailedCount:  0,
+			Paused:       false,
+		},
+		jobs.TaskVectorIndex: {
+			ID:           jobs.TaskVectorIndex,
+			ActiveCount:  0,
+			WaitingCount: 0,
+			FailedCount:  0,
+			Paused:       false,
+		},
+	}
+	return &fakeAdminJobService{
+		tasks: tasks,
+		order: order,
 		failed: map[int64]jobs.FailedJobItem{
 			10: {
 				ID:          10,
 				TaskID:      jobs.TaskImageVariants,
 				Target:      "broken.png",
+				TargetKind:  jobs.FailedJobTargetKindImage,
 				Error:       "decode error",
 				FailedAt:    now,
 				Attempts:    5,
@@ -44,11 +73,36 @@ func newFakeAdminJobService() *fakeAdminJobService {
 				ID:          11,
 				TaskID:      jobs.TaskImageVariants,
 				Target:      "running.png",
+				TargetKind:  jobs.FailedJobTargetKindImage,
 				Error:       "in progress",
 				FailedAt:    now,
 				Attempts:    1,
 				MaxAttempts: 5,
 			},
+			12: {
+				ID:          12,
+				TaskID:      jobs.TaskVectorIndex,
+				Target:      "",
+				TargetKind:  jobs.FailedJobTargetKindIndexForce,
+				Error:       "lock timeout",
+				FailedAt:    now,
+				Attempts:    3,
+				MaxAttempts: 3,
+			},
+		},
+		vectorIndex: &db.VectorIndexStatus{
+			IndexName:       db.VectorIndexName,
+			IndexExists:     true,
+			IndexValid:      true,
+			CurrentRowCount: 42,
+			IndexedRowCount: 42,
+			Lists:           []int{},
+			Probes:          "",
+			LastRebuiltAt:   now,
+			NeedsRebuild:    false,
+			RebuildReason:   "up_to_date",
+			DesiredLists:    []int{},
+			DesiredProbes:   "",
 		},
 	}
 }
@@ -56,110 +110,147 @@ func newFakeAdminJobService() *fakeAdminJobService {
 func (f *fakeAdminJobService) GetOverview(_ context.Context) (*jobs.Overview, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	taskList := make([]jobs.TaskSummary, 0, len(f.order))
+	for _, id := range f.order {
+		taskList = append(taskList, f.tasks[id])
+	}
 	list := make([]jobs.FailedJobItem, 0, len(f.failed))
 	for _, item := range f.failed {
 		list = append(list, item)
 	}
 	return &jobs.Overview{
-		Tasks:      []jobs.TaskSummary{f.task},
-		FailedJobs: list,
+		Tasks:       taskList,
+		FailedJobs:  list,
+		VectorIndex: f.vectorIndex,
 	}, nil
 }
 
-func (f *fakeAdminJobService) RunTask(_ context.Context, taskID, scope string) (int, error) {
+func (f *fakeAdminJobService) RunTask(_ context.Context, taskID, scope string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
-		return 0, jobs.ErrUnknownTask
+	task, ok := f.tasks[taskID]
+	if !ok {
+		return false, jobs.ErrUnknownTask
 	}
 	if scope != jobs.RunScopeMissing && scope != jobs.RunScopeAll {
-		return 0, jobs.ErrInvalidScope
+		return false, jobs.ErrInvalidScope
 	}
-	f.task.WaitingCount += 3
-	return 3, nil
+	task.WaitingCount++
+	f.tasks[taskID] = task
+	return true, nil
 }
 
 func (f *fakeAdminJobService) PauseTask(_ context.Context, taskID string) (*jobs.TaskSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
+	task, ok := f.tasks[taskID]
+	if !ok {
 		return nil, jobs.ErrUnknownTask
 	}
-	f.task.Paused = true
-	cp := f.task
+	task.Paused = true
+	f.tasks[taskID] = task
+	cp := task
 	return &cp, nil
 }
 
 func (f *fakeAdminJobService) ResumeTask(_ context.Context, taskID string) (*jobs.TaskSummary, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
+	task, ok := f.tasks[taskID]
+	if !ok {
 		return nil, jobs.ErrUnknownTask
 	}
-	f.task.Paused = false
-	cp := f.task
+	task.Paused = false
+	f.tasks[taskID] = task
+	cp := task
 	return &cp, nil
 }
 
 func (f *fakeAdminJobService) CancelWaitingTask(_ context.Context, taskID string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
+	task, ok := f.tasks[taskID]
+	if !ok {
 		return 0, jobs.ErrUnknownTask
 	}
-	n := int(f.task.WaitingCount)
-	f.task.WaitingCount = 0
+	n := int(task.WaitingCount)
+	task.WaitingCount = 0
+	f.tasks[taskID] = task
 	return n, nil
 }
 
 func (f *fakeAdminJobService) RetryFailedTask(_ context.Context, taskID string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
+	task, ok := f.tasks[taskID]
+	if !ok {
 		return 0, jobs.ErrUnknownTask
 	}
-	n := len(f.failed)
-	clear(f.failed)
-	f.task.FailedCount = 0
-	f.task.WaitingCount += int64(n)
+	n := 0
+	for id, item := range f.failed {
+		if item.TaskID == taskID {
+			delete(f.failed, id)
+			n++
+		}
+	}
+	task.FailedCount = 0
+	task.WaitingCount += int64(n)
+	f.tasks[taskID] = task
 	return n, nil
 }
 
 func (f *fakeAdminJobService) ClearFailedTask(_ context.Context, taskID string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if taskID != jobs.TaskImageVariants {
+	task, ok := f.tasks[taskID]
+	if !ok {
 		return 0, jobs.ErrUnknownTask
 	}
-	n := len(f.failed)
-	clear(f.failed)
-	f.task.FailedCount = 0
+	n := 0
+	for id, item := range f.failed {
+		if item.TaskID == taskID {
+			delete(f.failed, id)
+			n++
+		}
+	}
+	task.FailedCount = 0
+	f.tasks[taskID] = task
 	return n, nil
 }
 
 func (f *fakeAdminJobService) RetryFailedJob(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.failed[id]; !ok {
+	item, ok := f.failed[id]
+	if !ok {
 		return jobs.ErrJobNotFound
 	}
 	delete(f.failed, id)
-	f.task.FailedCount = int64(len(f.failed))
-	f.task.WaitingCount++
+	task := f.tasks[item.TaskID]
+	if task.FailedCount > 0 {
+		task.FailedCount--
+	}
+	task.WaitingCount++
+	f.tasks[item.TaskID] = task
 	return nil
 }
 
 func (f *fakeAdminJobService) DeleteFailedJob(_ context.Context, id int64) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if _, ok := f.failed[id]; !ok {
+	item, ok := f.failed[id]
+	if !ok {
 		return jobs.ErrJobNotFound
 	}
 	if id == 11 {
 		return jobs.ErrJobRunning
 	}
 	delete(f.failed, id)
-	f.task.FailedCount = int64(len(f.failed))
+	task := f.tasks[item.TaskID]
+	if task.FailedCount > 0 {
+		task.FailedCount--
+	}
+	f.tasks[item.TaskID] = task
 	return nil
 }
 
@@ -203,6 +294,8 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 	}{
 		{http.MethodGet, "/api/v1/admin/jobs/overview", nil},
 		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/run", map[string]string{"scope": "missing"}},
+		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_tagging/run", map[string]string{"scope": "missing"}},
+		{http.MethodPost, "/api/v1/admin/jobs/tasks/vector_index_maintenance/run", map[string]string{"scope": "all"}},
 		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/pause", nil},
 		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/cancel-waiting", nil},
 		{http.MethodDelete, "/api/v1/admin/jobs/tasks/image_variants/failed", nil},
@@ -211,15 +304,57 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 		require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", tc.method, tc.path)
 	}
 
-	// Admin can inspect overview, run tasks, pause/resume, cancel waiting, retry/delete failed jobs
+	// Admin can inspect overview including vector_index status
 	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/jobs/overview", nil, adminCookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	var overviewBody struct {
+		Tasks      []json.RawMessage `json:"tasks"`
+		FailedJobs []struct {
+			ID         int64  `json:"id"`
+			TaskID     string `json:"task_id"`
+			Target     string `json:"target"`
+			TargetKind string `json:"target_kind"`
+		} `json:"failed_jobs"`
+		VectorIndex *struct {
+			Ready           bool  `json:"ready"`
+			CurrentRowCount int64 `json:"current_row_count"`
+			IndexedRowCount int64 `json:"indexed_row_count"`
+			NeedsRebuild    bool  `json:"needs_rebuild"`
+		} `json:"vector_index"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &overviewBody))
+	assert.Len(t, overviewBody.Tasks, 3)
+	require.NotNil(t, overviewBody.VectorIndex)
+	assert.True(t, overviewBody.VectorIndex.Ready)
+	assert.Equal(t, int64(42), overviewBody.VectorIndex.CurrentRowCount)
+
+	byFailedID := make(map[int64]string, len(overviewBody.FailedJobs))
+	for _, fj := range overviewBody.FailedJobs {
+		byFailedID[fj.ID] = fj.TargetKind
+	}
+	assert.Equal(t, jobs.FailedJobTargetKindImage, byFailedID[10])
+	assert.Equal(t, jobs.FailedJobTargetKindIndexForce, byFailedID[12])
 
 	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/unknown/run", map[string]string{"scope": "missing"}, adminCookie)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/run", map[string]string{"scope": "missing"}, adminCookie)
-	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, runCase := range []struct {
+		path  string
+		scope string
+	}{
+		{"/api/v1/admin/jobs/tasks/image_variants/run", "missing"},
+		{"/api/v1/admin/jobs/tasks/image_tagging/run", "all"},
+		{"/api/v1/admin/jobs/tasks/vector_index_maintenance/run", "all"},
+	} {
+		rec = doJSON(t, h, http.MethodPost, runCase.path, map[string]string{"scope": runCase.scope}, adminCookie)
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		var runRes struct {
+			Queued bool `json:"queued"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &runRes))
+		assert.True(t, runRes.Queued)
+	}
 
 	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/pause", nil, adminCookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())

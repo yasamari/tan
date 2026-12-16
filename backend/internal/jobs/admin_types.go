@@ -4,13 +4,23 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/yasamari/tan/backend/internal/db"
 )
 
 const (
 	TaskImageVariants = "image_variants"
+	TaskImageTagging  = "image_tagging"
+	TaskVectorIndex   = "vector_index_maintenance"
 
 	RunScopeMissing = "missing"
 	RunScopeAll     = "all"
+
+	FailedJobTargetKindImage       = "image"
+	FailedJobTargetKindBulkMissing = "bulk_missing"
+	FailedJobTargetKindBulkAll     = "bulk_all"
+	FailedJobTargetKindIndexCheck  = "index_check"
+	FailedJobTargetKindIndexForce  = "index_force"
 )
 
 var (
@@ -23,14 +33,20 @@ var (
 type taskDefinition struct {
 	id        string
 	queueName string
-	kind      string
 }
 
 var registeredTasks = []taskDefinition{
 	{
 		id:        TaskImageVariants,
 		queueName: QueueImageVariants,
-		kind:      KindGenerateImageVariants,
+	},
+	{
+		id:        TaskImageTagging,
+		queueName: QueueImageTagging,
+	},
+	{
+		id:        TaskVectorIndex,
+		queueName: QueueVectorIndex,
 	},
 }
 
@@ -43,11 +59,12 @@ type TaskSummary struct {
 	Paused       bool   `json:"paused"`
 }
 
-// FailedJobItem represents a discarded background job with resolved human-friendly target details.
+// FailedJobItem represents a discarded background job with resolved target metadata.
 type FailedJobItem struct {
 	ID          int64     `json:"id"`
 	TaskID      string    `json:"task_id"`
 	Target      string    `json:"target"`
+	TargetKind  string    `json:"target_kind,omitempty"`
 	Error       string    `json:"error"`
 	Trace       string    `json:"trace,omitempty"`
 	FailedAt    time.Time `json:"failed_at"`
@@ -57,14 +74,15 @@ type FailedJobItem struct {
 
 // Overview provides the task-centric administrative view of background processing.
 type Overview struct {
-	Tasks      []TaskSummary   `json:"tasks"`
-	FailedJobs []FailedJobItem `json:"failed_jobs"`
+	Tasks       []TaskSummary         `json:"tasks"`
+	FailedJobs  []FailedJobItem       `json:"failed_jobs"`
+	VectorIndex *db.VectorIndexStatus `json:"vector_index,omitempty"`
 }
 
 // AdminService exposes task-centric administrative operations for background jobs.
 type AdminService interface {
 	GetOverview(ctx context.Context) (*Overview, error)
-	RunTask(ctx context.Context, taskID, scope string) (int, error)
+	RunTask(ctx context.Context, taskID, scope string) (bool, error)
 	PauseTask(ctx context.Context, taskID string) (*TaskSummary, error)
 	ResumeTask(ctx context.Context, taskID string) (*TaskSummary, error)
 	CancelWaitingTask(ctx context.Context, taskID string) (int, error)

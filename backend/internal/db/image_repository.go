@@ -18,8 +18,9 @@ type ImageRepository interface {
 	CreateImageWithTx(ctx context.Context, img *Image, afterInsert func(ctx context.Context, tx pgx.Tx) error) error
 	GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error)
 	UpsertImageVariant(ctx context.Context, variant *ImageVariant) error
+	GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error)
 	ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error)
-	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, limit int) ([]uuid.UUID, error)
+	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 }
@@ -120,6 +121,22 @@ func (r *BunImageRepository) UpsertImageVariant(ctx context.Context, variant *Im
 	return err
 }
 
+func (r *BunImageRepository) GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error) {
+	variant := new(ImageVariant)
+	err := r.db.NewSelect().
+		Model(variant).
+		Where("image_id = ? AND kind = ?", imageID, kind).
+		Limit(1).
+		Scan(ctx)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return variant, nil
+}
+
 func (r *BunImageRepository) ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error) {
 	var variants []ImageVariant
 	err := r.db.NewSelect().
@@ -133,7 +150,7 @@ func (r *BunImageRepository) ListImageVariants(ctx context.Context, imageID uuid
 	return variants, nil
 }
 
-func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, limit int) ([]uuid.UUID, error) {
+func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
 	if len(requiredKinds) == 0 {
 		return nil, nil
 	}
@@ -144,16 +161,22 @@ func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, re
 		return nil, errors.New("pgx pool is required to query missing variants")
 	}
 
+	var cursor any
+	if afterID != nil && *afterID != uuid.Nil {
+		cursor = *afterID
+	}
+
 	rows, err := r.pool.Query(ctx, `
 		SELECT i.id
 		FROM images i
 		LEFT JOIN image_variants iv
 			ON iv.image_id = i.id AND iv.kind = ANY($1)
-		GROUP BY i.id, i.created_at
-		HAVING COUNT(DISTINCT iv.kind) < $2
-		ORDER BY i.created_at DESC
-		LIMIT $3
-	`, requiredKinds, len(requiredKinds), limit)
+		WHERE ($2::uuid IS NULL OR i.id > $2)
+		GROUP BY i.id
+		HAVING COUNT(DISTINCT iv.kind) < $3
+		ORDER BY i.id ASC
+		LIMIT $4
+	`, requiredKinds, cursor, len(requiredKinds), limit)
 	if err != nil {
 		return nil, err
 	}

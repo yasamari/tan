@@ -1,0 +1,149 @@
+package db
+
+import (
+	"context"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"github.com/yasamari/tan/backend/internal/config"
+)
+
+func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
+	dsn := os.Getenv("TAN_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("TAN_TEST_DATABASE_URL is not set")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	handle, err := Open(ctx, config.Config{
+		DatabaseURL: dsn,
+	})
+	require.NoError(t, err)
+	defer func() { _ = handle.Close() }()
+
+	_, err = Migrate(ctx, handle.Bun)
+	require.NoError(t, err)
+
+	var extVersion string
+	require.NoError(t, handle.Pool.QueryRow(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vchord'`).Scan(&extVersion))
+	assert.Equal(t, "1.5.0", extVersion)
+
+	userID, err := uuid.NewV7()
+	require.NoError(t, err)
+	_, err = handle.Pool.Exec(ctx, `
+		INSERT INTO users (id, username, password_hash, role)
+		VALUES ($1, $2, 'hash', 'admin')
+	`, userID, "pg_tester_"+userID.String()[:8])
+	require.NoError(t, err)
+
+	imgRepo := NewImageRepository(handle.Bun, handle.Pool)
+	tagRepo := NewTagRepository(handle.Bun, handle.Pool)
+	vecRepo := NewVectorIndexRepository(handle.Pool)
+
+	img1ID, err := uuid.NewV7()
+	require.NoError(t, err)
+	img2ID, err := uuid.NewV7()
+	require.NoError(t, err)
+
+	for _, id := range []uuid.UUID{img1ID, img2ID} {
+		require.NoError(t, imgRepo.CreateImage(ctx, &Image{
+			ID:               id,
+			UserID:           userID,
+			OriginalFilename: id.String() + ".png",
+			StoragePath:      "originals/" + id.String() + ".png",
+			MimeType:         "image/png",
+			SizeBytes:        1234,
+			SHA256:           id.String(),
+			CreatedAt:        time.Now().UTC(),
+		}))
+	}
+
+	emb1 := make([]float32, 1024)
+	emb1[0] = 1.0
+	emb2 := make([]float32, 1024)
+	emb2[1] = 1.0
+
+	// 1. Initial auto tagging
+	require.NoError(t, tagRepo.SaveAutoTaggingResult(ctx, SaveAutoTaggingParams{
+		ImageID: img1ID,
+		ModelID: "yasamari/pixai-tagger-v1.0-onnx",
+		Tags: []PredictedTagInput{
+			{Name: "1girl", Category: TagCategoryGeneral, Confidence: 0.95},
+			{Name: "solo", Category: TagCategoryGeneral, Confidence: 0.90},
+			{Name: "old_auto_tag", Category: TagCategoryGeneral, Confidence: 0.45},
+		},
+		Embedding: emb1,
+	}))
+	require.NoError(t, tagRepo.SaveAutoTaggingResult(ctx, SaveAutoTaggingParams{
+		ImageID: img2ID,
+		ModelID: "yasamari/pixai-tagger-v1.0-onnx",
+		Tags: []PredictedTagInput{
+			{Name: "1boy", Category: TagCategoryGeneral, Confidence: 0.91},
+		},
+		Embedding: emb2,
+	}))
+
+	// 2. Manual deletion of "solo" and manual addition of "custom_manual_tag"
+	require.NoError(t, tagRepo.RemoveManualImageTag(ctx, img1ID, "solo", TagCategoryGeneral))
+	require.NoError(t, tagRepo.AddManualImageTag(ctx, img1ID, "custom_manual_tag", TagCategoryArtist))
+
+	// 3. Re-generate tags: "solo" must stay deleted, "custom_manual_tag" stays manual_added,
+	//    "old_auto_tag" is cleaned up, "new_auto_tag" is inserted.
+	require.NoError(t, tagRepo.SaveAutoTaggingResult(ctx, SaveAutoTaggingParams{
+		ImageID: img1ID,
+		ModelID: "yasamari/pixai-tagger-v1.0-onnx",
+		Tags: []PredictedTagInput{
+			{Name: "1girl", Category: TagCategoryGeneral, Confidence: 0.98},
+			{Name: "solo", Category: TagCategoryGeneral, Confidence: 0.92},
+			{Name: "new_auto_tag", Category: TagCategoryGeneral, Confidence: 0.70},
+		},
+		Embedding: emb1,
+	}))
+
+	tags, err := tagRepo.ListImageTags(ctx, img1ID)
+	require.NoError(t, err)
+	byName := make(map[string]ImageTagWithDetails, len(tags))
+	for _, tg := range tags {
+		byName[tg.Name] = tg
+	}
+	assert.Contains(t, byName, "1girl")
+	assert.Contains(t, byName, "new_auto_tag")
+	assert.Contains(t, byName, "custom_manual_tag")
+	assert.Equal(t, TagSourceManualAdded, byName["custom_manual_tag"].Source)
+	assert.NotContains(t, byName, "solo")
+	assert.NotContains(t, byName, "old_auto_tag")
+
+	// 4. VectorChord maintenance: non-forced skips when below 100k; forced performs CONCURRENTLY swap.
+	checkRes, err := vecRepo.MaintainVectorIndex(ctx, false)
+	require.NoError(t, err)
+	assert.False(t, checkRes.Rebuilt)
+	assert.Equal(t, "up_to_date", checkRes.Reason)
+
+	forceRes, err := vecRepo.MaintainVectorIndex(ctx, true)
+	require.NoError(t, err)
+	assert.True(t, forceRes.Rebuilt)
+	assert.Equal(t, "manual_force", forceRes.Reason)
+	require.NotNil(t, forceRes.Status)
+	assert.True(t, forceRes.Status.IndexExists)
+	assert.True(t, forceRes.Status.IndexValid)
+	assert.Equal(t, int64(2), forceRes.Status.IndexedRowCount)
+
+	// 5. Cosine vector search query using VectorChord vchordrq index
+	queryVec, err := FormatVector(emb1)
+	require.NoError(t, err)
+	var closestID uuid.UUID
+	require.NoError(t, handle.Pool.QueryRow(ctx, `
+		SELECT image_id
+		FROM image_embeddings
+		ORDER BY embedding <=> $1::vector
+		LIMIT 1
+	`, queryVec).Scan(&closestID))
+	assert.Equal(t, img1ID, closestID)
+}

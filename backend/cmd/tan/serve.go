@@ -39,6 +39,10 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		"api", cfg.EnableAPI,
 		"image_variant_worker", cfg.EnableImageVariantWorker,
 		"worker_concurrency", cfg.ImageVariantWorkerConcurrency,
+		"tagger_worker", cfg.EnableTaggerWorker,
+		"tagger_worker_concurrency", cfg.TaggerWorkerConcurrency,
+		"vector_index_worker", cfg.EnableVectorIndexWorker,
+		"vector_index_maintenance_interval", cfg.VectorIndexMaintenanceInterval.String(),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -99,7 +103,7 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		if err != nil {
 			return fmt.Errorf("init job manager: %w", err)
 		}
-		if cfg.EnableImageVariantWorker {
+		if cfg.HasWorkers() {
 			if err := jobMgr.Start(ctx); err != nil {
 				return fmt.Errorf("start river worker: %w", err)
 			}

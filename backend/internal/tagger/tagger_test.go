@@ -1,0 +1,187 @@
+package tagger
+
+import (
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/cshum/vipsgen/v2/vips"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	ort "github.com/yalue/onnxruntime_go"
+
+	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/imaging"
+)
+
+func TestLoadModelMetadataAndDecodeOutputs(t *testing.T) {
+	dir := t.TempDir()
+	configPath := filepath.Join(dir, "config.json")
+	ppPath := filepath.Join(dir, "preprocessor_config.json")
+
+	configJSON := `{
+		"img_size": 1008,
+		"embed_dim": 4,
+		"num_classes": 6,
+		"tags": ["1girl", "hatsune_miku", "touhou", "bkub", "highres", "rating:g"],
+		"tags_split": [
+			["general", 1],
+			["character", 1],
+			["copyright", 1],
+			["style", 1],
+			["meta", 1],
+			["rating", 1]
+		],
+		"category_best_threshold": {
+			"general": 0.17,
+			"character": 0.27,
+			"copyright": 0.24,
+			"style": 0.15,
+			"meta": 0.17,
+			"rating": 0.41
+		},
+		"tags_best_threshold": null
+	}`
+	ppJSON := `{"size": 1008}`
+
+	require.NoError(t, os.WriteFile(configPath, []byte(configJSON), 0o644))
+	require.NoError(t, os.WriteFile(ppPath, []byte(ppJSON), 0o644))
+
+	meta, err := LoadPixAIV1Metadata(configPath, ppPath)
+	require.NoError(t, err)
+	assert.Equal(t, 1008, meta.ImageSize)
+	assert.Equal(t, 4, meta.EmbedDim)
+	assert.Len(t, meta.Tags, 6)
+
+	thresholds, err := meta.BuildThresholds(ThresholdOverrides{})
+	require.NoError(t, err)
+	assert.InDeltaSlice(t, []float32{0.17, 0.27, 0.24, 0.15, 0.17, 0.41}, thresholds, 1e-6)
+
+	overrideGen := 0.5
+	thresholdsWithOverride, err := meta.BuildThresholds(ThresholdOverrides{General: &overrideGen})
+	require.NoError(t, err)
+	assert.InDelta(t, 0.5, thresholdsWithOverride[0], 1e-6)
+	assert.InDelta(t, 0.27, thresholdsWithOverride[1], 1e-6)
+
+	// logit(p) = ln(p / (1-p)):
+	// index 0: 1.0 -> ~0.731 > 0.17 (hit)
+	// index 1: exact boundary -> must NOT hit (strict >)
+	// index 2: -2.0 -> ~0.119 <= 0.24 (miss)
+	// index 3: 0.0 -> 0.5 > 0.15 (hit)
+	// index 4: -3.0 -> ~0.047 <= 0.17 (miss)
+	// index 5: 2.0 -> ~0.881 > 0.41 (hit)
+	exactCharLogit := float32(math.Log(float64(thresholds[1]) / float64(1.0-thresholds[1])))
+	logits := []float32{1.0, exactCharLogit, -2.0, 0.0, -3.0, 2.0}
+	rawEmbed := []float32{3.0, 4.0, 0.0, 0.0}
+
+	tags, normEmbed, err := meta.DecodeOutputs(logits, rawEmbed, thresholds)
+	require.NoError(t, err)
+
+	require.Len(t, tags, 3)
+	assert.Equal(t, "rating:g", tags[0].Name)
+	assert.Equal(t, db.TagCategoryRating, tags[0].Category)
+	assert.Equal(t, "1girl", tags[1].Name)
+	assert.Equal(t, db.TagCategoryGeneral, tags[1].Category)
+	assert.Equal(t, "bkub", tags[2].Name)
+	assert.Equal(t, db.TagCategoryStyle, tags[2].Category)
+
+	assert.InDeltaSlice(t, []float32{0.6, 0.8, 0.0, 0.0}, normEmbed, 1e-6)
+
+	// Non-finite embedding values must fail validation.
+	_, _, err = meta.DecodeOutputs(logits, []float32{float32(math.NaN()), 1, 0, 0}, thresholds)
+	require.Error(t, err)
+}
+
+func TestPreprocessImage_AlphaWhiteLetterboxBlackAndCHWOrder(t *testing.T) {
+	imaging.Startup(nil)
+
+	const (
+		srcW       = 400
+		srcH       = 200
+		outputSize = 1008
+	)
+
+	img := image.NewNRGBA(image.Rect(0, 0, srcW, srcH))
+	for y := 0; y < srcH; y++ {
+		for x := 0; x < srcW; x++ {
+			if x < srcW/2 {
+				// Left half fully transparent -> must composite over white (+1, +1, +1)
+				img.SetNRGBA(x, y, color.NRGBA{R: 0, G: 0, B: 0, A: 0})
+			} else {
+				// Right half pure red -> must map to R=+1, G=-1, B=-1
+				img.SetNRGBA(x, y, color.NRGBA{R: 255, G: 0, B: 0, A: 255})
+			}
+		}
+	}
+
+	dir := t.TempDir()
+	pngPath := filepath.Join(dir, "sample.png")
+	f, err := os.Create(pngPath)
+	require.NoError(t, err)
+	require.NoError(t, png.Encode(f, img))
+	require.NoError(t, f.Close())
+
+	// Also test WebP (preview variant format) round-trip.
+	vimg, err := vips.NewImageFromFile(pngPath, nil)
+	require.NoError(t, err)
+	webpPath := filepath.Join(dir, "preview.webp")
+	require.NoError(t, vimg.Webpsave(webpPath, &vips.WebpsaveOptions{Lossless: true}))
+	vimg.Close()
+
+	tensor, err := PreprocessPixAIV1Image(webpPath, outputSize)
+	require.NoError(t, err)
+
+	planeSize := outputSize * outputSize
+	require.Len(t, tensor, 3*planeSize)
+
+	at := func(c, y, x int) float32 {
+		return tensor[c*planeSize+y*outputSize+x]
+	}
+
+	// Top padding border (resized image is 1008x504 centered vertically: y in [252, 756)).
+	assert.InDelta(t, -1.0, at(0, 10, 500), 1e-3)
+	assert.InDelta(t, -1.0, at(1, 10, 500), 1e-3)
+	assert.InDelta(t, -1.0, at(2, 10, 500), 1e-3)
+
+	// Bottom padding border.
+	assert.InDelta(t, -1.0, at(0, 990, 500), 1e-3)
+	assert.InDelta(t, -1.0, at(1, 990, 500), 1e-3)
+	assert.InDelta(t, -1.0, at(2, 990, 500), 1e-3)
+
+	// Left side inside content -> transparent composited over white -> (+1, +1, +1).
+	assert.InDelta(t, 1.0, at(0, 504, 100), 0.02)
+	assert.InDelta(t, 1.0, at(1, 504, 100), 0.02)
+	assert.InDelta(t, 1.0, at(2, 504, 100), 0.02)
+
+	// Right side inside content -> solid red -> (+1, -1, -1).
+	assert.InDelta(t, 1.0, at(0, 504, 900), 0.02)
+	assert.InDelta(t, -1.0, at(1, 504, 900), 0.02)
+	assert.InDelta(t, -1.0, at(2, 504, 900), 0.02)
+}
+
+func TestONNXRuntimeInitialization(t *testing.T) {
+	libPath := os.Getenv("TAN_ONNXRUNTIME_LIB_PATH")
+	if libPath == "" {
+		t.Skip("TAN_ONNXRUNTIME_LIB_PATH is not set")
+	}
+
+	require.NoError(t, ensureORTEnvironment(libPath))
+	t.Cleanup(func() {
+		_ = releaseORTEnvironment()
+	})
+
+	opts, err := ort.NewSessionOptions()
+	require.NoError(t, err)
+	defer func() { _ = opts.Destroy() }()
+
+	// Verify OpenVINO execution provider option binding works against the Nix onnxruntime library.
+	err = opts.AppendExecutionProviderOpenVINO(map[string]string{
+		"device_type": "CPU",
+		"cache_dir":   t.TempDir(),
+	})
+	require.NoError(t, err)
+}

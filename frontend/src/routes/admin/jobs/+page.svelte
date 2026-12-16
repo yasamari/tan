@@ -22,7 +22,10 @@
 	import AdminFailedJobsList from '#lib/components/admin/AdminFailedJobsList.svelte';
 	import AdminJobDialogs from '#lib/components/admin/AdminJobDialogs.svelte';
 	import AdminJobTaskCard from '#lib/components/admin/AdminJobTaskCard.svelte';
-	import { getTaskMeta } from '#lib/components/admin/task-meta.ts';
+	import {
+		getFailedJobLabel,
+		getTaskMeta,
+	} from '#lib/components/admin/task-meta.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 
@@ -48,6 +51,7 @@
 
 	let tasks = $derived(overview?.tasks ?? []);
 	let failedJobs = $derived(overview?.failed_jobs ?? []);
+	let vectorIndex = $derived(overview?.vector_index);
 	let hasActiveWork = $derived(
 		tasks.some((t) => t.active_count > 0 || t.waiting_count > 0),
 	);
@@ -141,13 +145,12 @@
 	async function handleRunMissing(task: AdminJobTaskResponse) {
 		if (busyTaskAction !== null) return;
 		busyTaskAction = `${task.id}:missing`;
+		const meta = getTaskMeta(task.id);
 		try {
 			const res = await runAdminJobTask(task.id, { scope: 'missing' });
-			if (res.enqueued_count === 0) {
-				toast.show('未生成の対象はありません');
-			} else {
-				toast.show(`${res.enqueued_count} 件の処理を登録しました`);
-			}
+			toast.show(
+				res.queued ? meta.queuedMissingToast : meta.alreadyQueuedMissingToast,
+			);
 			await loadOverview(true);
 		} catch (err: unknown) {
 			handleApiError(err, 'タスクの実行開始に失敗しました');
@@ -159,16 +162,13 @@
 	async function confirmRegenerateAll() {
 		if (!regenerateTaskTarget || busyTaskAction !== null) return;
 		const task = regenerateTaskTarget;
+		const meta = getTaskMeta(task.id);
 		busyTaskAction = `${task.id}:all`;
 		try {
 			const res = await runAdminJobTask(task.id, { scope: 'all' });
 			regenerateDialogOpen = false;
 			regenerateTaskTarget = null;
-			if (res.enqueued_count === 0) {
-				toast.show('再生成の対象画像はありません');
-			} else {
-				toast.show(`${res.enqueued_count} 件の再生成を登録しました`);
-			}
+			toast.show(res.queued ? meta.queuedAllToast : meta.alreadyQueuedAllToast);
 			await loadOverview(true);
 		} catch (err: unknown) {
 			handleApiError(err, '再生成の登録に失敗しました');
@@ -261,7 +261,9 @@
 				errorDetailDialogOpen = false;
 				errorDetailJob = null;
 			}
-			toast.show(`${job.target || 'ジョブ'} を再試行キューに戻しました`);
+			toast.show(
+				`${getFailedJobLabel(job).primary} を再試行キューに戻しました`,
+			);
 			await loadOverview(true);
 		} catch (err: unknown) {
 			handleApiError(err, 'ジョブの再試行に失敗しました');
@@ -291,7 +293,7 @@
 
 <div class="jobs-page">
 	<p class="page-description">
-		画像変換などのバックグラウンドタスクの実行状況を確認・操作します。
+		画像の変換や自動タグ付け、類似検索インデックスの最適化などのバックグラウンド処理を確認・操作します。
 	</p>
 
 	{#if initialLoading}
@@ -318,6 +320,9 @@
 				{#each tasks as task (task.id)}
 					<AdminJobTaskCard
 						{task}
+						vectorIndex={task.id === 'vector_index_maintenance'
+							? vectorIndex
+							: undefined}
 						{busyTaskAction}
 						onRunMissing={handleRunMissing}
 						onRequestRegenerate={(target) => {

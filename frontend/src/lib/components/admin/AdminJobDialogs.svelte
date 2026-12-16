@@ -4,7 +4,11 @@
 		AdminFailedJobResponse,
 		AdminJobTaskResponse,
 	} from '#lib/api/generated/model/index.ts';
-	import { formatJobDate, getTaskMeta } from './task-meta.ts';
+	import {
+		formatJobDate,
+		getFailedJobLabel,
+		getTaskMeta,
+	} from './task-meta.ts';
 
 	interface Props {
 		regenerateDialogOpen: boolean;
@@ -43,12 +47,19 @@
 		onRetrySingle,
 		onDeleteSingle,
 	}: Props = $props();
+
+	let regenerateMeta = $derived(
+		regenerateTaskTarget ? getTaskMeta(regenerateTaskTarget.id) : null,
+	);
+	let errorDetailLabel = $derived(
+		errorDetailJob ? getFailedJobLabel(errorDetailJob) : null,
+	);
 </script>
 
 <Dialog
 	bind:open={regenerateDialogOpen}
-	headline="すべての画像を再生成しますか？"
-	supportingText="ライブラリ内のすべてのアップロード済み画像に対して、サムネイルとプレビューを再生成するジョブを登録します。"
+	headline={regenerateMeta?.confirmAllHeadline ?? 'すべて再生成しますか？'}
+	supportingText={regenerateMeta?.confirmAllDescription}
 >
 	{#snippet actions()}
 		<Button
@@ -68,7 +79,7 @@
 				busyTaskAction === `${regenerateTaskTarget.id}:all`}
 			onclick={onConfirmRegenerateAll}
 		>
-			すべて再生成
+			{regenerateMeta?.confirmAllButtonLabel ?? 'すべて再生成'}
 		</Button>
 	{/snippet}
 </Dialog>
@@ -132,9 +143,7 @@
 
 <Dialog
 	bind:open={errorDetailDialogOpen}
-	headline={errorDetailJob
-		? errorDetailJob.target || getTaskMeta(errorDetailJob.task_id).title
-		: 'エラー詳細'}
+	headline={errorDetailLabel ? errorDetailLabel.primary : 'エラー詳細'}
 	supportingText={errorDetailJob
 		? `${getTaskMeta(errorDetailJob.task_id).title}・${formatJobDate(errorDetailJob.failed_at)}`
 		: undefined}

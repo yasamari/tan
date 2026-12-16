@@ -64,3 +64,15 @@ func envDuration(key string, fallback time.Duration) (time.Duration, error) {
 	}
 	return parsed, nil
 }
+
+func envOptionalFloat64(key string) (*float64, error) {
+	v, ok := os.LookupEnv(key)
+	if !ok || strings.TrimSpace(v) == "" {
+		return nil, nil
+	}
+	parsed, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+	if err != nil {
+		return nil, fmt.Errorf("invalid float for %s: %w", key, err)
+	}
+	return &parsed, nil
+}

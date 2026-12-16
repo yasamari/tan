@@ -9,6 +9,6 @@
 export interface RunAdminTaskOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Number of new jobs enqueued */
-  enqueued_count: number;
+  /** Whether a new background job was queued (false if an identical job is already active) */
+  queued: boolean;
 }

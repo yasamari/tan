@@ -1,11 +1,19 @@
 <script lang="ts">
 	import { Button, Card, Divider, LinearProgress } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
-	import type { AdminJobTaskResponse } from '#lib/api/generated/model/index.ts';
-	import { getTaskMeta, getTaskStatusBadge } from './task-meta.ts';
+	import type {
+		AdminJobTaskResponse,
+		AdminVectorIndexStatusResponse,
+	} from '#lib/api/generated/model/index.ts';
+	import {
+		formatOptionalJobDate,
+		getTaskMeta,
+		getTaskStatusBadge,
+	} from './task-meta.ts';
 
 	interface Props {
 		task: AdminJobTaskResponse;
+		vectorIndex?: AdminVectorIndexStatusResponse;
 		busyTaskAction: string | null;
 		onRunMissing: (task: AdminJobTaskResponse) => void;
 		onRequestRegenerate: (task: AdminJobTaskResponse) => void;
@@ -15,6 +23,7 @@
 
 	let {
 		task,
+		vectorIndex,
 		busyTaskAction,
 		onRunMissing,
 		onRequestRegenerate,
@@ -28,25 +37,26 @@
 
 <Card variant="filled" type="text" class="task-card">
 	<div class="task-header">
-		<span class="task-icon">
-			<Icon>{meta.icon}</Icon>
-		</span>
+		<div class="task-header-top">
+			<span class="task-icon">
+				<Icon>{meta.icon}</Icon>
+			</span>
 
-		<div class="task-header-text">
 			<h3 class="task-title">{meta.title}</h3>
-			{#if meta.description}
-				<p class="task-description">{meta.description}</p>
-			{/if}
+
+			<span class={['status-pill', `status-pill-${badge.tone}`]}>
+				<span
+					class={badge.tone === 'active' ? 'status-icon-spin' : 'status-icon'}
+				>
+					<Icon>{badge.icon}</Icon>
+				</span>
+				<span>{badge.label}</span>
+			</span>
 		</div>
 
-		<span class={['status-pill', `status-pill-${badge.tone}`]}>
-			<span
-				class={badge.tone === 'active' ? 'status-icon-spin' : 'status-icon'}
-			>
-				<Icon>{badge.icon}</Icon>
-			</span>
-			<span>{badge.label}</span>
-		</span>
+		{#if meta.description}
+			<p class="task-description">{meta.description}</p>
+		{/if}
 	</div>
 
 	{#if task.active_count > 0}
@@ -83,6 +93,52 @@
 		</div>
 	</div>
 
+	{#if task.id === 'vector_index_maintenance' && vectorIndex}
+		<div class="vector-index-summary">
+			<div class="vector-index-summary-header">
+				<span class="vector-index-label">インデックス状態</span>
+				<span
+					class={[
+						'vector-health-badge',
+						!vectorIndex.ready && 'vector-health-error',
+						vectorIndex.ready &&
+							vectorIndex.needs_rebuild &&
+							'vector-health-warn',
+					]}
+				>
+					{#if !vectorIndex.ready}
+						再構築が必要
+					{:else if vectorIndex.needs_rebuild}
+						最適化を推奨
+					{:else}
+						良好
+					{/if}
+				</span>
+			</div>
+
+			<div class="vector-index-meta-grid">
+				<div class="vector-meta-item">
+					<span class="vector-meta-label">解析済み画像数</span>
+					<span class="vector-meta-value">
+						{vectorIndex.current_row_count.toLocaleString('ja-JP')} 件
+					</span>
+				</div>
+				<div class="vector-meta-item">
+					<span class="vector-meta-label">前回最適化時の画像数</span>
+					<span class="vector-meta-value">
+						{vectorIndex.indexed_row_count.toLocaleString('ja-JP')} 件
+					</span>
+				</div>
+				<div class="vector-meta-item">
+					<span class="vector-meta-label">最終最適化</span>
+					<span class="vector-meta-value">
+						{formatOptionalJobDate(vectorIndex.last_rebuilt_at)}
+					</span>
+				</div>
+			</div>
+		</div>
+	{/if}
+
 	<Divider />
 
 	<div class="task-actions">
@@ -98,7 +154,7 @@
 				{#snippet start()}
 					<Icon>play_arrow</Icon>
 				{/snippet}
-				未生成を実行
+				{meta.runMissingLabel}
 			</Button>
 
 			<Button
@@ -111,7 +167,7 @@
 				{#snippet start()}
 					<Icon>restart_alt</Icon>
 				{/snippet}
-				すべて再生成
+				{meta.runAllLabel}
 			</Button>
 		</div>
 
@@ -159,8 +215,14 @@
 
 	.task-header {
 		display: flex;
+		flex-direction: column;
+		gap: 0.375rem;
+	}
+
+	.task-header-top {
+		display: flex;
 		align-items: flex-start;
-		gap: 0.75rem;
+		gap: 0.625rem;
 	}
 
 	.task-icon {
@@ -170,15 +232,9 @@
 		color: var(--np-color-on-surface-variant);
 	}
 
-	.task-header-text {
+	.task-title {
 		flex: 1;
 		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 0.125rem;
-	}
-
-	.task-title {
 		margin: 0;
 		font-size: 1rem;
 		line-height: 1.5rem;
@@ -323,8 +379,77 @@
 		gap: 0.5rem;
 	}
 
+	.vector-index-summary {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+		margin-bottom: 0.25rem;
+		padding: 0.75rem;
+		border-radius: var(--np-shape-corner-medium);
+		background-color: var(--np-color-surface-container);
+	}
+
+	.vector-index-summary-header {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+
+	.vector-index-label {
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.vector-health-badge {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.125rem 0.5rem;
+		border-radius: var(--np-shape-corner-full);
+		font-size: 0.75rem;
+		font-weight: 500;
+		background-color: var(--np-color-surface-container-highest);
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.vector-health-warn {
+		background-color: var(--np-color-tertiary-container);
+		color: var(--np-color-on-tertiary-container);
+	}
+
+	.vector-health-error {
+		background-color: var(--np-color-error-container);
+		color: var(--np-color-on-error-container);
+	}
+
+	.vector-index-meta-grid {
+		display: grid;
+		grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+		gap: 0.5rem 0.75rem;
+	}
+
+	.vector-meta-item {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
+	}
+
+	.vector-meta-label {
+		font-size: 0.75rem;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.vector-meta-value {
+		font-size: 0.8125rem;
+		font-weight: 500;
+		font-variant-numeric: tabular-nums;
+		color: var(--np-color-on-surface);
+	}
+
 	@media (max-width: 520px) {
-		.task-header {
+		.task-header-top {
 			flex-wrap: wrap;
 		}
 	}

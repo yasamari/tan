@@ -13,7 +13,8 @@ type AdminJobTaskResponse struct {
 type AdminFailedJobResponse struct {
 	ID          int64     `json:"id" doc:"Job ID"`
 	TaskID      string    `json:"task_id" doc:"Task identifier"`
-	Target      string    `json:"target" doc:"Human-readable target (e.g. original filename)"`
+	Target      string    `json:"target" doc:"Target label when applicable (e.g. original filename)"`
+	TargetKind  string    `json:"target_kind,omitempty" doc:"Machine-readable target category (image, bulk_missing, bulk_all, index_check, index_force)"`
 	Error       string    `json:"error" doc:"Latest error message"`
 	Trace       string    `json:"trace,omitempty" doc:"Optional panic stack trace"`
 	FailedAt    time.Time `json:"failed_at" doc:"Timestamp when the job failed"`
@@ -21,10 +22,19 @@ type AdminFailedJobResponse struct {
 	MaxAttempts int       `json:"max_attempts" doc:"Maximum configured attempts"`
 }
 
+type AdminVectorIndexStatusResponse struct {
+	Ready           bool      `json:"ready" doc:"Whether the search index is built and valid"`
+	CurrentRowCount int64     `json:"current_row_count" doc:"Current number of analyzed images"`
+	IndexedRowCount int64     `json:"indexed_row_count" doc:"Number of images when the index was last optimized"`
+	LastRebuiltAt   time.Time `json:"last_rebuilt_at" doc:"Timestamp when the index was last optimized"`
+	NeedsRebuild    bool      `json:"needs_rebuild" doc:"Whether optimization is recommended"`
+}
+
 type AdminJobsOverviewOutput struct {
 	Body struct {
-		Tasks      []AdminJobTaskResponse   `json:"tasks"`
-		FailedJobs []AdminFailedJobResponse `json:"failed_jobs"`
+		Tasks       []AdminJobTaskResponse          `json:"tasks"`
+		FailedJobs  []AdminFailedJobResponse        `json:"failed_jobs"`
+		VectorIndex *AdminVectorIndexStatusResponse `json:"vector_index,omitempty" doc:"Current search index status"`
 	}
 }
 
@@ -41,7 +51,7 @@ type RunAdminTaskInput struct {
 
 type RunAdminTaskOutput struct {
 	Body struct {
-		EnqueuedCount int `json:"enqueued_count" doc:"Number of new jobs enqueued"`
+		Queued bool `json:"queued" doc:"Whether a new background job was queued (false if an identical job is already active)"`
 	}
 }
 

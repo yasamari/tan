@@ -23,7 +23,10 @@ components:
           format: int64
           type: integer
         target:
-          description: Human-readable target (e.g. original filename)
+          description: Target label when applicable (e.g. original filename)
+          type: string
+        target_kind:
+          description: Machine-readable target category (image, bulk_missing, bulk_all, index_check, index_force)
           type: string
         task_id:
           description: Task identifier
@@ -93,9 +96,40 @@ components:
             $ref: "#/components/schemas/AdminJobTaskResponse"
           nullable: true
           type: array
+        vector_index:
+          $ref: "#/components/schemas/AdminVectorIndexStatusResponse"
+          description: Current search index status
       required:
         - tasks
         - failed_jobs
+      type: object
+    AdminVectorIndexStatusResponse:
+      additionalProperties: false
+      properties:
+        current_row_count:
+          description: Current number of analyzed images
+          format: int64
+          type: integer
+        indexed_row_count:
+          description: Number of images when the index was last optimized
+          format: int64
+          type: integer
+        last_rebuilt_at:
+          description: Timestamp when the index was last optimized
+          format: date-time
+          type: string
+        needs_rebuild:
+          description: Whether optimization is recommended
+          type: boolean
+        ready:
+          description: Whether the search index is built and valid
+          type: boolean
+      required:
+        - ready
+        - current_row_count
+        - indexed_row_count
+        - last_rebuilt_at
+        - needs_rebuild
       type: object
     AuthConfigOutputBody:
       additionalProperties: false
@@ -463,12 +497,11 @@ components:
           format: uri
           readOnly: true
           type: string
-        enqueued_count:
-          description: Number of new jobs enqueued
-          format: int64
-          type: integer
+        queued:
+          description: Whether a new background job was queued (false if an identical job is already active)
+          type: boolean
       required:
-        - enqueued_count
+        - queued
       type: object
     SessionResponse:
       additionalProperties: false

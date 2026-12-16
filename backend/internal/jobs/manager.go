@@ -22,25 +22,32 @@ var _ do.ShutdownerWithContextAndError = (*Manager)(nil)
 
 // Manager owns the RiverQueue client lifecycle, job enqueueing, and admin inspection operations.
 type Manager struct {
-	client        *river.Client[pgx.Tx]
-	pool          *pgxpool.Pool
-	imageRepo     db.ImageRepository
-	cfg           config.Config
-	logger        *slog.Logger
-	workerEnabled bool
+	client          *river.Client[pgx.Tx]
+	pool            *pgxpool.Pool
+	imageRepo       db.ImageRepository
+	tagRepo         db.TagRepository
+	vectorIndexRepo db.VectorIndexRepository
+	cfg             config.Config
+	logger          *slog.Logger
+	workerEnabled   bool
 
 	mu      sync.Mutex
 	started bool
 }
 
 // NewManager initializes a River client using riverpgxv5.
-// When cfg.EnableImageVariantWorker is false, the client operates in insert/admin-only mode
+// When no background worker feature is enabled, the client operates in insert/admin-only mode
 // without registering queues or starting worker loops.
 func NewManager(
 	cfg config.Config,
 	pool *pgxpool.Pool,
 	imageRepo db.ImageRepository,
+	tagRepo db.TagRepository,
+	vectorIndexRepo db.VectorIndexRepository,
 	variantWorker *GenerateImageVariantsWorker,
+	tagWorker *TagImageWorker,
+	vectorIndexWorker *MaintainVectorIndexWorker,
+	bulkEnqueueWorker *BulkEnqueueTaskWorker,
 	logger *slog.Logger,
 ) (*Manager, error) {
 	if pool == nil {
@@ -54,18 +61,54 @@ func NewManager(
 		Logger: logger,
 	}
 
+	workers := river.NewWorkers()
+	registeredWorkers := 0
 	if variantWorker != nil {
-		workers := river.NewWorkers()
 		river.AddWorker(workers, variantWorker)
+		registeredWorkers++
+	}
+	if tagWorker != nil {
+		river.AddWorker(workers, tagWorker)
+		registeredWorkers++
+	}
+	if vectorIndexWorker != nil {
+		river.AddWorker(workers, vectorIndexWorker)
+		registeredWorkers++
+	}
+	if bulkEnqueueWorker != nil {
+		river.AddWorker(workers, bulkEnqueueWorker)
+		registeredWorkers++
+	}
+	if registeredWorkers > 0 {
 		riverCfg.Workers = workers
 	} else {
 		riverCfg.SkipUnknownJobCheck = true
 	}
 
+	queues := make(map[string]river.QueueConfig)
 	if cfg.EnableImageVariantWorker {
-		riverCfg.Queues = map[string]river.QueueConfig{
-			QueueImageVariants: {MaxWorkers: cfg.ImageVariantWorkerConcurrency},
+		queues[QueueImageVariants] = river.QueueConfig{MaxWorkers: cfg.ImageVariantWorkerConcurrency}
+	}
+	if cfg.EnableTaggerWorker {
+		queues[QueueImageTagging] = river.QueueConfig{MaxWorkers: cfg.TaggerWorkerConcurrency}
+	}
+	if cfg.EnableVectorIndexWorker {
+		queues[QueueVectorIndex] = river.QueueConfig{MaxWorkers: 1}
+		riverCfg.PeriodicJobs = []*river.PeriodicJob{
+			river.NewPeriodicJob(
+				river.PeriodicInterval(cfg.VectorIndexMaintenanceInterval),
+				func() (river.JobArgs, *river.InsertOpts) {
+					return MaintainVectorIndexArgs{Force: false}, nil
+				},
+				&river.PeriodicJobOpts{
+					ID:         KindMaintainVectorIndex,
+					RunOnStart: false,
+				},
+			),
 		}
+	}
+	if len(queues) > 0 {
+		riverCfg.Queues = queues
 	}
 
 	client, err := river.NewClient(riverpgxv5.New(pool), riverCfg)
@@ -74,12 +117,14 @@ func NewManager(
 	}
 
 	return &Manager{
-		client:        client,
-		pool:          pool,
-		imageRepo:     imageRepo,
-		cfg:           cfg,
-		logger:        logger,
-		workerEnabled: cfg.EnableImageVariantWorker,
+		client:          client,
+		pool:            pool,
+		imageRepo:       imageRepo,
+		tagRepo:         tagRepo,
+		vectorIndexRepo: vectorIndexRepo,
+		cfg:             cfg,
+		logger:          logger,
+		workerEnabled:   cfg.HasWorkers(),
 	}, nil
 }
 
@@ -88,7 +133,7 @@ func (m *Manager) Shutdown(ctx context.Context) error {
 	return m.Stop(ctx)
 }
 
-// Start launches background queue processing when the image variant worker feature is enabled.
+// Start launches background queue processing when at least one worker feature is enabled.
 func (m *Manager) Start(ctx context.Context) error {
 	if !m.workerEnabled {
 		return nil
@@ -102,7 +147,15 @@ func (m *Manager) Start(ctx context.Context) error {
 		return fmt.Errorf("start river client: %w", err)
 	}
 	m.started = true
-	m.logger.Info("river worker started", "queue", QueueImageVariants, "concurrency", m.cfg.ImageVariantWorkerConcurrency)
+	m.logger.Info(
+		"river workers started",
+		"image_variants", m.cfg.EnableImageVariantWorker,
+		"image_variant_concurrency", m.cfg.ImageVariantWorkerConcurrency,
+		"image_tagging", m.cfg.EnableTaggerWorker,
+		"tagger_concurrency", m.cfg.TaggerWorkerConcurrency,
+		"vector_index", m.cfg.EnableVectorIndexWorker,
+		"vector_index_interval", m.cfg.VectorIndexMaintenanceInterval.String(),
+	)
 	return nil
 }
 
@@ -136,6 +189,24 @@ func (m *Manager) EnqueueImageVariantsTx(ctx context.Context, tx pgx.Tx, imageID
 	_, err := m.client.InsertTx(ctx, tx, GenerateImageVariantsArgs{ImageID: imageID}, nil)
 	if err != nil {
 		return fmt.Errorf("enqueue image variants job in tx: %w", err)
+	}
+	return nil
+}
+
+// EnqueueTagImage enqueues a background job to tag an image and extract its embedding.
+func (m *Manager) EnqueueTagImage(ctx context.Context, imageID uuid.UUID) error {
+	_, err := m.client.Insert(ctx, TagImageArgs{ImageID: imageID}, nil)
+	if err != nil {
+		return fmt.Errorf("enqueue tag image job: %w", err)
+	}
+	return nil
+}
+
+// EnqueueTagImageTx atomically enqueues a tagging job inside tx.
+func (m *Manager) EnqueueTagImageTx(ctx context.Context, tx pgx.Tx, imageID uuid.UUID) error {
+	_, err := m.client.InsertTx(ctx, tx, TagImageArgs{ImageID: imageID}, nil)
+	if err != nil {
+		return fmt.Errorf("enqueue tag image job in tx: %w", err)
 	}
 	return nil
 }

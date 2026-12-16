@@ -17,6 +17,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 	"github.com/yasamari/tan/backend/internal/storage"
+	"github.com/yasamari/tan/backend/internal/tagger"
 )
 
 // NewContainer creates the application root DI container with all production service packages.
@@ -31,6 +32,7 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		imaging.Package,
 		db.Package,
 		storage.Package,
+		tagger.Package,
 		jobs.Package,
 		do.Bind[*db.Handle, api.Pinger](),
 		do.Bind[*jobs.Manager, media.VariantJobEnqueuer](),
