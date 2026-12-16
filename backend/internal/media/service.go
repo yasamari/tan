@@ -9,12 +9,18 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/storage"
 )
 
 const maxOriginalFilenameLen = 255
+
+// VariantJobEnqueuer enqueues background variant generation jobs inside a pgx transaction.
+type VariantJobEnqueuer interface {
+	EnqueueImageVariantsTx(ctx context.Context, tx pgx.Tx, imageID uuid.UUID) error
+}
 
 // UploadParams describes an authenticated image upload request.
 type UploadParams struct {
@@ -28,19 +34,27 @@ type Service struct {
 	repo           db.ImageRepository
 	store          *storage.LocalStorage
 	maxUploadBytes int64
+	enqueuer       VariantJobEnqueuer
 }
 
 // NewService constructs a media Service.
-func NewService(repo db.ImageRepository, store *storage.LocalStorage, maxUploadBytes int64) *Service {
+func NewService(
+	repo db.ImageRepository,
+	store *storage.LocalStorage,
+	maxUploadBytes int64,
+	enqueuer VariantJobEnqueuer,
+) *Service {
 	return &Service{
 		repo:           repo,
 		store:          store,
 		maxUploadBytes: maxUploadBytes,
+		enqueuer:       enqueuer,
 	}
 }
 
 // Upload validates and atomically stores an original image under local storage,
-// then persists its metadata row in PostgreSQL (cleaning up the stored file if persistence fails).
+// then persists its metadata row and variant generation job in PostgreSQL
+// (cleaning up the stored file if persistence or job enqueueing fails).
 func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, error) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -66,7 +80,14 @@ func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, e
 		CreatedAt:        time.Now().UTC(),
 	}
 
-	if err := s.repo.CreateImage(ctx, img); err != nil {
+	if s.enqueuer != nil {
+		err = s.repo.CreateImageWithTx(ctx, img, func(ctx context.Context, tx pgx.Tx) error {
+			return s.enqueuer.EnqueueImageVariantsTx(ctx, tx, img.ID)
+		})
+	} else {
+		err = s.repo.CreateImage(ctx, img)
+	}
+	if err != nil {
 		_ = s.store.Delete(stored.RelativePath)
 		return nil, fmt.Errorf("persist image metadata: %w", err)
 	}

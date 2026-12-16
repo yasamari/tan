@@ -224,3 +224,68 @@ func TestLocalStorage_RejectionsAndTraversal(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalStorage_SaveVariant(t *testing.T) {
+	baseDir := t.TempDir()
+	store, err := NewLocalStorage(baseDir)
+	if err != nil {
+		t.Fatalf("NewLocalStorage: %v", err)
+	}
+
+	id, _ := uuid.NewV7()
+	sha := strings.Repeat("ab", 32)
+	payload1 := []byte("webp-variant-v1")
+	payload2 := []byte("webp-variant-v2-updated")
+
+	rel1, size1, err := store.SaveVariant("thumbnail", sha, id, ".webp", func(tmpPath string) error {
+		return os.WriteFile(tmpPath, payload1, 0o640)
+	})
+	if err != nil {
+		t.Fatalf("SaveVariant(1): %v", err)
+	}
+	if size1 != int64(len(payload1)) {
+		t.Errorf("size1 = %d, want %d", size1, len(payload1))
+	}
+	wantRel := "variants/thumbnail/ab/ab/" + id.String() + ".webp"
+	if rel1 != wantRel {
+		t.Errorf("rel1 = %q, want %q", rel1, wantRel)
+	}
+
+	// Idempotent overwrite on retry
+	rel2, size2, err := store.SaveVariant("thumbnail", sha, id, ".webp", func(tmpPath string) error {
+		return os.WriteFile(tmpPath, payload2, 0o640)
+	})
+	if err != nil {
+		t.Fatalf("SaveVariant(2): %v", err)
+	}
+	if rel2 != rel1 || size2 != int64(len(payload2)) {
+		t.Errorf("unexpected overwrite result: rel=%q size=%d", rel2, size2)
+	}
+	absPath, err := store.ResolvePath(rel2)
+	if err != nil {
+		t.Fatalf("ResolvePath: %v", err)
+	}
+	diskData, err := os.ReadFile(absPath)
+	if err != nil || !bytes.Equal(diskData, payload2) {
+		t.Fatalf("disk data mismatch err=%v", err)
+	}
+
+	// Callback error cleans up temp file and leaves existing target intact
+	if _, _, err := store.SaveVariant("thumbnail", sha, id, ".webp", func(tmpPath string) error {
+		_ = os.WriteFile(tmpPath, []byte("partial"), 0o640)
+		return errors.New("encode failed")
+	}); err == nil {
+		t.Fatal("expected error from failing writeFn")
+	}
+	tmpEntries, err := os.ReadDir(filepath.Join(baseDir, "variants", ".tmp"))
+	if err != nil {
+		t.Fatalf("ReadDir variants/.tmp: %v", err)
+	}
+	if len(tmpEntries) != 0 {
+		t.Fatalf("expected 0 leftover temp files, got %d", len(tmpEntries))
+	}
+	diskAfterErr, err := os.ReadFile(absPath)
+	if err != nil || !bytes.Equal(diskAfterErr, payload2) {
+		t.Fatalf("existing variant file corrupted on failed write: err=%v", err)
+	}
+}

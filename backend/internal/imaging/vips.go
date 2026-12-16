@@ -17,6 +17,32 @@ type Metadata struct {
 	Height int
 }
 
+// VariantSpec defines target bounding dimensions and WebP quality for a derived image variant.
+type VariantSpec struct {
+	Kind      string
+	MaxWidth  int
+	MaxHeight int
+	Quality   int
+}
+
+// DefaultVariantSpecs returns the standard thumbnail and preview variant specifications.
+func DefaultVariantSpecs() []VariantSpec {
+	return []VariantSpec{
+		{
+			Kind:      "thumbnail",
+			MaxWidth:  400,
+			MaxHeight: 400,
+			Quality:   80,
+		},
+		{
+			Kind:      "preview",
+			MaxWidth:  1600,
+			MaxHeight: 1600,
+			Quality:   85,
+		},
+	}
+}
+
 // Startup initializes libvips once for the current process and bridges warnings/errors to logger.
 func Startup(logger *slog.Logger) {
 	if logger != nil {
@@ -58,6 +84,50 @@ func InspectFile(filePath string) (*Metadata, error) {
 	// EXIF orientations 5-8 swap visual width and height.
 	if orient := img.Orientation(); orient >= 5 && orient <= 8 {
 		w, h = h, w
+	}
+
+	return &Metadata{
+		Width:  w,
+		Height: h,
+	}, nil
+}
+
+// GenerateWebPVariant resizes srcPath down to fit within spec.MaxWidth x spec.MaxHeight
+// (never upscaling, preserving aspect ratio and EXIF orientation) and writes a WebP file to dstPath.
+func GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, error) {
+	if spec.MaxWidth <= 0 || spec.MaxHeight <= 0 {
+		return nil, fmt.Errorf("invalid variant dimensions %dx%d", spec.MaxWidth, spec.MaxHeight)
+	}
+	quality := spec.Quality
+	if quality <= 0 || quality > 100 {
+		quality = 80
+	}
+
+	img, err := vips.NewThumbnail(srcPath, spec.MaxWidth, &vips.ThumbnailOptions{
+		Height: spec.MaxHeight,
+		Size:   vips.SizeDown,
+		Crop:   vips.InterestingNone,
+		FailOn: vips.FailOnError,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
+	}
+	defer img.Close()
+
+	w, h := img.Width(), img.Height()
+	if w <= 0 || h <= 0 {
+		return nil, fmt.Errorf("%w: invalid variant dimensions %dx%d", ErrInvalidImage, w, h)
+	}
+
+	effort := 4
+	keep := vips.KeepIcc
+	if err := img.Webpsave(dstPath, &vips.WebpsaveOptions{
+		Q:              &quality,
+		Effort:         &effort,
+		SmartSubsample: true,
+		Keep:           &keep,
+	}); err != nil {
+		return nil, fmt.Errorf("encode webp variant: %w", err)
 	}
 
 	return &Metadata{

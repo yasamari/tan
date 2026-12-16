@@ -177,3 +177,64 @@ func TestInspectFile_CorruptedImages(t *testing.T) {
 		})
 	}
 }
+
+func TestGenerateWebPVariant(t *testing.T) {
+	Startup(nil)
+	tmpDir := t.TempDir()
+
+	// Large 2400x1200 image should downscale to 400x200 (thumbnail) and 1600x800 (preview).
+	large := makeTestSRGB(t, 2400, 1200)
+	defer large.Close()
+	largePath := filepath.Join(tmpDir, "large.png")
+	if err := large.Pngsave(largePath, nil); err != nil {
+		t.Fatalf("Pngsave large: %v", err)
+	}
+
+	specs := DefaultVariantSpecs()
+	wantDims := map[string][2]int{
+		"thumbnail": {400, 200},
+		"preview":   {1600, 800},
+	}
+
+	for _, spec := range specs {
+		dstPath := filepath.Join(tmpDir, "large-"+spec.Kind+".webp")
+		meta, err := GenerateWebPVariant(largePath, dstPath, spec)
+		if err != nil {
+			t.Fatalf("GenerateWebPVariant(%s): %v", spec.Kind, err)
+		}
+		want := wantDims[spec.Kind]
+		if meta.Width != want[0] || meta.Height != want[1] {
+			t.Errorf("%s dims = %dx%d, want %dx%d", spec.Kind, meta.Width, meta.Height, want[0], want[1])
+		}
+
+		data, err := os.ReadFile(dstPath)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", dstPath, err)
+		}
+		head := data
+		if len(head) > 512 {
+			head = head[:512]
+		}
+		mime, _, ok := DetectImage(head)
+		if !ok || mime != "image/webp" {
+			t.Errorf("%s detected mime=%q ok=%v, want image/webp", spec.Kind, mime, ok)
+		}
+	}
+
+	// Small 120x80 image must never be upscaled.
+	small := makeTestSRGB(t, 120, 80)
+	defer small.Close()
+	smallPath := filepath.Join(tmpDir, "small.png")
+	if err := small.Pngsave(smallPath, nil); err != nil {
+		t.Fatalf("Pngsave small: %v", err)
+	}
+
+	smallOut := filepath.Join(tmpDir, "small-thumb.webp")
+	smallMeta, err := GenerateWebPVariant(smallPath, smallOut, specs[0])
+	if err != nil {
+		t.Fatalf("GenerateWebPVariant(small): %v", err)
+	}
+	if smallMeta.Width != 120 || smallMeta.Height != 80 {
+		t.Errorf("small variant dims = %dx%d, want 120x80 (no upscaling)", smallMeta.Width, smallMeta.Height)
+	}
+}

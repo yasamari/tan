@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 	"github.com/yasamari/tan/backend/internal/storage"
 )
@@ -62,59 +64,127 @@ func runServe(args []string, logger *slog.Logger) error {
 		return fmt.Errorf("load config: %w", err)
 	}
 
-	bunDB, err := db.Open(cfg)
-	if err != nil {
-		return fmt.Errorf("open database: %w", err)
-	}
-	defer func() { _ = bunDB.Close() }()
+	logger.Info(
+		"starting tan",
+		"frontend", cfg.EnableFrontend,
+		"api", cfg.EnableAPI,
+		"image_variant_worker", cfg.EnableImageVariantWorker,
+		"worker_concurrency", cfg.ImageVariantWorkerConcurrency,
+	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
-	err = bunDB.PingContext(pingCtx)
-	pingCancel()
-	if err != nil {
-		return fmt.Errorf("ping database: %w", err)
-	}
+	var (
+		database   *db.Handle
+		localStore *storage.LocalStorage
+		imageRepo  *db.BunImageRepository
+		jobMgr     *jobs.Manager
+		authSvc    *auth.Service
+		mediaSvc   *media.Service
+	)
 
-	if cfg.AutoMigrate {
-		group, err := db.Migrate(ctx, bunDB)
+	if cfg.NeedsDB() {
+		database, err = db.Open(ctx, cfg)
 		if err != nil {
-			return fmt.Errorf("auto-migrate: %w", err)
+			return fmt.Errorf("open database: %w", err)
 		}
-		if !group.IsZero() {
-			logger.Info("database migrations applied", "group", group.String())
+		defer func() {
+			if closeErr := database.Close(); closeErr != nil {
+				logger.Warn("database close error", "error", closeErr)
+			}
+		}()
+
+		pingCtx, pingCancel := context.WithTimeout(ctx, 10*time.Second)
+		err = database.Ping(pingCtx)
+		pingCancel()
+		if err != nil {
+			return fmt.Errorf("ping database: %w", err)
+		}
+
+		if cfg.AutoMigrate {
+			group, err := db.Migrate(ctx, database.Bun)
+			if err != nil {
+				return fmt.Errorf("auto-migrate: %w", err)
+			}
+			if !group.IsZero() {
+				logger.Info("database migrations applied", "group", group.String())
+			}
+
+			riverRes, err := jobs.Migrate(ctx, database.Pool)
+			if err != nil {
+				return fmt.Errorf("auto-migrate river: %w", err)
+			}
+			if len(riverRes.Versions) > 0 {
+				logger.Info("river migrations applied", "count", len(riverRes.Versions))
+			}
 		}
 	}
 
-	hasher, err := auth.NewPasswordHasher()
-	if err != nil {
-		return fmt.Errorf("init password hasher: %w", err)
+	if cfg.NeedsStorage() {
+		localStore, err = storage.NewLocalStorage(cfg.StorageDir)
+		if err != nil {
+			return fmt.Errorf("init local storage: %w", err)
+		}
 	}
 
-	localStore, err := storage.NewLocalStorage(cfg.StorageDir)
-	if err != nil {
-		return fmt.Errorf("init local storage: %w", err)
+	if cfg.NeedsVips() {
+		imaging.Startup(logger)
+		defer imaging.Shutdown()
 	}
 
-	imaging.Startup(logger)
-	defer imaging.Shutdown()
+	if cfg.NeedsDB() {
+		imageRepo = db.NewImageRepository(database.Bun, database.Pool)
+		jobMgr, err = jobs.NewManager(cfg, database.Pool, imageRepo, localStore, logger)
+		if err != nil {
+			return fmt.Errorf("init job manager: %w", err)
+		}
+		if cfg.EnableImageVariantWorker {
+			if err := jobMgr.Start(ctx); err != nil {
+				return fmt.Errorf("start river worker: %w", err)
+			}
+		}
+	}
 
-	repo := db.NewAuthRepository(bunDB)
-	authSvc := auth.NewService(repo, hasher, cfg.SessionTTL, cfg.AllowRegistration)
-	imageRepo := db.NewImageRepository(bunDB)
-	mediaSvc := media.NewService(imageRepo, localStore, cfg.MaxUploadBytes)
+	if cfg.EnableAPI {
+		hasher, err := auth.NewPasswordHasher()
+		if err != nil {
+			return fmt.Errorf("init password hasher: %w", err)
+		}
+		authRepo := db.NewAuthRepository(database.Bun)
+		authSvc = auth.NewService(authRepo, hasher, cfg.SessionTTL, cfg.AllowRegistration)
+		var enqueuer media.VariantJobEnqueuer
+		if jobMgr != nil {
+			enqueuer = jobMgr
+		}
+		mediaSvc = media.NewService(imageRepo, localStore, cfg.MaxUploadBytes, enqueuer)
+		go cleanupLoop(ctx, authSvc, logger)
+	}
 
-	handler, _, err := api.NewRouter(cfg, authSvc, repo, api.RouterOptions{
-		Logger:       logger,
-		MediaService: mediaSvc,
+	if !cfg.NeedsHTTP() {
+		logger.Info("running in worker-only mode (HTTP server disabled)")
+		<-ctx.Done()
+		logger.Info("shutting down worker")
+		return stopJobManager(jobMgr)
+	}
+
+	var pinger api.Pinger
+	if database != nil {
+		pinger = database
+	}
+	var adminSvc jobs.AdminService
+	if jobMgr != nil {
+		adminSvc = jobMgr
+	}
+
+	handler, _, err := api.NewRouter(cfg, authSvc, pinger, api.RouterOptions{
+		Logger:          logger,
+		MediaService:    mediaSvc,
+		AdminJobService: adminSvc,
 	})
 	if err != nil {
 		return fmt.Errorf("build router: %w", err)
 	}
-
-	go cleanupLoop(ctx, authSvc, logger)
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -127,7 +197,11 @@ func runServe(args []string, logger *slog.Logger) error {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", cfg.ListenAddr, "static_dir", cfg.StaticDir, "storage_dir", localStore.BaseDir())
+		storageBase := ""
+		if localStore != nil {
+			storageBase = localStore.BaseDir()
+		}
+		logger.Info("listening", "addr", cfg.ListenAddr, "static_dir", cfg.StaticDir, "storage_dir", storageBase)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}
@@ -136,13 +210,25 @@ func runServe(args []string, logger *slog.Logger) error {
 
 	select {
 	case err := <-errCh:
-		return err
+		return errors.Join(err, stopJobManager(jobMgr))
 	case <-ctx.Done():
 		logger.Info("shutting down server")
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		return srv.Shutdown(shutdownCtx)
+		httpErr := srv.Shutdown(shutdownCtx)
+		cancel()
+
+		workerErr := stopJobManager(jobMgr)
+		return errors.Join(httpErr, workerErr)
 	}
+}
+
+func stopJobManager(jobMgr *jobs.Manager) error {
+	if jobMgr == nil {
+		return nil
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return jobMgr.Stop(stopCtx)
 }
 
 func cleanupLoop(ctx context.Context, authSvc *auth.Service, logger *slog.Logger) {
@@ -176,18 +262,18 @@ func runMigrate(args []string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load config: %w", err)
 	}
-	bunDB, err := db.Open(cfg)
+	database, err := db.Open(context.Background(), cfg)
 	if err != nil {
 		return fmt.Errorf("open database: %w", err)
 	}
-	defer func() { _ = bunDB.Close() }()
+	defer func() { _ = database.Close() }()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	switch action {
 	case "up":
-		group, err := db.Migrate(ctx, bunDB)
+		group, err := db.Migrate(ctx, database.Bun)
 		if err != nil {
 			return err
 		}
@@ -196,8 +282,18 @@ func runMigrate(args []string, logger *slog.Logger) error {
 		} else {
 			logger.Info("migrated", "group", group.String())
 		}
+
+		riverRes, err := jobs.Migrate(ctx, database.Pool)
+		if err != nil {
+			return err
+		}
+		if len(riverRes.Versions) == 0 {
+			logger.Info("river schema is up to date")
+		} else {
+			logger.Info("river migrated", "count", len(riverRes.Versions))
+		}
 	case "down":
-		group, err := db.Rollback(ctx, bunDB)
+		group, err := db.Rollback(ctx, database.Bun)
 		if err != nil {
 			return err
 		}
@@ -207,11 +303,19 @@ func runMigrate(args []string, logger *slog.Logger) error {
 			logger.Info("rolled back", "group", group.String())
 		}
 	case "status":
-		slice, err := db.MigrationStatus(ctx, bunDB)
+		slice, err := db.MigrationStatus(ctx, database.Bun)
 		if err != nil {
 			return err
 		}
-		fmt.Printf("applied: %s\nunapplied: %s\n", slice.Applied(), slice.Unapplied())
+		riverVersions, err := jobs.ExistingMigrations(ctx, database.Pool)
+		if err != nil {
+			return err
+		}
+		var riverParts []string
+		for _, v := range riverVersions {
+			riverParts = append(riverParts, fmt.Sprintf("%d:%s", v.Version, v.Name))
+		}
+		fmt.Printf("applied: %s\nunapplied: %s\nriver_applied: %s\n", slice.Applied(), slice.Unapplied(), strings.Join(riverParts, ", "))
 	default:
 		return fmt.Errorf("unknown migrate action %q (expected: up, down, status)", action)
 	}
@@ -231,6 +335,7 @@ func runOpenAPI(args []string) error {
 		SessionTTL:     720 * time.Hour,
 		StorageDir:     "./.data/storage",
 		MaxUploadBytes: 50 * 1024 * 1024,
+		EnableAPI:      true,
 	}
 	_, humaAPI, err := api.NewRouter(cfg, nil, nil)
 	if err != nil {

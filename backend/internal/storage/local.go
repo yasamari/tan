@@ -53,6 +53,9 @@ func NewLocalStorage(baseDir string) (*LocalStorage, error) {
 	if err := os.MkdirAll(filepath.Join(absDir, "originals", ".tmp"), 0o750); err != nil {
 		return nil, fmt.Errorf("create storage directory: %w", err)
 	}
+	if err := os.MkdirAll(filepath.Join(absDir, "variants", ".tmp"), 0o750); err != nil {
+		return nil, fmt.Errorf("create variants directory: %w", err)
+	}
 	return &LocalStorage{baseDir: absDir}, nil
 }
 
@@ -154,6 +157,86 @@ func (s *LocalStorage) SaveOriginal(id uuid.UUID, r io.Reader, maxBytes int64) (
 		Width:        &width,
 		Height:       &height,
 	}, nil
+}
+
+// SaveVariant executes writeFn against a temporary file in variants/.tmp, measures its size,
+// and atomically commits it to variants/<kind>/<sha256[0:2]>/<sha256[2:4]>/<imageID><ext>.
+func (s *LocalStorage) SaveVariant(
+	kind, sha256Hex string,
+	imageID uuid.UUID,
+	ext string,
+	writeFn func(tmpPath string) error,
+) (relPath string, sizeBytes int64, err error) {
+	if !isSafeKind(kind) {
+		return "", 0, fmt.Errorf("invalid variant kind %q", kind)
+	}
+	if len(sha256Hex) < 4 {
+		return "", 0, errors.New("sha256 digest must be at least 4 characters")
+	}
+	if ext == "" || !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) {
+		return "", 0, fmt.Errorf("invalid variant extension %q", ext)
+	}
+	if writeFn == nil {
+		return "", 0, errors.New("writeFn must not be nil")
+	}
+
+	tmpDir := filepath.Join(s.baseDir, "variants", ".tmp")
+	if err := os.MkdirAll(tmpDir, 0o750); err != nil {
+		return "", 0, fmt.Errorf("ensure variants temp dir: %w", err)
+	}
+
+	tmpFile, err := os.CreateTemp(tmpDir, kind+"-*"+ext)
+	if err != nil {
+		return "", 0, fmt.Errorf("create variant temp file: %w", err)
+	}
+	tmpPath := tmpFile.Name()
+	_ = tmpFile.Close()
+
+	cleanupTmp := true
+	defer func() {
+		if cleanupTmp {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := writeFn(tmpPath); err != nil {
+		return "", 0, err
+	}
+
+	info, err := os.Stat(tmpPath)
+	if err != nil {
+		return "", 0, fmt.Errorf("stat generated variant: %w", err)
+	}
+	if info.Size() <= 0 {
+		return "", 0, errors.New("generated variant file is empty")
+	}
+
+	relPath = path.Join("variants", kind, sha256Hex[0:2], sha256Hex[2:4], imageID.String()+ext)
+	absTarget, err := s.ResolvePath(relPath)
+	if err != nil {
+		return "", 0, err
+	}
+	if err := os.MkdirAll(filepath.Dir(absTarget), 0o750); err != nil {
+		return "", 0, fmt.Errorf("create variant shard dir: %w", err)
+	}
+	if err := os.Rename(tmpPath, absTarget); err != nil {
+		return "", 0, fmt.Errorf("commit variant file: %w", err)
+	}
+	cleanupTmp = false
+
+	return relPath, info.Size(), nil
+}
+
+func isSafeKind(kind string) bool {
+	if kind == "" {
+		return false
+	}
+	for _, r := range kind {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
+			return false
+		}
+	}
+	return true
 }
 
 // ResolvePath safely resolves a stored slash-separated relative path inside baseDir.

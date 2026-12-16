@@ -67,6 +67,10 @@
               TAN_COOKIE_SECURE = "false";
               TAN_ALLOW_REGISTRATION = "true";
               TAN_AUTO_MIGRATE = "true";
+              TAN_ENABLE_FRONTEND = "false";
+              TAN_ENABLE_API = "true";
+              TAN_ENABLE_IMAGE_VARIANT_WORKER = "true";
+              TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = "4";
             };
             depends_on."postgres".condition = "process_healthy";
             readiness_probe = {

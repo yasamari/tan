@@ -6,17 +6,24 @@
  * OpenAPI spec version: 0.1.0
  */
 import type {
+  AdminJobTaskResponse,
+  AdminJobsOverviewOutputBody,
   AuthConfigOutputBody,
   AuthSessionOutputBody,
+  CancelWaitingAdminTaskOutputBody,
   ChangePasswordInputBody,
   ChangePasswordOutputBody,
+  ClearFailedAdminTaskOutputBody,
   HealthOutputBody,
   ImageResponse,
   ListSessionsOutputBody,
   LoginInputBody,
   MeOutputBody,
   RegisterInputBody,
+  RetryFailedAdminTaskOutputBody,
   RevokeOtherSessionsOutputBody,
+  RunAdminTaskInputBody,
+  RunAdminTaskOutputBody,
   UploadImageBody
 } from './model';
 
@@ -90,6 +97,230 @@ const jsonRequestOptions = <Method extends string>(method: Method, body: unknown
   headers: getHeaders({ 'Content-Type': 'application/json' }, headers),
   body: JSON.stringify(body),
 });
+
+export const getDeleteAdminFailedJobUrl = (id: number,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/failed/${id}`
+}
+
+/**
+ * Removes a specific failed job record.
+ * @summary Delete failed job
+ */
+export const deleteAdminFailedJob = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteAdminFailedJobUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getRetryAdminFailedJobUrl = (id: number,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/failed/${id}/retry`
+}
+
+/**
+ * Re-queues a specific failed job.
+ * @summary Retry failed job
+ */
+export const retryAdminFailedJob = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRetryAdminFailedJobUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getGetAdminJobsOverviewUrl = () => {
+
+
+
+
+  return `/api/v1/admin/jobs/overview`
+}
+
+/**
+ * Returns aggregated status per domain background task and recent failed jobs.
+ * @summary Get background tasks overview
+ */
+export const getAdminJobsOverview = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminJobsOverviewOutputBody> => {
+
+  return customFetch<AdminJobsOverviewOutputBody>(getGetAdminJobsOverviewUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getCancelWaitingAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/cancel-waiting`
+}
+
+/**
+ * Cancels all waiting jobs belonging to the specified task.
+ * @summary Cancel waiting jobs for task
+ */
+export const cancelWaitingAdminJobTask = async (taskId: string, options?: Parameters<typeof customFetch>[1]): Promise<CancelWaitingAdminTaskOutputBody> => {
+
+  return customFetch<CancelWaitingAdminTaskOutputBody>(getCancelWaitingAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getClearFailedAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/failed`
+}
+
+/**
+ * Removes all failed jobs belonging to the specified task.
+ * @summary Clear all failed jobs for task
+ */
+export const clearFailedAdminJobTask = async (taskId: string, options?: Parameters<typeof customFetch>[1]): Promise<ClearFailedAdminTaskOutputBody> => {
+
+  return customFetch<ClearFailedAdminTaskOutputBody>(getClearFailedAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getPauseAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/pause`
+}
+
+/**
+ * Pauses processing of queued jobs for the specified task.
+ * @summary Pause background task
+ */
+export const pauseAdminJobTask = async (taskId: string, options?: Parameters<typeof customFetch>[1]): Promise<AdminJobTaskResponse> => {
+
+  return customFetch<AdminJobTaskResponse>(getPauseAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getResumeAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/resume`
+}
+
+/**
+ * Resumes processing of queued jobs for the specified task.
+ * @summary Resume background task
+ */
+export const resumeAdminJobTask = async (taskId: string, options?: Parameters<typeof customFetch>[1]): Promise<AdminJobTaskResponse> => {
+
+  return customFetch<AdminJobTaskResponse>(getResumeAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getRetryFailedAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/retry-failed`
+}
+
+/**
+ * Re-queues all failed jobs belonging to the specified task.
+ * @summary Retry all failed jobs for task
+ */
+export const retryFailedAdminJobTask = async (taskId: string, options?: Parameters<typeof customFetch>[1]): Promise<RetryFailedAdminTaskOutputBody> => {
+
+  return customFetch<RetryFailedAdminTaskOutputBody>(getRetryFailedAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getRunAdminJobTaskUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/admin/jobs/tasks/${taskId}/run`
+}
+
+/**
+ * Enqueues background jobs for missing targets or all targets.
+ * @summary Run background task
+ */
+export const runAdminJobTask = async (taskId: string,
+    runAdminTaskInputBody: NonReadonly<RunAdminTaskInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<RunAdminTaskOutputBody> => {
+
+  return customFetch<RunAdminTaskOutputBody>(getRunAdminJobTaskUrl(taskId),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', runAdminTaskInputBody, options?.headers)
+  }
+);}
+
+
 
 export const getGetAuthConfigUrl = () => {
 

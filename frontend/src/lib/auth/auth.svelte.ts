@@ -24,6 +24,10 @@ class AuthStore {
 		return this.user !== null;
 	}
 
+	get isAdmin(): boolean {
+		return this.user?.role === 'admin';
+	}
+
 	async init(): Promise<void> {
 		if (this.initialized) return;
 		this.loading = true;

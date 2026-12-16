@@ -6,10 +6,15 @@
  * OpenAPI spec version: 0.1.0
  */
 
+export * from './adminFailedJobResponse.ts';
+export * from './adminJobsOverviewOutputBody.ts';
+export * from './adminJobTaskResponse.ts';
 export * from './authConfigOutputBody.ts';
 export * from './authSessionOutputBody.ts';
+export * from './cancelWaitingAdminTaskOutputBody.ts';
 export * from './changePasswordInputBody.ts';
 export * from './changePasswordOutputBody.ts';
+export * from './clearFailedAdminTaskOutputBody.ts';
 export * from './errorDetail.ts';
 export * from './errorModel.ts';
 export * from './healthOutputBody.ts';
@@ -18,7 +23,11 @@ export * from './listSessionsOutputBody.ts';
 export * from './loginInputBody.ts';
 export * from './meOutputBody.ts';
 export * from './registerInputBody.ts';
+export * from './retryFailedAdminTaskOutputBody.ts';
 export * from './revokeOtherSessionsOutputBody.ts';
+export * from './runAdminTaskInputBody.ts';
+export * from './runAdminTaskInputBodyScope.ts';
+export * from './runAdminTaskOutputBody.ts';
 export * from './sessionResponse.ts';
 export * from './uploadImageBody.ts';
 export * from './userResponse.ts';

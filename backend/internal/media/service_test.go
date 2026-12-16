@@ -9,6 +9,7 @@ import (
 
 	"github.com/cshum/vipsgen/v2/vips"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/storage"
@@ -25,6 +26,63 @@ func (f *fakeImageRepo) CreateImage(_ context.Context, img *db.Image) error {
 	}
 	cp := *img
 	f.saved = append(f.saved, &cp)
+	return nil
+}
+
+func (f *fakeImageRepo) CreateImageWithTx(ctx context.Context, img *db.Image, afterInsert func(ctx context.Context, tx pgx.Tx) error) error {
+	if f.err != nil {
+		return f.err
+	}
+	if afterInsert != nil {
+		if err := afterInsert(ctx, nil); err != nil {
+			return err
+		}
+	}
+	cp := *img
+	f.saved = append(f.saved, &cp)
+	return nil
+}
+
+func (f *fakeImageRepo) GetImageByID(_ context.Context, id uuid.UUID) (*db.Image, error) {
+	for _, img := range f.saved {
+		if img.ID == id {
+			cp := *img
+			return &cp, nil
+		}
+	}
+	return nil, db.ErrNotFound
+}
+
+func (f *fakeImageRepo) UpsertImageVariant(_ context.Context, _ *db.ImageVariant) error {
+	return nil
+}
+
+func (f *fakeImageRepo) ListImageVariants(_ context.Context, _ uuid.UUID) ([]db.ImageVariant, error) {
+	return nil, nil
+}
+
+func (f *fakeImageRepo) ListImageIDsMissingVariants(_ context.Context, _ []string, _ int) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (f *fakeImageRepo) ListAllImageIDs(_ context.Context, _ *uuid.UUID, _ int) ([]uuid.UUID, error) {
+	return nil, nil
+}
+
+func (f *fakeImageRepo) GetImageFilenamesByIDs(_ context.Context, _ []uuid.UUID) (map[uuid.UUID]string, error) {
+	return map[uuid.UUID]string{}, nil
+}
+
+type fakeEnqueuer struct {
+	ids []uuid.UUID
+	err error
+}
+
+func (f *fakeEnqueuer) EnqueueImageVariantsTx(_ context.Context, _ pgx.Tx, imageID uuid.UUID) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.ids = append(f.ids, imageID)
 	return nil
 }
 
@@ -49,7 +107,7 @@ func tinyPNG(t *testing.T) []byte {
 	return data
 }
 
-func TestService_UploadAndCleanupOnDBError(t *testing.T) {
+func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	ctx := context.Background()
 	store, err := storage.NewLocalStorage(t.TempDir())
 	if err != nil {
@@ -57,7 +115,8 @@ func TestService_UploadAndCleanupOnDBError(t *testing.T) {
 	}
 
 	repo := &fakeImageRepo{}
-	svc := NewService(repo, store, 1024*1024)
+	enqueuer := &fakeEnqueuer{}
+	svc := NewService(repo, store, 1024*1024, enqueuer)
 	userID, _ := uuid.NewV7()
 
 	img, err := svc.Upload(ctx, UploadParams{
@@ -74,6 +133,9 @@ func TestService_UploadAndCleanupOnDBError(t *testing.T) {
 	if len(repo.saved) != 1 {
 		t.Fatalf("saved count = %d, want 1", len(repo.saved))
 	}
+	if len(enqueuer.ids) != 1 || enqueuer.ids[0] != img.ID {
+		t.Fatalf("enqueued IDs = %v, want [%s]", enqueuer.ids, img.ID)
+	}
 
 	absPath, err := store.ResolvePath(img.StoragePath)
 	if err != nil {
@@ -85,7 +147,7 @@ func TestService_UploadAndCleanupOnDBError(t *testing.T) {
 
 	// Simulate DB failure: stored file must be deleted cleanly
 	failingRepo := &fakeImageRepo{err: errors.New("db failure")}
-	failingSvc := NewService(failingRepo, store, 1024*1024)
+	failingSvc := NewService(failingRepo, store, 1024*1024, enqueuer)
 	if _, err := failingSvc.Upload(ctx, UploadParams{
 		UserID:           userID,
 		OriginalFilename: "rollback.png",
@@ -94,14 +156,21 @@ func TestService_UploadAndCleanupOnDBError(t *testing.T) {
 		t.Fatalf("expected error on failing repo")
 	}
 
-	// Only the first successful image should remain under originals/ (plus .tmp dir)
-	var fileCount int
-	err = os.MkdirAll(store.BaseDir(), 0o750)
-	if err != nil {
-		t.Fatal(err)
+	// Simulate River enqueue failure: stored file must be deleted cleanly and repo rolled back
+	failingEnq := &fakeEnqueuer{err: errors.New("river insert failed")}
+	failingEnqSvc := NewService(repo, store, 1024*1024, failingEnq)
+	if _, err := failingEnqSvc.Upload(ctx, UploadParams{
+		UserID:           userID,
+		OriginalFilename: "enqueue-fail.png",
+		Reader:           bytes.NewReader(tinyPNG(t)),
+	}); err == nil {
+		t.Fatalf("expected error on failing enqueuer")
 	}
+	if len(repo.saved) != 1 {
+		t.Fatalf("expected saved count to remain 1 after enqueue rollback, got %d", len(repo.saved))
+	}
+
 	if entries, err := os.Stat(absPath); err != nil || entries.Size() == 0 {
 		t.Fatalf("first image should remain intact: %v", err)
 	}
-	_ = fileCount
 }

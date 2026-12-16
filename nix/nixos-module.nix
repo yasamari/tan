@@ -4,8 +4,13 @@ let
   cfg = config.services.tan;
   system = pkgs.stdenv.hostPlatform.system;
   defaultPackages = self.packages.${system};
+  usesDatabase = cfg.features.api || cfg.features.imageVariantWorker;
+  usesStorage = cfg.features.api || cfg.features.imageVariantWorker;
   isUnixSocket = lib.hasPrefix "/" cfg.database.host;
-  usesCustomStorageDir = cfg.storageDir != "/var/lib/tan" && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
+  usesCustomStorageDir =
+    usesStorage
+    && cfg.storageDir != "/var/lib/tan"
+    && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
 in
 {
   options.services.tan = {
@@ -97,6 +102,32 @@ in
       description = "Maximum allowed size in bytes for a single uploaded image file.";
     };
 
+    features = {
+      frontend = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to serve the built SPA frontend static assets.";
+      };
+
+      api = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to expose HTTP API endpoints.";
+      };
+
+      imageVariantWorker = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run the RiverQueue worker generating thumbnail and preview WebP variants.";
+      };
+
+      imageVariantWorkerConcurrency = lib.mkOption {
+        type = lib.types.int;
+        default = 4;
+        description = "Maximum concurrent jobs for the image variant River worker.";
+      };
+    };
+
     environmentFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
@@ -143,7 +174,18 @@ in
   };
 
   config = lib.mkIf cfg.enable {
-    services.postgresql = lib.mkIf cfg.database.createLocally {
+    assertions = [
+      {
+        assertion = cfg.features.frontend || cfg.features.api || cfg.features.imageVariantWorker;
+        message = "services.tan.features must enable at least one feature (frontend, api, or imageVariantWorker).";
+      }
+      {
+        assertion = !cfg.features.imageVariantWorker || cfg.features.imageVariantWorkerConcurrency >= 1;
+        message = "services.tan.features.imageVariantWorkerConcurrency must be at least 1.";
+      }
+    ];
+
+    services.postgresql = lib.mkIf (cfg.database.createLocally && usesDatabase) {
       enable = true;
       ensureDatabases = [ cfg.database.name ];
       ensureUsers = [
@@ -169,8 +211,10 @@ in
     systemd.services.tan = {
       description = "tan self-hosted anime image library";
       wantedBy = [ "multi-user.target" ];
-      after = [ "network.target" ] ++ lib.optional cfg.database.createLocally "postgresql.service";
-      requires = lib.optional cfg.database.createLocally "postgresql.service";
+      after =
+        [ "network.target" ]
+        ++ lib.optional (cfg.database.createLocally && usesDatabase) "postgresql.service";
+      requires = lib.optional (cfg.database.createLocally && usesDatabase) "postgresql.service";
 
       environment =
         {
@@ -181,23 +225,31 @@ in
           TAN_ALLOW_REGISTRATION = lib.boolToString cfg.allowRegistration;
           TAN_AUTO_MIGRATE = lib.boolToString cfg.autoMigrate;
           TAN_TRUST_PROXY = lib.boolToString cfg.trustProxy;
-          TAN_STATIC_DIR = "${cfg.frontendPackage}";
           TAN_STORAGE_DIR = cfg.storageDir;
           TAN_MAX_UPLOAD_BYTES = toString cfg.maxUploadBytes;
-          TAN_DATABASE_NAME = cfg.database.name;
-          TAN_DATABASE_USER = cfg.database.user;
-          TAN_DATABASE_PORT = toString cfg.database.port;
+          TAN_ENABLE_FRONTEND = lib.boolToString cfg.features.frontend;
+          TAN_ENABLE_API = lib.boolToString cfg.features.api;
+          TAN_ENABLE_IMAGE_VARIANT_WORKER = lib.boolToString cfg.features.imageVariantWorker;
+          TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = toString cfg.features.imageVariantWorkerConcurrency;
+        }
+        // lib.optionalAttrs cfg.features.frontend {
+          TAN_STATIC_DIR = "${cfg.frontendPackage}";
         }
         // lib.optionalAttrs (cfg.trustedOrigins != [ ]) {
           TAN_TRUSTED_ORIGINS = lib.concatStringsSep "," cfg.trustedOrigins;
         }
-        // lib.optionalAttrs (cfg.database.url != null) {
+        // lib.optionalAttrs usesDatabase {
+          TAN_DATABASE_NAME = cfg.database.name;
+          TAN_DATABASE_USER = cfg.database.user;
+          TAN_DATABASE_PORT = toString cfg.database.port;
+        }
+        // lib.optionalAttrs (usesDatabase && cfg.database.url != null) {
           TAN_DATABASE_URL = cfg.database.url;
         }
-        // lib.optionalAttrs (cfg.database.url == null && isUnixSocket) {
+        // lib.optionalAttrs (usesDatabase && cfg.database.url == null && isUnixSocket) {
           TAN_DATABASE_SOCKET = cfg.database.host;
         }
-        // lib.optionalAttrs (cfg.database.url == null && !isUnixSocket) {
+        // lib.optionalAttrs (usesDatabase && cfg.database.url == null && !isUnixSocket) {
           TAN_DATABASE_URL = "postgres://${cfg.database.user}@${cfg.database.host}:${toString cfg.database.port}/${cfg.database.name}";
         };
 

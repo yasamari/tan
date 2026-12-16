@@ -1,5 +1,102 @@
 components:
   schemas:
+    AdminFailedJobResponse:
+      additionalProperties: false
+      properties:
+        attempts:
+          description: Attempts made
+          format: int64
+          type: integer
+        error:
+          description: Latest error message
+          type: string
+        failed_at:
+          description: Timestamp when the job failed
+          format: date-time
+          type: string
+        id:
+          description: Job ID
+          format: int64
+          type: integer
+        max_attempts:
+          description: Maximum configured attempts
+          format: int64
+          type: integer
+        target:
+          description: Human-readable target (e.g. original filename)
+          type: string
+        task_id:
+          description: Task identifier
+          type: string
+        trace:
+          description: Optional panic stack trace
+          type: string
+      required:
+        - id
+        - task_id
+        - target
+        - error
+        - failed_at
+        - attempts
+        - max_attempts
+      type: object
+    AdminJobTaskResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/AdminJobTaskResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        active_count:
+          description: Number of currently running jobs
+          format: int64
+          type: integer
+        failed_count:
+          description: Number of failed jobs
+          format: int64
+          type: integer
+        id:
+          description: Task identifier
+          type: string
+        paused:
+          description: Whether this task is paused
+          type: boolean
+        waiting_count:
+          description: Number of queued/waiting jobs
+          format: int64
+          type: integer
+      required:
+        - id
+        - active_count
+        - waiting_count
+        - failed_count
+        - paused
+      type: object
+    AdminJobsOverviewOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/AdminJobsOverviewOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        failed_jobs:
+          items:
+            $ref: "#/components/schemas/AdminFailedJobResponse"
+          nullable: true
+          type: array
+        tasks:
+          items:
+            $ref: "#/components/schemas/AdminJobTaskResponse"
+          nullable: true
+          type: array
+      required:
+        - tasks
+        - failed_jobs
+      type: object
     AuthConfigOutputBody:
       additionalProperties: false
       properties:
@@ -35,6 +132,22 @@ components:
       required:
         - user
         - session
+      type: object
+    CancelWaitingAdminTaskOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/CancelWaitingAdminTaskOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        cancelled_count:
+          description: Number of waiting jobs cancelled
+          format: int64
+          type: integer
+      required:
+        - cancelled_count
       type: object
     ChangePasswordInputBody:
       additionalProperties: false
@@ -80,6 +193,22 @@ components:
       required:
         - session
         - revoked_sessions
+      type: object
+    ClearFailedAdminTaskOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ClearFailedAdminTaskOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        deleted_count:
+          description: Number of failed jobs removed
+          format: int64
+          type: integer
+      required:
+        - deleted_count
       type: object
     ErrorDetail:
       additionalProperties: false
@@ -275,6 +404,22 @@ components:
         - username
         - password
       type: object
+    RetryFailedAdminTaskOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/RetryFailedAdminTaskOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        retried_count:
+          description: Number of failed jobs re-queued
+          format: int64
+          type: integer
+      required:
+        - retried_count
+      type: object
     RevokeOtherSessionsOutputBody:
       additionalProperties: false
       properties:
@@ -290,6 +435,40 @@ components:
           type: integer
       required:
         - revoked_count
+      type: object
+    RunAdminTaskInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/RunAdminTaskInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        scope:
+          description: "Run scope: missing (only ungenerated) or all (regenerate everything)"
+          enum:
+            - missing
+            - all
+          type: string
+      required:
+        - scope
+      type: object
+    RunAdminTaskOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/RunAdminTaskOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        enqueued_count:
+          description: Number of new jobs enqueued
+          format: int64
+          type: integer
+      required:
+        - enqueued_count
       type: object
     SessionResponse:
       additionalProperties: false
@@ -365,6 +544,282 @@ info:
   version: 0.1.0
 openapi: 3.0.3
 paths:
+  /api/v1/admin/jobs/failed/{id}:
+    delete:
+      description: Removes a specific failed job record.
+      operationId: deleteAdminFailedJob
+      parameters:
+        - description: Failed job ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Failed job ID
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Delete failed job
+      tags:
+        - Admin
+  /api/v1/admin/jobs/failed/{id}/retry:
+    post:
+      description: Re-queues a specific failed job.
+      operationId: retryAdminFailedJob
+      parameters:
+        - description: Failed job ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Failed job ID
+            format: int64
+            minimum: 1
+            type: integer
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Retry failed job
+      tags:
+        - Admin
+  /api/v1/admin/jobs/overview:
+    get:
+      description: Returns aggregated status per domain background task and recent failed jobs.
+      operationId: getAdminJobsOverview
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminJobsOverviewOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Get background tasks overview
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/cancel-waiting:
+    post:
+      description: Cancels all waiting jobs belonging to the specified task.
+      operationId: cancelWaitingAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CancelWaitingAdminTaskOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Cancel waiting jobs for task
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/failed:
+    delete:
+      description: Removes all failed jobs belonging to the specified task.
+      operationId: clearFailedAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ClearFailedAdminTaskOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Clear all failed jobs for task
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/pause:
+    post:
+      description: Pauses processing of queued jobs for the specified task.
+      operationId: pauseAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminJobTaskResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Pause background task
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/resume:
+    post:
+      description: Resumes processing of queued jobs for the specified task.
+      operationId: resumeAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminJobTaskResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Resume background task
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/retry-failed:
+    post:
+      description: Re-queues all failed jobs belonging to the specified task.
+      operationId: retryFailedAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RetryFailedAdminTaskOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Retry all failed jobs for task
+      tags:
+        - Admin
+  /api/v1/admin/jobs/tasks/{task_id}/run:
+    post:
+      description: Enqueues background jobs for missing targets or all targets.
+      operationId: runAdminJobTask
+      parameters:
+        - description: Background task identifier
+          in: path
+          name: task_id
+          required: true
+          schema:
+            description: Background task identifier
+            maxLength: 64
+            minLength: 1
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RunAdminTaskInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunAdminTaskOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Run background task
+      tags:
+        - Admin
   /api/v1/auth/config:
     get:
       description: Returns public registration availability and initial setup status.

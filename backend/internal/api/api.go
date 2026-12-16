@@ -14,6 +14,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 )
 
@@ -27,6 +28,7 @@ type RouterOptions struct {
 	AuthRateLimiter *RateLimiter
 	Logger          *slog.Logger
 	MediaService    *media.Service
+	AdminJobService jobs.AdminService
 }
 
 // UserResponse represents the authenticated user payload returned to clients.
@@ -146,33 +148,45 @@ func NewRouter(cfg config.Config, authSvc *auth.Service, pinger Pinger, opts ...
 	}
 
 	mux := http.NewServeMux()
-	humaCfg := huma.DefaultConfig("tan API", "0.1.0")
-	humaCfg.Info.Description = "Self-hosted anime image library API"
-	humaCfg.OpenAPIPath = "/api/openapi"
-	humaCfg.DocsPath = "/api/docs"
-	humaCfg.SchemasPath = "/api/schemas"
-	humaCfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-		"sessionCookie": {
-			Type: "apiKey",
-			In:   "cookie",
-			Name: cfg.CookieName,
-		},
+	var api huma.API
+
+	if cfg.EnableAPI {
+		humaCfg := huma.DefaultConfig("tan API", "0.1.0")
+		humaCfg.Info.Description = "Self-hosted anime image library API"
+		humaCfg.OpenAPIPath = "/api/openapi"
+		humaCfg.DocsPath = "/api/docs"
+		humaCfg.SchemasPath = "/api/schemas"
+		humaCfg.Components.SecuritySchemes = map[string]*huma.SecurityScheme{
+			"sessionCookie": {
+				Type: "apiKey",
+				In:   "cookie",
+				Name: cfg.CookieName,
+			},
+		}
+
+		api = humago.New(mux, humaCfg)
+
+		public := huma.NewGroup(api, "/api/v1")
+		authed := huma.NewGroup(api, "/api/v1")
+		authed.UseSimpleModifier(func(op *huma.Operation) {
+			op.Security = []map[string][]string{{"sessionCookie": {}}}
+		})
+		authed.UseMiddleware(RequireAuth(api, authSvc, cfg.CookieName))
+
+		admin := huma.NewGroup(api, "/api/v1/admin")
+		admin.UseSimpleModifier(func(op *huma.Operation) {
+			op.Security = []map[string][]string{{"sessionCookie": {}}}
+		})
+		admin.UseMiddleware(RequireAuth(api, authSvc, cfg.CookieName))
+		admin.UseMiddleware(RequireAdmin(api))
+
+		registerPublicRoutes(cfg, public, authSvc, pinger)
+		registerProtectedRoutes(cfg, authed, authSvc)
+		registerMediaRoutes(cfg, authed, opt.MediaService)
+		registerAdminRoutes(admin, opt.AdminJobService)
 	}
 
-	api := humago.New(mux, humaCfg)
-
-	public := huma.NewGroup(api, "/api/v1")
-	authed := huma.NewGroup(api, "/api/v1")
-	authed.UseSimpleModifier(func(op *huma.Operation) {
-		op.Security = []map[string][]string{{"sessionCookie": {}}}
-	})
-	authed.UseMiddleware(RequireAuth(api, authSvc, cfg.CookieName))
-
-	registerPublicRoutes(cfg, public, authSvc, pinger)
-	registerProtectedRoutes(cfg, authed, authSvc)
-	registerMediaRoutes(cfg, authed, opt.MediaService)
-
-	if cfg.StaticDir != "" {
+	if cfg.EnableFrontend && cfg.StaticDir != "" {
 		mux.Handle("/", newSPAHandler(cfg.StaticDir))
 	} else {
 		mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {

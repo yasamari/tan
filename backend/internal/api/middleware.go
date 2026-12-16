@@ -13,6 +13,7 @@ import (
 
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
+	"github.com/yasamari/tan/backend/internal/db"
 )
 
 type contextKey int
@@ -81,6 +82,22 @@ func RequireAuth(api huma.API, authSvc *auth.Service, cookieName string) func(hu
 func GetAuthenticatedSession(ctx context.Context) (*auth.AuthenticatedSession, bool) {
 	sess, ok := ctx.Value(authSessionContextKey).(*auth.AuthenticatedSession)
 	return sess, ok && sess != nil
+}
+
+// RequireAdmin verifies that the authenticated user has the admin role.
+func RequireAdmin(api huma.API) func(huma.Context, func(huma.Context)) {
+	return func(ctx huma.Context, next func(huma.Context)) {
+		authCtx, ok := GetAuthenticatedSession(ctx.Context())
+		if !ok {
+			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
+			return
+		}
+		if authCtx.User.Role != db.RoleAdmin {
+			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Administrator privileges required")
+			return
+		}
+		next(ctx)
+	}
 }
 
 func readCookie(rawHeader, name string) string {
