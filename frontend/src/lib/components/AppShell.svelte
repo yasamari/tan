@@ -10,7 +10,7 @@
 		NavigationRailItem,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
-	import type { Snippet } from 'svelte';
+	import { type Snippet, untrack } from 'svelte';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
 	import { page } from '$app/state';
@@ -88,10 +88,51 @@
 
 	let { children }: { children: Snippet } = $props();
 
+	const ARTWORK_SHEET_MEDIA_QUERY = '(max-width: 1023px)';
+
 	const initialBreakpoint = detectBreakpoint();
+	const initialIsArtworkRoute = untrack(() =>
+		page.url.pathname.startsWith('/images/'),
+	);
+
 	let breakpoint = $state<Breakpoint>(initialBreakpoint);
-	let railExpanded = $state(initialBreakpoint === 'expanded');
+	let isArtworkSheetWidth = $state(
+		typeof window !== 'undefined'
+			? window.matchMedia(ARTWORK_SHEET_MEDIA_QUERY).matches
+			: false,
+	);
+	let railExpanded = $state(
+		initialBreakpoint === 'expanded' && !initialIsArtworkRoute,
+	);
 	let uploadDialogOpen = $state(false);
+
+	let currentPath = $derived(page.url.pathname);
+	let isArtworkRoute = $derived(currentPath.startsWith('/images/'));
+	let showNavRail = $derived(
+		breakpoint !== 'compact' && !(isArtworkRoute && isArtworkSheetWidth),
+	);
+
+	let wasArtworkRoute = initialIsArtworkRoute;
+	let railExpandedBeforeArtwork: boolean | undefined;
+
+	$effect(() => {
+		const onArtwork = isArtworkRoute;
+		untrack(() => {
+			if (onArtwork === wasArtworkRoute) return;
+			wasArtworkRoute = onArtwork;
+
+			if (onArtwork) {
+				railExpandedBeforeArtwork = railExpanded;
+				railExpanded = false;
+			} else {
+				railExpanded =
+					breakpoint === 'expanded'
+						? (railExpandedBeforeArtwork ?? true)
+						: false;
+				railExpandedBeforeArtwork = undefined;
+			}
+		});
+	});
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
@@ -99,30 +140,35 @@
 			'(min-width: 600px) and (max-width: 1199px)',
 		);
 		const expandedQuery = window.matchMedia('(min-width: 1200px)');
+		const artworkSheetQuery = window.matchMedia(ARTWORK_SHEET_MEDIA_QUERY);
+		isArtworkSheetWidth = artworkSheetQuery.matches;
 
 		const handleChange = () => {
 			const next = detectBreakpoint();
 			if (next !== breakpoint) {
 				breakpoint = next;
 				if (next !== 'compact') {
-					railExpanded = next === 'expanded';
+					railExpanded = !isArtworkRoute && next === 'expanded';
 				}
 			}
 		};
 
+		const handleArtworkSheetChange = (event: MediaQueryListEvent) => {
+			isArtworkSheetWidth = event.matches;
+		};
+
 		mediumQuery.addEventListener('change', handleChange);
 		expandedQuery.addEventListener('change', handleChange);
+		artworkSheetQuery.addEventListener('change', handleArtworkSheetChange);
 		return () => {
 			mediumQuery.removeEventListener('change', handleChange);
 			expandedQuery.removeEventListener('change', handleChange);
+			artworkSheetQuery.removeEventListener('change', handleArtworkSheetChange);
 		};
 	});
 
-	let currentPath = $derived(page.url.pathname);
 	let hasCustomShellBar = $derived(
-		currentPath === '/' ||
-			currentPath === '/tags' ||
-			currentPath.startsWith('/images/'),
+		currentPath === '/' || currentPath === '/tags' || isArtworkRoute,
 	);
 
 	let routeMeta = $derived.by<RouteMeta>(() => {
@@ -138,21 +184,19 @@
 	});
 
 	let showBottomBar = $derived(
-		breakpoint === 'compact' &&
-			!routeMeta.backHref &&
-			!currentPath.startsWith('/images/'),
+		breakpoint === 'compact' && !routeMeta.backHref && !isArtworkRoute,
 	);
 
 	function isSelected(href: string): boolean {
 		if (href === '/') {
-			return currentPath === '/' || currentPath.startsWith('/images/');
+			return currentPath === '/' || isArtworkRoute;
 		}
 		return currentPath.startsWith(href);
 	}
 </script>
 
 <div class={['shell', `shell-${breakpoint}`]}>
-	{#if breakpoint !== 'compact'}
+	{#if showNavRail}
 		<aside class="shell-rail-pane">
 			<NavigationRail
 				menu={true}

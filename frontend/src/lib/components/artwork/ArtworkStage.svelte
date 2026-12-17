@@ -1,39 +1,522 @@
 <script lang="ts">
 	import { IconButton } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
 	import { goto } from '$app/navigation';
 
+	const SWIPE_GAP = 16;
+	const SWIPE_LOCK_PX = 8;
+	const SWIPE_VELOCITY_THRESHOLD = 0.45;
+	const SWIPE_TRANSITION_MS = 260;
+
 	let {
 		detail,
+		prevId,
+		nextId,
 		prevHref,
 		nextHref,
+		sheetMode = false,
+		immersive = false,
+		showNavButtons = true,
+		disableShortcuts = false,
+		onSwipeUp,
+		onTapStage,
 		showOriginal = $bindable(false),
 		zoomActual = $bindable(false),
 		lightboxOpen = $bindable(false),
 	}: {
 		detail: ImageDetailResponse;
+		prevId?: string;
+		nextId?: string;
 		prevHref?: string;
 		nextHref?: string;
+		sheetMode?: boolean;
+		immersive?: boolean;
+		showNavButtons?: boolean;
+		disableShortcuts?: boolean;
+		onSwipeUp?: () => void;
+		onTapStage?: () => void;
 		showOriginal?: boolean;
 		zoomActual?: boolean;
 		lightboxOpen?: boolean;
 	} = $props();
 
-	let imgLoaded = $state(false);
+	const loadedUrls = new SvelteSet<string>();
+
+	let stageViewportElement = $state<HTMLDivElement | undefined>(undefined);
+	let stageImgElement = $state<HTMLImageElement | undefined>(undefined);
 	let lightboxElement = $state<HTMLDialogElement | undefined>(undefined);
 	let lightboxBodyElement = $state<HTMLDivElement | undefined>(undefined);
+	let lightboxTrackElement = $state<HTMLDivElement | undefined>(undefined);
+	let lightboxCurrentSlideElement = $state<HTMLDivElement | undefined>(
+		undefined,
+	);
+
+	let frozenSlides = $state<{
+		prevId?: string;
+		currentId: string;
+		nextId?: string;
+	} | null>(null);
+
+	let swipeOffset = $state(0);
+	let swipeTransitioning = $state(false);
+	let swipeDragging = $state(false);
+	let activeSwipeSurface = $state<'stage' | 'lightbox' | null>(null);
+
+	let activePointerId: number | null = null;
+	const activeTouchPointers = new Set<number>();
+	let swipeAxis: 'pending' | 'horizontal' | 'vertical' | 'vertical-up' =
+		'pending';
+	let swipeStartX = 0;
+	let swipeStartY = 0;
+	let swipeLastX = 0;
+	let swipeLastY = 0;
+	let swipeLastTime = 0;
+	let swipeVelocityX = 0;
+	let swipeVelocityY = 0;
+	let swipeDeltaY = 0;
+	let swipeStride = 0;
+	let swipeSlideDone = false;
+	let swipeTargetId: string | undefined;
+	let swipeFallbackTimer: number | undefined;
+	let swipeStallTimer: number | undefined;
+	let suppressClickUntil = 0;
+	let stageTapCandidate = false;
+	let tapPointerId: number | null = null;
+	let tapStartX = 0;
+	let tapStartY = 0;
+	let prevLightboxOpen = untrack(() => lightboxOpen);
 
 	let activeVariant = $derived<'preview' | 'original'>(
 		showOriginal ? 'original' : 'preview',
 	);
-	let imageSrc = $derived(imageFileUrl(detail.id, activeVariant));
+	let displayPrevId = $derived(frozenSlides ? frozenSlides.prevId : prevId);
+	let displayCurrentId = $derived(
+		frozenSlides ? frozenSlides.currentId : detail.id,
+	);
+	let displayNextId = $derived(frozenSlides ? frozenSlides.nextId : nextId);
+
+	let prevSrc = $derived(
+		displayPrevId ? imageFileUrl(displayPrevId, activeVariant) : undefined,
+	);
+	let imageSrc = $derived(imageFileUrl(displayCurrentId, activeVariant));
+	let nextSrc = $derived(
+		displayNextId ? imageFileUrl(displayNextId, activeVariant) : undefined,
+	);
+	let currentImgLoaded = $derived(loadedUrls.has(imageSrc));
+
+	function markImageLoaded(url: string | undefined) {
+		if (url) {
+			loadedUrls.add(url);
+		}
+	}
+
+	function prefersReducedMotion(): boolean {
+		return (
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches
+		);
+	}
+
+	function clearSwipeTimers() {
+		if (swipeFallbackTimer !== undefined) {
+			window.clearTimeout(swipeFallbackTimer);
+			swipeFallbackTimer = undefined;
+		}
+		if (swipeStallTimer !== undefined) {
+			window.clearTimeout(swipeStallTimer);
+			swipeStallTimer = undefined;
+		}
+	}
+
+	function resetSwipeState() {
+		clearSwipeTimers();
+		frozenSlides = null;
+		swipeTargetId = undefined;
+		swipeSlideDone = false;
+		swipeTransitioning = false;
+		swipeDragging = false;
+		swipeOffset = 0;
+		swipeVelocityX = 0;
+		swipeVelocityY = 0;
+		swipeDeltaY = 0;
+		activeSwipeSurface = null;
+		activePointerId = null;
+		swipeAxis = 'pending';
+		stageTapCandidate = false;
+		tapPointerId = null;
+	}
+
+	function tryFinishCommittedSwipe() {
+		if (!frozenSlides || !swipeSlideDone) return;
+		if (detail.id === frozenSlides.currentId) return;
+		resetSwipeState();
+	}
+
+	function animateSwipeSnapBack() {
+		if (swipeFallbackTimer !== undefined) {
+			window.clearTimeout(swipeFallbackTimer);
+			swipeFallbackTimer = undefined;
+		}
+		if (Math.abs(swipeOffset) < 1 || prefersReducedMotion()) {
+			swipeOffset = 0;
+			swipeTransitioning = false;
+			activeSwipeSurface = null;
+			return;
+		}
+		swipeTransitioning = true;
+		swipeOffset = 0;
+		swipeFallbackTimer = window.setTimeout(
+			() => handleSwipeTrackTransitionEnd(),
+			SWIPE_TRANSITION_MS + 60,
+		);
+	}
+
+	function commitSwipe(
+		dir: 'prev' | 'next',
+		targetId: string,
+		targetHref: string,
+	) {
+		clearSwipeTimers();
+		frozenSlides = { prevId, currentId: detail.id, nextId };
+		swipeTargetId = targetId;
+		swipeSlideDone = false;
+		void goto(targetHref);
+
+		if (prefersReducedMotion()) {
+			swipeTransitioning = false;
+			swipeOffset = dir === 'prev' ? swipeStride : -swipeStride;
+			handleSwipeTrackTransitionEnd();
+			return;
+		}
+
+		swipeTransitioning = true;
+		swipeOffset = dir === 'prev' ? swipeStride : -swipeStride;
+		swipeFallbackTimer = window.setTimeout(
+			() => handleSwipeTrackTransitionEnd(),
+			SWIPE_TRANSITION_MS + 60,
+		);
+	}
+
+	function handleSwipeTrackTransitionEnd(event?: TransitionEvent) {
+		if (
+			event &&
+			(event.target !== event.currentTarget ||
+				event.propertyName !== 'transform')
+		) {
+			return;
+		}
+		if (swipeFallbackTimer !== undefined) {
+			window.clearTimeout(swipeFallbackTimer);
+			swipeFallbackTimer = undefined;
+		}
+		if (frozenSlides) {
+			swipeSlideDone = true;
+			swipeTransitioning = false;
+			tryFinishCommittedSwipe();
+			if (frozenSlides !== null && swipeStallTimer === undefined) {
+				swipeStallTimer = window.setTimeout(resetSwipeState, 2000);
+			}
+		} else {
+			swipeTransitioning = false;
+			activeSwipeSurface = null;
+		}
+	}
+
+	function handleSwipePointerDown(
+		event: PointerEvent,
+		surface: 'stage' | 'lightbox',
+	) {
+		if (event.pointerType === 'mouse' && event.button !== 0) return;
+		if (event.pointerType === 'touch') {
+			if (event.isPrimary) {
+				activeTouchPointers.clear();
+			}
+			activeTouchPointers.add(event.pointerId);
+			if (activeTouchPointers.size > 1) {
+				stageTapCandidate = false;
+				tapPointerId = null;
+				swipeDragging = false;
+				if (swipeAxis === 'horizontal') {
+					animateSwipeSnapBack();
+				} else {
+					activeSwipeSurface = null;
+				}
+				activePointerId = null;
+				swipeAxis = 'pending';
+				return;
+			}
+		}
+
+		const target = event.target as Element | null;
+		if (
+			target?.closest(
+				'button, a, .lightbox-header, .stage-nav-slot, .lightbox-nav-slot',
+			)
+		) {
+			return;
+		}
+
+		if (frozenSlides !== null || swipeTransitioning) return;
+
+		if (surface === 'stage' && onTapStage && activeTouchPointers.size <= 1) {
+			stageTapCandidate = true;
+			tapPointerId = event.pointerId;
+			tapStartX = event.clientX;
+			tapStartY = event.clientY;
+		}
+
+		if (surface === 'stage' && zoomActual) return;
+		const canSwipeHorizontal = Boolean(prevHref || nextHref);
+		const canSwipeUp = surface === 'stage' && Boolean(onSwipeUp) && !zoomActual;
+		if (!canSwipeHorizontal && !canSwipeUp) return;
+
+		if (event.pointerType === 'mouse') {
+			event.preventDefault();
+		}
+
+		const container =
+			surface === 'stage' ? stageViewportElement : lightboxBodyElement;
+		swipeStartX = event.clientX;
+		swipeStartY = event.clientY;
+		swipeLastX = event.clientX;
+		swipeLastY = event.clientY;
+		swipeLastTime = event.timeStamp;
+		swipeVelocityX = 0;
+		swipeVelocityY = 0;
+		swipeDeltaY = 0;
+		swipeStride = (container?.clientWidth ?? window.innerWidth) + SWIPE_GAP;
+		activePointerId = event.pointerId;
+		activeSwipeSurface = surface;
+		swipeAxis = 'pending';
+	}
+
+	function handleSwipePointerMove(
+		event: PointerEvent,
+		surface: 'stage' | 'lightbox',
+	) {
+		if (
+			surface === 'stage' &&
+			stageTapCandidate &&
+			event.pointerId === tapPointerId &&
+			Math.hypot(event.clientX - tapStartX, event.clientY - tapStartY) >=
+				SWIPE_LOCK_PX
+		) {
+			stageTapCandidate = false;
+			tapPointerId = null;
+		}
+		if (event.pointerId !== activePointerId || activeSwipeSurface !== surface) {
+			return;
+		}
+		if (event.pointerType === 'touch' && activeTouchPointers.size > 1) {
+			stageTapCandidate = false;
+			tapPointerId = null;
+			swipeDragging = false;
+			if (swipeAxis === 'horizontal') {
+				animateSwipeSnapBack();
+			} else {
+				activeSwipeSurface = null;
+			}
+			activePointerId = null;
+			swipeAxis = 'pending';
+			return;
+		}
+
+		const dx = event.clientX - swipeStartX;
+		const dy = event.clientY - swipeStartY;
+
+		if (swipeAxis === 'pending') {
+			if (Math.hypot(dx, dy) < SWIPE_LOCK_PX) return;
+			if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+				if (prevHref || nextHref) {
+					swipeAxis = 'horizontal';
+					swipeDragging = true;
+					try {
+						(event.currentTarget as HTMLElement).setPointerCapture(
+							event.pointerId,
+						);
+					} catch {
+						// Ignore capture failures on detached or cancelled pointers.
+					}
+				} else {
+					activePointerId = null;
+					activeSwipeSurface = null;
+					return;
+				}
+			} else if (surface === 'stage' && onSwipeUp && !zoomActual && dy < 0) {
+				swipeAxis = 'vertical-up';
+				try {
+					(event.currentTarget as HTMLElement).setPointerCapture(
+						event.pointerId,
+					);
+				} catch {
+					// Ignore capture failures on detached or cancelled pointers.
+				}
+			} else {
+				swipeAxis = 'vertical';
+				activePointerId = null;
+				activeSwipeSurface = null;
+				return;
+			}
+		}
+
+		if (swipeAxis === 'horizontal') {
+			const dt = event.timeStamp - swipeLastTime;
+			if (dt > 0) {
+				const instVelocity = (event.clientX - swipeLastX) / dt;
+				swipeVelocityX = swipeVelocityX * 0.4 + instVelocity * 0.6;
+			}
+			swipeLastX = event.clientX;
+			swipeLastTime = event.timeStamp;
+
+			const atStartEdge = dx > 0 && !prevHref;
+			const atEndEdge = dx < 0 && !nextHref;
+			swipeOffset = atStartEdge || atEndEdge ? dx * 0.28 : dx;
+		} else if (swipeAxis === 'vertical-up') {
+			const dt = event.timeStamp - swipeLastTime;
+			if (dt > 0) {
+				const instVelocityY = (event.clientY - swipeLastY) / dt;
+				swipeVelocityY = swipeVelocityY * 0.4 + instVelocityY * 0.6;
+			}
+			swipeLastY = event.clientY;
+			swipeLastTime = event.timeStamp;
+			swipeDeltaY = dy;
+		}
+	}
+
+	function handleSwipePointerEnd(
+		event: PointerEvent,
+		surface: 'stage' | 'lightbox',
+	) {
+		if (event.pointerType === 'touch') {
+			activeTouchPointers.delete(event.pointerId);
+		}
+		const wasTapCandidate =
+			surface === 'stage' &&
+			stageTapCandidate &&
+			event.pointerId === tapPointerId;
+		if (wasTapCandidate) {
+			stageTapCandidate = false;
+			tapPointerId = null;
+		}
+		if (event.pointerId !== activePointerId || activeSwipeSurface !== surface) {
+			if (
+				wasTapCandidate &&
+				event.type === 'pointerup' &&
+				swipeAxis === 'pending' &&
+				!swipeDragging
+			) {
+				onTapStage?.();
+			}
+			return;
+		}
+		swipeDragging = false;
+		try {
+			(event.currentTarget as HTMLElement).releasePointerCapture(
+				event.pointerId,
+			);
+		} catch {
+			// Ignore when pointer capture was never acquired.
+		}
+		activePointerId = null;
+
+		if (swipeAxis === 'vertical-up') {
+			swipeAxis = 'pending';
+			activeSwipeSurface = null;
+			if (
+				event.type !== 'pointercancel' &&
+				(swipeDeltaY < -56 || (swipeVelocityY < -0.45 && swipeDeltaY < -24))
+			) {
+				onSwipeUp?.();
+			}
+			return;
+		}
+
+		if (swipeAxis !== 'horizontal') {
+			activeSwipeSurface = null;
+			swipeAxis = 'pending';
+			if (wasTapCandidate && event.type === 'pointerup') {
+				onTapStage?.();
+			}
+			return;
+		}
+
+		swipeAxis = 'pending';
+		suppressClickUntil = performance.now() + 350;
+
+		if (event.type === 'pointercancel') {
+			animateSwipeSnapBack();
+			return;
+		}
+
+		const viewportWidth = Math.max(1, swipeStride - SWIPE_GAP);
+		const distanceThreshold = Math.max(72, viewportWidth * 0.22);
+		const goPrev =
+			Boolean(prevHref && prevId) &&
+			(swipeOffset > distanceThreshold ||
+				(swipeVelocityX > SWIPE_VELOCITY_THRESHOLD && swipeOffset > 24));
+		const goNext =
+			Boolean(nextHref && nextId) &&
+			(swipeOffset < -distanceThreshold ||
+				(swipeVelocityX < -SWIPE_VELOCITY_THRESHOLD && swipeOffset < -24));
+
+		if (goPrev && prevId && prevHref) {
+			commitSwipe('prev', prevId, prevHref);
+		} else if (goNext && nextId && nextHref) {
+			commitSwipe('next', nextId, nextHref);
+		} else {
+			animateSwipeSnapBack();
+		}
+	}
 
 	$effect(() => {
-		void detail.id;
-		void activeVariant;
-		imgLoaded = false;
+		const src = imageSrc;
+		untrack(() => {
+			if (stageImgElement?.complete && stageImgElement.naturalWidth > 0) {
+				loadedUrls.add(src);
+			}
+		});
+	});
+
+	$effect(() => {
+		const currentId = detail.id;
+		untrack(() => {
+			if (!frozenSlides) return;
+			if (currentId !== frozenSlides.currentId) {
+				if (swipeTargetId && currentId !== swipeTargetId) {
+					resetSwipeState();
+				} else if (swipeSlideDone) {
+					tryFinishCommittedSwipe();
+				}
+			}
+		});
+	});
+
+	$effect(() => {
+		const nextOpen = lightboxOpen;
+		untrack(() => {
+			if (nextOpen === prevLightboxOpen) return;
+			prevLightboxOpen = nextOpen;
+			resetSwipeState();
+		});
+	});
+
+	$effect(() => {
+		if (!zoomActual) return;
+		untrack(() => {
+			if (activeSwipeSurface === 'stage') {
+				resetSwipeState();
+			}
+		});
+	});
+
+	$effect(() => {
+		return () => {
+			clearSwipeTimers();
+		};
 	});
 
 	$effect(() => {
@@ -57,13 +540,18 @@
 	}
 
 	function handleWindowKeydown(event: KeyboardEvent) {
+		if (disableShortcuts) return;
 		if (event.defaultPrevented) return;
 		if (isTypingTarget(event.target)) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
 
 		if (event.key === 'f' || event.key === 'F') {
 			event.preventDefault();
-			lightboxOpen = !lightboxOpen;
+			if (sheetMode) {
+				onTapStage?.();
+			} else {
+				lightboxOpen = !lightboxOpen;
+			}
 			return;
 		}
 		if (event.key === 'ArrowLeft' && prevHref) {
@@ -81,24 +569,122 @@
 <svelte:window onkeydown={handleWindowKeydown} />
 
 <section class="artwork-stage-card" aria-label="作品ビューア">
-	<div class={['stage-viewport', zoomActual && 'stage-viewport-zoom']}>
-		<img
-			src={imageSrc}
-			alt={detail.original_filename}
-			class={[
-				'stage-image',
-				zoomActual ? 'stage-image-actual' : 'stage-image-fit',
-				imgLoaded && 'stage-image-loaded',
-			]}
-			onload={() => {
-				imgLoaded = true;
-			}}
-		>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		bind:this={stageViewportElement}
+		class={[
+			'stage-viewport',
+			sheetMode && 'stage-viewport-sheet-mode',
+			Boolean(onSwipeUp) && !zoomActual && 'stage-viewport-sheet',
+			swipeDragging && activeSwipeSurface === 'stage' && 'swipe-dragging',
+			zoomActual && 'stage-viewport-zoom',
+		]}
+		onpointerdown={(event) => handleSwipePointerDown(event, 'stage')}
+		onpointermove={(event) => handleSwipePointerMove(event, 'stage')}
+		onpointerup={(event) => handleSwipePointerEnd(event, 'stage')}
+		onpointercancel={(event) => handleSwipePointerEnd(event, 'stage')}
+	>
+		{#if zoomActual}
+			<img
+				bind:this={stageImgElement}
+				src={imageSrc}
+				alt={detail.original_filename}
+				draggable="false"
+				class={[
+					'stage-image',
+					'stage-image-actual',
+					currentImgLoaded && 'stage-image-loaded',
+				]}
+				onload={() => markImageLoaded(imageSrc)}
+			>
+		{:else}
+			<div
+				class={[
+					'swipe-track',
+					activeSwipeSurface === 'stage' &&
+						swipeTransitioning &&
+						'swipe-track-transitioning',
+				]}
+				style:transform={activeSwipeSurface === 'stage'
+					? `translate3d(${swipeOffset}px, 0, 0)`
+					: undefined}
+				ontransitionend={handleSwipeTrackTransitionEnd}
+			>
+				{#if prevSrc}
+					<div class="swipe-slide swipe-slide-prev" aria-hidden="true">
+						<img
+							src={prevSrc}
+							alt=""
+							draggable="false"
+							class="stage-image stage-image-fit stage-image-loaded"
+							onload={() => markImageLoaded(prevSrc)}
+						>
+					</div>
+				{/if}
 
-		{#if showOriginal}
+				<div class="swipe-slide swipe-slide-current">
+					<img
+						bind:this={stageImgElement}
+						src={imageSrc}
+						alt={detail.original_filename}
+						draggable="false"
+						class={[
+							'stage-image',
+							'stage-image-fit',
+							currentImgLoaded && 'stage-image-loaded',
+						]}
+						onload={() => markImageLoaded(imageSrc)}
+					>
+				</div>
+
+				{#if nextSrc}
+					<div class="swipe-slide swipe-slide-next" aria-hidden="true">
+						<img
+							src={nextSrc}
+							alt=""
+							draggable="false"
+							class="stage-image stage-image-fit stage-image-loaded"
+							onload={() => markImageLoaded(nextSrc)}
+						>
+					</div>
+				{/if}
+			</div>
+		{/if}
+
+		{#if showOriginal && !immersive}
 			<span class="variant-pill">オリジナル</span>
 		{/if}
 	</div>
+
+	{#if showNavButtons && !immersive && (prevHref || nextHref)}
+		<div class="stage-nav-slot stage-nav-prev">
+			<IconButton
+				variant="tonal"
+				size="m"
+				class="stage-nav-btn"
+				href={prevHref}
+				disabled={!prevHref}
+				title="前の作品 (←)"
+				aria-label="前の作品"
+			>
+				<Icon>chevron_left</Icon>
+			</IconButton>
+		</div>
+
+		<div class="stage-nav-slot stage-nav-next">
+			<IconButton
+				variant="tonal"
+				size="m"
+				class="stage-nav-btn"
+				href={nextHref}
+				disabled={!nextHref}
+				title="次の作品 (→)"
+				aria-label="次の作品"
+			>
+				<Icon>chevron_right</Icon>
+			</IconButton>
+		</div>
+	{/if}
 </section>
 
 <dialog
@@ -109,9 +695,12 @@
 		lightboxOpen = false;
 	}}
 	onclick={(event) => {
+		if (performance.now() < suppressClickUntil) return;
 		if (
 			event.target === lightboxElement ||
-			event.target === lightboxBodyElement
+			event.target === lightboxBodyElement ||
+			event.target === lightboxTrackElement ||
+			event.target === lightboxCurrentSlideElement
 		) {
 			lightboxOpen = false;
 		}
@@ -125,22 +714,26 @@
 	<div class="lightbox-header">
 		<span class="lightbox-title">{detail.original_filename}</span>
 		<div class="lightbox-actions">
-			<IconButton
-				href={prevHref}
-				disabled={!prevHref}
-				aria-label="前の作品"
-				title="前の作品 (←)"
-			>
-				<Icon>arrow_back</Icon>
-			</IconButton>
-			<IconButton
-				href={nextHref}
-				disabled={!nextHref}
-				aria-label="次の作品"
-				title="次の作品 (→)"
-			>
-				<Icon>arrow_forward</Icon>
-			</IconButton>
+			{#if showNavButtons}
+				<div class="lightbox-header-nav">
+					<IconButton
+						href={prevHref}
+						disabled={!prevHref}
+						aria-label="前の作品"
+						title="前の作品 (←)"
+					>
+						<Icon>arrow_back</Icon>
+					</IconButton>
+					<IconButton
+						href={nextHref}
+						disabled={!nextHref}
+						aria-label="次の作品"
+						title="次の作品 (→)"
+					>
+						<Icon>arrow_forward</Icon>
+					</IconButton>
+				</div>
+			{/if}
 			<IconButton
 				type="button"
 				toggle
@@ -163,8 +756,105 @@
 		</div>
 	</div>
 
-	<div bind:this={lightboxBodyElement} class="lightbox-body">
-		<img src={imageSrc} alt={detail.original_filename} class="lightbox-image">
+	{#if showNavButtons && (prevHref || nextHref)}
+		<div class="lightbox-nav-slot lightbox-nav-prev">
+			<IconButton
+				variant="tonal"
+				size="m"
+				class="lightbox-nav-btn"
+				href={prevHref}
+				disabled={!prevHref}
+				title="前の作品 (←)"
+				aria-label="前の作品"
+			>
+				<Icon>chevron_left</Icon>
+			</IconButton>
+		</div>
+
+		<div class="lightbox-nav-slot lightbox-nav-next">
+			<IconButton
+				variant="tonal"
+				size="m"
+				class="lightbox-nav-btn"
+				href={nextHref}
+				disabled={!nextHref}
+				title="次の作品 (→)"
+				aria-label="次の作品"
+			>
+				<Icon>chevron_right</Icon>
+			</IconButton>
+		</div>
+	{/if}
+
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div
+		bind:this={lightboxBodyElement}
+		class={[
+			'lightbox-body',
+			swipeDragging && activeSwipeSurface === 'lightbox' && 'swipe-dragging',
+		]}
+		onpointerdown={(event) => handleSwipePointerDown(event, 'lightbox')}
+		onpointermove={(event) => handleSwipePointerMove(event, 'lightbox')}
+		onpointerup={(event) => handleSwipePointerEnd(event, 'lightbox')}
+		onpointercancel={(event) => handleSwipePointerEnd(event, 'lightbox')}
+	>
+		<div
+			bind:this={lightboxTrackElement}
+			class={[
+				'swipe-track',
+				'lightbox-swipe-track',
+				activeSwipeSurface === 'lightbox' &&
+					swipeTransitioning &&
+					'swipe-track-transitioning',
+			]}
+			style:transform={activeSwipeSurface === 'lightbox'
+				? `translate3d(${swipeOffset}px, 0, 0)`
+				: undefined}
+			ontransitionend={handleSwipeTrackTransitionEnd}
+		>
+			{#if prevSrc}
+				<div
+					class="swipe-slide swipe-slide-prev lightbox-slide"
+					aria-hidden="true"
+				>
+					<img
+						src={prevSrc}
+						alt=""
+						draggable="false"
+						class="lightbox-image"
+						onload={() => markImageLoaded(prevSrc)}
+					>
+				</div>
+			{/if}
+
+			<div
+				bind:this={lightboxCurrentSlideElement}
+				class="swipe-slide swipe-slide-current lightbox-slide"
+			>
+				<img
+					src={imageSrc}
+					alt={detail.original_filename}
+					draggable="false"
+					class="lightbox-image"
+					onload={() => markImageLoaded(imageSrc)}
+				>
+			</div>
+
+			{#if nextSrc}
+				<div
+					class="swipe-slide swipe-slide-next lightbox-slide"
+					aria-hidden="true"
+				>
+					<img
+						src={nextSrc}
+						alt=""
+						draggable="false"
+						class="lightbox-image"
+						onload={() => markImageLoaded(nextSrc)}
+					>
+				</div>
+			{/if}
+		</div>
 	</div>
 </dialog>
 
@@ -177,23 +867,165 @@
 	}
 
 	.stage-viewport {
+		--_swipe-gap: 1rem;
 		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		width: 100%;
+		height: calc(100dvh - 4rem);
 		min-height: 0;
-		max-height: 82dvh;
+		max-height: none;
 		padding: 0;
 		margin: 0;
 		overflow: hidden;
 		background-color: var(--np-color-surface-container-lowest);
+		touch-action: pan-y pinch-zoom;
+		user-select: none;
+	}
+
+	.stage-viewport-sheet-mode {
+		height: 100dvh;
+	}
+
+	.stage-viewport-sheet {
+		touch-action: none;
 	}
 
 	.stage-viewport-zoom {
 		display: block;
+		padding: 0;
 		overflow: auto;
 		text-align: center;
+		touch-action: auto;
+	}
+
+	.swipe-track {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		will-change: transform;
+	}
+
+	.lightbox-swipe-track {
+		height: 100%;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.swipe-track-transitioning {
+			transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+		}
+	}
+
+	.swipe-slide {
+		width: 100%;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+	}
+
+	.swipe-slide-prev {
+		position: absolute;
+		inset: 0;
+		transform: translateX(calc(-100% - var(--_swipe-gap, 1rem)));
+	}
+
+	.swipe-slide-next {
+		position: absolute;
+		inset: 0;
+		transform: translateX(calc(100% + var(--_swipe-gap, 1rem)));
+	}
+
+	.lightbox-slide {
+		height: 100%;
+	}
+
+	.stage-nav-slot,
+	.lightbox-nav-slot {
+		display: none;
+	}
+
+	.lightbox-header-nav {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+
+	@media (width >= 600px) {
+		.stage-nav-slot {
+			position: absolute;
+			inset-block-start: 50%;
+			transform: translateY(-50%);
+			z-index: 4;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+		}
+
+		.stage-nav-prev {
+			inset-inline-start: 1rem;
+		}
+
+		.stage-nav-next {
+			inset-inline-end: 1rem;
+		}
+
+		.stage-nav-slot :global(.stage-nav-btn) {
+			--np-tonal-icon-button-container-color: color-mix(
+				in srgb,
+				var(--np-color-surface-container-high) 82%,
+				transparent
+			);
+			--np-tonal-icon-button-icon-color: var(--np-color-on-surface);
+			backdrop-filter: blur(10px);
+			box-shadow: var(--np-elevation-2);
+		}
+
+		.stage-nav-slot :global(.stage-nav-btn.disabled) {
+			opacity: 0.32;
+			box-shadow: none;
+			backdrop-filter: none;
+		}
+
+		.lightbox-header-nav {
+			display: none;
+		}
+
+		.lightbox-nav-slot {
+			position: absolute;
+			inset-block-start: 50%;
+			transform: translateY(-50%);
+			z-index: 3;
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			pointer-events: auto;
+		}
+
+		.lightbox-nav-prev {
+			inset-inline-start: 1rem;
+		}
+
+		.lightbox-nav-next {
+			inset-inline-end: 1rem;
+		}
+
+		.lightbox-nav-slot :global(.lightbox-nav-btn) {
+			--np-tonal-icon-button-container-color: rgba(28, 32, 35, 0.72);
+			--np-tonal-icon-button-icon-color: #f7fafe;
+			backdrop-filter: blur(10px);
+			box-shadow: var(--np-elevation-2);
+		}
+
+		.lightbox-nav-slot :global(.lightbox-nav-btn.disabled) {
+			opacity: 0.28;
+			box-shadow: none;
+			backdrop-filter: none;
+		}
 	}
 
 	.stage-image {
@@ -211,7 +1043,7 @@
 
 	.stage-image-fit {
 		max-width: 100%;
-		max-height: 82dvh;
+		max-height: 100%;
 		width: auto;
 		height: auto;
 		object-fit: contain;
@@ -235,6 +1067,10 @@
 		font-size: 0.75rem;
 		font-weight: 600;
 		box-shadow: var(--np-elevation-1);
+	}
+
+	.stage-viewport-sheet-mode .variant-pill {
+		inset-block-start: calc(4rem + 0.5rem);
 	}
 
 	.artwork-lightbox {
@@ -296,6 +1132,7 @@
 	}
 
 	.lightbox-body {
+		--_swipe-gap: 1rem;
 		position: relative;
 		width: 100%;
 		height: 100%;
@@ -305,6 +1142,12 @@
 		align-items: center;
 		justify-content: center;
 		overflow: hidden;
+		touch-action: pan-y pinch-zoom;
+		user-select: none;
+	}
+
+	.swipe-dragging {
+		cursor: grabbing;
 	}
 
 	.lightbox-image {
