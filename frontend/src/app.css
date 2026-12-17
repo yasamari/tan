@@ -74,8 +74,9 @@ body {
 	-webkit-font-smoothing: antialiased;
 }
 
-/* Match @fontsource-variable/material-symbols-outlined/full.css font-family */
-.np-icon {
+/* Match @fontsource-variable/material-symbols-outlined/full.css font-family;
+   specificity (0,2,0) prevents Icon.svelte's late-loaded .np-icon (0,1,0) from overriding it. */
+:root .np-icon {
 	font-family:
 		"Material Symbols Outlined Variable", "Material Symbols Outlined",
 		sans-serif;
