@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/storage"
@@ -17,9 +16,9 @@ import (
 
 const maxOriginalFilenameLen = 255
 
-// VariantJobEnqueuer enqueues background variant generation jobs inside a pgx transaction.
+// VariantJobEnqueuer enqueues background variant generation jobs, participating in any active context transaction.
 type VariantJobEnqueuer interface {
-	EnqueueImageVariantsTx(ctx context.Context, tx pgx.Tx, imageID uuid.UUID) error
+	EnqueueImageVariants(ctx context.Context, imageID uuid.UUID) error
 }
 
 // UploadParams describes an authenticated image upload request.
@@ -33,6 +32,7 @@ type UploadParams struct {
 type Service struct {
 	repo           db.ImageRepository
 	tagRepo        db.TagRepository
+	tx             db.Transactor
 	store          storage.Store
 	maxUploadBytes int64
 	enqueuer       VariantJobEnqueuer
@@ -42,6 +42,7 @@ type Service struct {
 func NewService(
 	repo db.ImageRepository,
 	tagRepo db.TagRepository,
+	tx db.Transactor,
 	store storage.Store,
 	maxUploadBytes int64,
 	enqueuer VariantJobEnqueuer,
@@ -49,6 +50,7 @@ func NewService(
 	return &Service{
 		repo:           repo,
 		tagRepo:        tagRepo,
+		tx:             tx,
 		store:          store,
 		maxUploadBytes: maxUploadBytes,
 		enqueuer:       enqueuer,
@@ -83,12 +85,18 @@ func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, e
 		CreatedAt:        time.Now().UTC(),
 	}
 
-	if s.enqueuer != nil {
-		err = s.repo.CreateImageWithTx(ctx, img, func(ctx context.Context, tx pgx.Tx) error {
-			return s.enqueuer.EnqueueImageVariantsTx(ctx, tx, img.ID)
+	if s.enqueuer != nil && s.tx != nil {
+		err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
+			if err := s.repo.CreateImage(ctx, img); err != nil {
+				return err
+			}
+			return s.enqueuer.EnqueueImageVariants(ctx, img.ID)
 		})
 	} else {
 		err = s.repo.CreateImage(ctx, img)
+		if err == nil && s.enqueuer != nil {
+			err = s.enqueuer.EnqueueImageVariants(ctx, img.ID)
+		}
 	}
 	if err != nil {
 		_ = s.store.Delete(stored.RelativePath)

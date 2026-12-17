@@ -41,12 +41,16 @@ func NewAuthRepository(db *bun.DB) *BunAuthRepository {
 	return &BunAuthRepository{db: db}
 }
 
+func (r *BunAuthRepository) conn(ctx context.Context) bun.IDB {
+	return connFromContext(ctx, r.db)
+}
+
 func (r *BunAuthRepository) Ping(ctx context.Context) error {
 	return r.db.PingContext(ctx)
 }
 
 func (r *BunAuthRepository) CountUsers(ctx context.Context) (int64, error) {
-	return r.db.NewSelect().Model((*User)(nil)).Count(ctx)
+	return r.conn(ctx).NewSelect().Model((*User)(nil)).Count(ctx)
 }
 
 func (r *BunAuthRepository) CreateUserWithBootstrap(
@@ -55,7 +59,7 @@ func (r *BunAuthRepository) CreateUserWithBootstrap(
 	allowRegistration bool,
 ) (*User, error) {
 	var created *User
-	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		// Serialize first-user admin bootstrap across concurrent requests.
 		if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(?)", bootstrapLockID); err != nil {
 			return fmt.Errorf("acquire bootstrap lock: %w", err)
@@ -106,7 +110,7 @@ func (r *BunAuthRepository) CreateUserWithBootstrap(
 
 func (r *BunAuthRepository) GetUserByUsername(ctx context.Context, username string) (*User, error) {
 	user := new(User)
-	err := r.db.NewSelect().
+	err := r.conn(ctx).NewSelect().
 		Model(user).
 		Where("LOWER(username) = LOWER(?)", username).
 		Limit(1).
@@ -122,7 +126,7 @@ func (r *BunAuthRepository) GetUserByUsername(ctx context.Context, username stri
 
 func (r *BunAuthRepository) GetUserByID(ctx context.Context, id uuid.UUID) (*User, error) {
 	user := new(User)
-	err := r.db.NewSelect().
+	err := r.conn(ctx).NewSelect().
 		Model(user).
 		Where("id = ?", id).
 		Limit(1).
@@ -145,7 +149,7 @@ func (r *BunAuthRepository) UpdateUserPassword(
 	revokeOthers bool,
 ) (int64, error) {
 	var revokedCount int64
-	err := r.db.RunInTx(ctx, nil, func(ctx context.Context, tx bun.Tx) error {
+	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		now := time.Now().UTC()
 		res, err := tx.NewUpdate().
 			Model((*User)(nil)).
@@ -206,13 +210,13 @@ func (r *BunAuthRepository) UpdateUserPassword(
 }
 
 func (r *BunAuthRepository) CreateSession(ctx context.Context, session *Session) error {
-	_, err := r.db.NewInsert().Model(session).Exec(ctx)
+	_, err := r.conn(ctx).NewInsert().Model(session).Exec(ctx)
 	return err
 }
 
 func (r *BunAuthRepository) GetSessionWithUserByTokenHash(ctx context.Context, tokenHash []byte) (*Session, *User, error) {
 	sess := new(Session)
-	err := r.db.NewSelect().
+	err := r.conn(ctx).NewSelect().
 		Model(sess).
 		Relation("User").
 		Where("s.token_hash = ?", tokenHash).
@@ -232,7 +236,7 @@ func (r *BunAuthRepository) GetSessionWithUserByTokenHash(ctx context.Context, t
 }
 
 func (r *BunAuthRepository) TouchSession(ctx context.Context, sessionID uuid.UUID, lastUsedAt time.Time) error {
-	_, err := r.db.NewUpdate().
+	_, err := r.conn(ctx).NewUpdate().
 		Model((*Session)(nil)).
 		Set("last_used_at = ?", lastUsedAt).
 		Where("id = ?", sessionID).
@@ -242,7 +246,7 @@ func (r *BunAuthRepository) TouchSession(ctx context.Context, sessionID uuid.UUI
 
 func (r *BunAuthRepository) ListUserSessions(ctx context.Context, userID uuid.UUID) ([]Session, error) {
 	var sessions []Session
-	err := r.db.NewSelect().
+	err := r.conn(ctx).NewSelect().
 		Model(&sessions).
 		Where("user_id = ?", userID).
 		Where("expires_at > ?", time.Now().UTC()).
@@ -255,7 +259,7 @@ func (r *BunAuthRepository) ListUserSessions(ctx context.Context, userID uuid.UU
 }
 
 func (r *BunAuthRepository) DeleteSession(ctx context.Context, sessionID, userID uuid.UUID) (bool, error) {
-	res, err := r.db.NewDelete().
+	res, err := r.conn(ctx).NewDelete().
 		Model((*Session)(nil)).
 		Where("id = ? AND user_id = ?", sessionID, userID).
 		Exec(ctx)
@@ -270,7 +274,7 @@ func (r *BunAuthRepository) DeleteSession(ctx context.Context, sessionID, userID
 }
 
 func (r *BunAuthRepository) DeleteOtherSessions(ctx context.Context, userID, keepSessionID uuid.UUID) (int64, error) {
-	res, err := r.db.NewDelete().
+	res, err := r.conn(ctx).NewDelete().
 		Model((*Session)(nil)).
 		Where("user_id = ? AND id != ?", userID, keepSessionID).
 		Exec(ctx)
@@ -281,7 +285,7 @@ func (r *BunAuthRepository) DeleteOtherSessions(ctx context.Context, userID, kee
 }
 
 func (r *BunAuthRepository) DeleteExpiredSessions(ctx context.Context) (int64, error) {
-	res, err := r.db.NewDelete().
+	res, err := r.conn(ctx).NewDelete().
 		Model((*Session)(nil)).
 		Where("expires_at <= ?", time.Now().UTC()).
 		Exec(ctx)

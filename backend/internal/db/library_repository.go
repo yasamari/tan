@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -10,7 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
+	"github.com/uptrace/bun"
 )
 
 const (
@@ -93,21 +94,21 @@ type LibraryFilter struct {
 
 // LibraryImageItem represents a summary image item returned for library and similarity grids.
 type LibraryImageItem struct {
-	ID               uuid.UUID
-	UserID           uuid.UUID
-	OriginalFilename string
-	MimeType         string
-	SizeBytes        int64
-	Width            *int
-	Height           *int
-	ThumbHash        *string
-	CreatedAt        time.Time
-	HasThumbnail     bool
-	HasPreview       bool
-	ThumbnailWidth   *int
-	ThumbnailHeight  *int
-	TagCount         int
-	Rating           *string
+	ID               uuid.UUID `bun:"id"`
+	UserID           uuid.UUID `bun:"user_id"`
+	OriginalFilename string    `bun:"original_filename"`
+	MimeType         string    `bun:"mime_type"`
+	SizeBytes        int64     `bun:"size_bytes"`
+	Width            *int      `bun:"width"`
+	Height           *int      `bun:"height"`
+	ThumbHash        *string   `bun:"thumbhash"`
+	CreatedAt        time.Time `bun:"created_at"`
+	HasThumbnail     bool      `bun:"has_thumbnail"`
+	HasPreview       bool      `bun:"has_preview"`
+	ThumbnailWidth   *int      `bun:"thumbnail_width"`
+	ThumbnailHeight  *int      `bun:"thumbnail_height"`
+	TagCount         int       `bun:"tag_count"`
+	Rating           *string   `bun:"rating"`
 }
 
 // LibraryPage holds a page of library images plus cursor and total match count.
@@ -126,8 +127,8 @@ type ImageDetailRecord struct {
 
 // SimilarImageItem pairs a library image item with its cosine similarity score.
 type SimilarImageItem struct {
-	LibraryImageItem
-	Similarity float64
+	LibraryImageItem `bun:",extend"`
+	Similarity       float64 `bun:"similarity"`
 }
 
 // TagListFilter specifies filtering, sorting, and pagination options for listing tags.
@@ -150,14 +151,14 @@ type TagSampleImage struct {
 
 // TagWithStats summarizes a tag together with active image count and optional sample image IDs.
 type TagWithStats struct {
-	ID             int64
-	Name           string
-	Category       string
-	ImageCount     int64
+	ID             int64     `bun:"id"`
+	Name           string    `bun:"name"`
+	Category       string    `bun:"category"`
+	ImageCount     int64     `bun:"image_count"`
 	SampleImageIDs []uuid.UUID
 	SampleImages   []TagSampleImage
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	CreatedAt      time.Time `bun:"created_at"`
+	UpdatedAt      time.Time `bun:"updated_at"`
 }
 
 // TagListResult holds paginated tag results and per-category counts for the current base filter.
@@ -171,10 +172,6 @@ type TagListResult struct {
 // ListLibraryImages returns keyset-paginated images filtered by tags, exclusions, free-text query,
 // and tagging status.
 func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error) {
-	if r.pool == nil {
-		return nil, errors.New("pgx pool is required to list library images")
-	}
-
 	limit := filter.Limit
 	if limit <= 0 {
 		limit = defaultLibraryLimit
@@ -192,92 +189,29 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 		taggedMode = LibraryTaggedAll
 	}
 
-	clauses, args := buildLibraryWhereClauses(filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
-
-	whereSQL := ""
-	if len(clauses) > 0 {
-		whereSQL = " WHERE " + strings.Join(clauses, " AND ")
-	}
-
-	var totalCount int64
-	countSQL := "SELECT COUNT(*) FROM images i" + whereSQL
-	if err := r.pool.QueryRow(ctx, countSQL, args...).Scan(&totalCount); err != nil {
+	conn := r.conn(ctx)
+	countQ := applyLibraryWhereClauses(
+		conn.NewSelect().Model((*Image)(nil)),
+		filter.Tags,
+		filter.ExcludeTags,
+		filter.Query,
+		taggedMode,
+	)
+	totalCount, err := countQ.Count(ctx)
+	if err != nil {
 		return nil, fmt.Errorf("count library images: %w", err)
 	}
 
-	pageClauses := append([]string(nil), clauses...)
-	pageArgs := append([]any(nil), args...)
-
+	pageQ := applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
+	pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
-		var cursorClause string
-		cursorClause, pageArgs = appendLibraryCursorClause(sortMode, filter.Cursor, pageArgs)
-		if cursorClause != "" {
-			pageClauses = append(pageClauses, cursorClause)
-		}
+		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Cursor)
 	}
-
-	pageWhereSQL := ""
-	if len(pageClauses) > 0 {
-		pageWhereSQL = " WHERE " + strings.Join(pageClauses, " AND ")
-	}
-
-	orderSQL := libraryOrderBySQL(sortMode)
-	pageArgs = append(pageArgs, limit+1)
-	limitPlaceholder := fmt.Sprintf("$%d", len(pageArgs))
-
-	querySQL := `
-		SELECT
-			i.id,
-			i.user_id,
-			i.original_filename,
-			i.mime_type,
-			i.size_bytes,
-			i.width,
-			i.height,
-			i.thumbhash,
-			i.created_at,
-			(vt.id IS NOT NULL) AS has_thumbnail,
-			(vp.id IS NOT NULL) AS has_preview,
-			vt.width AS thumbnail_width,
-			vt.height AS thumbnail_height,
-			COALESCE(tc.tag_count, 0) AS tag_count,
-			rt.rating_name AS rating
-		FROM images i
-		LEFT JOIN image_variants vt ON vt.image_id = i.id AND vt.kind = '` + VariantKindThumbnail + `'
-		LEFT JOIN image_variants vp ON vp.image_id = i.id AND vp.kind = '` + VariantKindPreview + `'
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*)::int AS tag_count
-			FROM image_tags it
-			WHERE it.image_id = i.id AND it.source <> '` + TagSourceManualRemoved + `'
-		) tc ON TRUE
-		LEFT JOIN LATERAL (
-			SELECT t.name AS rating_name
-			FROM image_tags it
-			JOIN tags t ON t.id = it.tag_id
-			WHERE it.image_id = i.id
-				AND it.source <> '` + TagSourceManualRemoved + `'
-				AND t.category = '` + TagCategoryRating + `'
-			ORDER BY (it.source = '` + TagSourceManualAdded + `') DESC, it.confidence DESC NULLS LAST, t.name ASC
-			LIMIT 1
-		) rt ON TRUE
-	` + pageWhereSQL + ` ORDER BY ` + orderSQL + ` LIMIT ` + limitPlaceholder
-
-	rows, err := r.pool.Query(ctx, querySQL, pageArgs...)
-	if err != nil {
-		return nil, fmt.Errorf("query library images: %w", err)
-	}
-	defer rows.Close()
+	pageQ = pageQ.OrderExpr(libraryOrderBySQL(sortMode)).Limit(int64(limit + 1))
 
 	items := make([]LibraryImageItem, 0, min(limit, 32))
-	for rows.Next() {
-		item, err := scanLibraryImageItem(rows)
-		if err != nil {
-			return nil, fmt.Errorf("scan library image: %w", err)
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate library images: %w", err)
+	if err := pageQ.Scan(ctx, &items); err != nil {
+		return nil, fmt.Errorf("query library images: %w", err)
 	}
 
 	var nextCursor *LibraryCursor
@@ -295,53 +229,26 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	return &LibraryPage{
 		Items:      items,
 		NextCursor: nextCursor,
-		TotalCount: totalCount,
+		TotalCount: int64(totalCount),
 	}, nil
 }
 
 // GetImageDetail fetches image metadata, optional uploader username, and variants.
 func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error) {
-	if r.pool == nil {
-		return nil, errors.New("pgx pool is required to get image detail")
+	var row struct {
+		Image            `bun:",extend"`
+		UploaderUsername *string `bun:"uploader_username"`
 	}
-
-	var (
-		img      Image
-		username *string
-	)
-	err := r.pool.QueryRow(ctx, `
-		SELECT
-			i.id,
-			i.user_id,
-			i.original_filename,
-			i.storage_path,
-			i.mime_type,
-			i.size_bytes,
-			i.sha256,
-			i.width,
-			i.height,
-			i.thumbhash,
-			i.created_at,
-			u.username
-		FROM images i
-		LEFT JOIN users u ON u.id = i.user_id
-		WHERE i.id = $1
-	`, id).Scan(
-		&img.ID,
-		&img.UserID,
-		&img.OriginalFilename,
-		&img.StoragePath,
-		&img.MimeType,
-		&img.SizeBytes,
-		&img.SHA256,
-		&img.Width,
-		&img.Height,
-		&img.ThumbHash,
-		&img.CreatedAt,
-		&username,
-	)
+	err := r.conn(ctx).NewSelect().
+		Model((*Image)(nil)).
+		ColumnExpr("i.*").
+		ColumnExpr("u.username AS uploader_username").
+		Join("LEFT JOIN users AS u ON u.id = i.user_id").
+		Where("i.id = ?", id).
+		Limit(1).
+		Scan(ctx, &row)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("query image detail: %w", err)
@@ -353,23 +260,26 @@ func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (
 	}
 
 	return &ImageDetailRecord{
-		Image:            img,
-		UploaderUsername: username,
+		Image:            row.Image,
+		UploaderUsername: row.UploaderUsername,
 		Variants:         variants,
 	}, nil
 }
 
 // DeleteImage removes the image row from PostgreSQL (cascading variants, tags, and embeddings).
 func (r *BunImageRepository) DeleteImage(ctx context.Context, id uuid.UUID) error {
-	if r.pool == nil {
-		return errors.New("pgx pool is required to delete image")
-	}
-
-	tag, err := r.pool.Exec(ctx, `DELETE FROM images WHERE id = $1`, id)
+	res, err := r.conn(ctx).NewDelete().
+		Model((*Image)(nil)).
+		Where("id = ?", id).
+		Exec(ctx)
 	if err != nil {
 		return fmt.Errorf("delete image: %w", err)
 	}
-	if tag.RowsAffected() == 0 {
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("read deleted image rows: %w", err)
+	}
+	if rows == 0 {
 		return ErrNotFound
 	}
 	return nil
@@ -377,9 +287,6 @@ func (r *BunImageRepository) DeleteImage(ctx context.Context, id uuid.UUID) erro
 
 // ListSimilarImages returns visually similar images ordered by cosine similarity using the VectorChord index.
 func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error) {
-	if r.pool == nil {
-		return nil, false, errors.New("pgx pool is required to list similar images")
-	}
 	if limit <= 0 {
 		limit = defaultSimilarLimit
 	}
@@ -387,8 +294,12 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 		limit = maxSimilarLimit
 	}
 
-	var exists bool
-	if err := r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM images WHERE id = $1)`, imageID).Scan(&exists); err != nil {
+	conn := r.conn(ctx)
+	exists, err := conn.NewSelect().
+		Model((*Image)(nil)).
+		Where("id = ?", imageID).
+		Exists(ctx)
+	if err != nil {
 		return nil, false, fmt.Errorf("check image existence: %w", err)
 	}
 	if !exists {
@@ -396,119 +307,87 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 	}
 
 	var embeddingLiteral string
-	err := r.pool.QueryRow(ctx, `SELECT embedding::text FROM image_embeddings WHERE image_id = $1`, imageID).Scan(&embeddingLiteral)
+	err = conn.NewSelect().
+		Model((*ImageEmbedding)(nil)).
+		ColumnExpr("embedding::text").
+		Where("image_id = ?", imageID).
+		Limit(1).
+		Scan(ctx, &embeddingLiteral)
 	if err != nil {
-		if errors.Is(err, pgx.ErrNoRows) {
+		if errors.Is(err, sql.ErrNoRows) {
 			return []SimilarImageItem{}, false, nil
 		}
 		return nil, false, fmt.Errorf("load image embedding: %w", err)
 	}
 
-	rows, err := r.pool.Query(ctx, `
-		SELECT
-			i.id,
-			i.user_id,
-			i.original_filename,
-			i.mime_type,
-			i.size_bytes,
-			i.width,
-			i.height,
-			i.thumbhash,
-			i.created_at,
-			(vt.id IS NOT NULL) AS has_thumbnail,
-			(vp.id IS NOT NULL) AS has_preview,
-			vt.width AS thumbnail_width,
-			vt.height AS thumbnail_height,
-			COALESCE(tc.tag_count, 0) AS tag_count,
-			rt.rating_name AS rating,
-			GREATEST(0.0, LEAST(1.0, 1.0 - (ie.embedding <=> $2::vector)))::double precision AS similarity
-		FROM image_embeddings ie
-		JOIN images i ON i.id = ie.image_id
-		LEFT JOIN image_variants vt ON vt.image_id = i.id AND vt.kind = '`+VariantKindThumbnail+`'
-		LEFT JOIN image_variants vp ON vp.image_id = i.id AND vp.kind = '`+VariantKindPreview+`'
-		LEFT JOIN LATERAL (
-			SELECT COUNT(*)::int AS tag_count
-			FROM image_tags it
-			WHERE it.image_id = i.id AND it.source <> '`+TagSourceManualRemoved+`'
-		) tc ON TRUE
-		LEFT JOIN LATERAL (
-			SELECT t.name AS rating_name
-			FROM image_tags it
-			JOIN tags t ON t.id = it.tag_id
-			WHERE it.image_id = i.id
-				AND it.source <> '`+TagSourceManualRemoved+`'
-				AND t.category = '`+TagCategoryRating+`'
-			ORDER BY (it.source = '`+TagSourceManualAdded+`') DESC, it.confidence DESC NULLS LAST, t.name ASC
-			LIMIT 1
-		) rt ON TRUE
-		WHERE ie.image_id <> $1
-		ORDER BY ie.embedding <=> $2::vector ASC, i.id DESC
-		LIMIT $3
-	`, imageID, embeddingLiteral, limit)
-	if err != nil {
-		return nil, false, fmt.Errorf("query similar images: %w", err)
-	}
-	defer rows.Close()
+	q := applyLibrarySummarySelect(
+		conn.NewSelect().
+			TableExpr("image_embeddings AS ie").
+			Join("JOIN images AS i ON i.id = ie.image_id"),
+	).
+		ColumnExpr("GREATEST(0.0, LEAST(1.0, 1.0 - (ie.embedding <=> ?::vector)))::double precision AS similarity", embeddingLiteral).
+		Where("ie.image_id <> ?", imageID).
+		OrderExpr("ie.embedding <=> ?::vector ASC, i.id DESC", embeddingLiteral).
+		Limit(int64(limit))
 
 	items := make([]SimilarImageItem, 0, limit)
-	for rows.Next() {
-		var (
-			item       LibraryImageItem
-			similarity float64
-		)
-		if err := rows.Scan(
-			&item.ID,
-			&item.UserID,
-			&item.OriginalFilename,
-			&item.MimeType,
-			&item.SizeBytes,
-			&item.Width,
-			&item.Height,
-			&item.ThumbHash,
-			&item.CreatedAt,
-			&item.HasThumbnail,
-			&item.HasPreview,
-			&item.ThumbnailWidth,
-			&item.ThumbnailHeight,
-			&item.TagCount,
-			&item.Rating,
-			&similarity,
-		); err != nil {
-			return nil, false, fmt.Errorf("scan similar image: %w", err)
-		}
-		items = append(items, SimilarImageItem{
-			LibraryImageItem: item,
-			Similarity:       similarity,
-		})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("iterate similar images: %w", err)
+	if err := q.Scan(ctx, &items); err != nil {
+		return nil, false, fmt.Errorf("query similar images: %w", err)
 	}
 
 	return items, true, nil
 }
 
-func buildLibraryWhereClauses(tags, excludeTags []string, query, tagged string) ([]string, []any) {
-	var (
-		clauses []string
-		args    []any
-	)
+func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.
+		ColumnExpr("i.id").
+		ColumnExpr("i.user_id").
+		ColumnExpr("i.original_filename").
+		ColumnExpr("i.mime_type").
+		ColumnExpr("i.size_bytes").
+		ColumnExpr("i.width").
+		ColumnExpr("i.height").
+		ColumnExpr("i.thumbhash").
+		ColumnExpr("i.created_at").
+		ColumnExpr("(vt.id IS NOT NULL) AS has_thumbnail").
+		ColumnExpr("(vp.id IS NOT NULL) AS has_preview").
+		ColumnExpr("vt.width AS thumbnail_width").
+		ColumnExpr("vt.height AS thumbnail_height").
+		ColumnExpr("COALESCE(tc.tag_count, 0) AS tag_count").
+		ColumnExpr("rt.rating_name AS rating").
+		Join("LEFT JOIN image_variants AS vt ON vt.image_id = i.id AND vt.kind = ?", VariantKindThumbnail).
+		Join("LEFT JOIN image_variants AS vp ON vp.image_id = i.id AND vp.kind = ?", VariantKindPreview).
+		Join(`LEFT JOIN LATERAL (
+			SELECT COUNT(*)::int AS tag_count
+			FROM image_tags it
+			WHERE it.image_id = i.id AND it.source <> ?
+		) tc ON TRUE`, TagSourceManualRemoved).
+		Join(`LEFT JOIN LATERAL (
+			SELECT t.name AS rating_name
+			FROM image_tags it
+			JOIN tags t ON t.id = it.tag_id
+			WHERE it.image_id = i.id
+				AND it.source <> ?
+				AND t.category = ?
+			ORDER BY (it.source = ?) DESC, it.confidence DESC NULLS LAST, t.name ASC
+			LIMIT 1
+		) rt ON TRUE`, TagSourceManualRemoved, TagCategoryRating, TagSourceManualAdded)
+}
 
+func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string) *bun.SelectQuery {
 	for _, rawTag := range tags {
 		norm := NormalizeTagName(rawTag)
 		if norm == "" {
 			continue
 		}
-		args = append(args, norm)
-		clauses = append(clauses, fmt.Sprintf(`
-			EXISTS (
-				SELECT 1
-				FROM image_tags it
-				JOIN tags t ON t.id = it.tag_id
-				WHERE it.image_id = i.id
-					AND it.source <> '`+TagSourceManualRemoved+`'
-					AND LOWER(t.name) = $%d
-			)`, len(args)))
+		q = q.Where(`EXISTS (
+			SELECT 1
+			FROM image_tags it
+			JOIN tags t ON t.id = it.tag_id
+			WHERE it.image_id = i.id
+				AND it.source <> ?
+				AND LOWER(t.name) = ?
+		)`, TagSourceManualRemoved, norm)
 	}
 
 	var normExcludes []string
@@ -518,72 +397,61 @@ func buildLibraryWhereClauses(tags, excludeTags []string, query, tagged string) 
 		}
 	}
 	if len(normExcludes) > 0 {
-		args = append(args, normExcludes)
-		clauses = append(clauses, fmt.Sprintf(`
-			NOT EXISTS (
-				SELECT 1
-				FROM image_tags it
-				JOIN tags t ON t.id = it.tag_id
-				WHERE it.image_id = i.id
-					AND it.source <> '`+TagSourceManualRemoved+`'
-					AND LOWER(t.name) = ANY($%d)
-			)`, len(args)))
+		q = q.Where(`NOT EXISTS (
+			SELECT 1
+			FROM image_tags it
+			JOIN tags t ON t.id = it.tag_id
+			WHERE it.image_id = i.id
+				AND it.source <> ?
+				AND LOWER(t.name) IN (?)
+		)`, TagSourceManualRemoved, bun.In(normExcludes))
 	}
 
-	if q := strings.TrimSpace(query); q != "" {
-		filePattern := "%" + EscapeLikePattern(q) + "%"
-		tagQuery := strings.Join(strings.Fields(q), "_")
+	if trimmed := strings.TrimSpace(query); trimmed != "" {
+		filePattern := "%" + EscapeLikePattern(trimmed) + "%"
+		tagQuery := strings.Join(strings.Fields(trimmed), "_")
 		tagPattern := "%" + EscapeLikePattern(tagQuery) + "%"
-		args = append(args, filePattern, tagPattern)
-		fileIdx := len(args) - 1
-		tagIdx := len(args)
-		clauses = append(clauses, fmt.Sprintf(`(
-			i.original_filename ILIKE $%d ESCAPE '\'
+		q = q.Where(`(
+			i.original_filename ILIKE ? ESCAPE '\'
 			OR EXISTS (
 				SELECT 1
 				FROM image_tags it
 				JOIN tags t ON t.id = it.tag_id
 				WHERE it.image_id = i.id
-					AND it.source <> '`+TagSourceManualRemoved+`'
-					AND t.name ILIKE $%d ESCAPE '\'
+					AND it.source <> ?
+					AND t.name ILIKE ? ESCAPE '\'
 			)
-		)`, fileIdx, tagIdx))
+		)`, filePattern, TagSourceManualRemoved, tagPattern)
 	}
 
 	switch tagged {
 	case LibraryTaggedOnly:
-		clauses = append(clauses, `
-			EXISTS (
-				SELECT 1
-				FROM image_tags it
-				WHERE it.image_id = i.id AND it.source <> '`+TagSourceManualRemoved+`'
-			)`)
+		q = q.Where(`EXISTS (
+			SELECT 1
+			FROM image_tags it
+			WHERE it.image_id = i.id AND it.source <> ?
+		)`, TagSourceManualRemoved)
 	case LibraryTaggedUntagged:
-		clauses = append(clauses, `
-			NOT EXISTS (
-				SELECT 1
-				FROM image_tags it
-				WHERE it.image_id = i.id AND it.source <> '`+TagSourceManualRemoved+`'
-			)`)
+		q = q.Where(`NOT EXISTS (
+			SELECT 1
+			FROM image_tags it
+			WHERE it.image_id = i.id AND it.source <> ?
+		)`, TagSourceManualRemoved)
 	}
 
-	return clauses, args
+	return q
 }
 
-func appendLibraryCursorClause(sortMode string, cursor *LibraryCursor, args []any) (string, []any) {
+func applyLibraryCursor(q *bun.SelectQuery, sortMode string, cursor *LibraryCursor) *bun.SelectQuery {
 	switch sortMode {
 	case LibrarySortOldest:
-		args = append(args, cursor.CreatedAt, cursor.ID)
-		return fmt.Sprintf(`(i.created_at, i.id) > ($%d, $%d)`, len(args)-1, len(args)), args
+		return q.Where("(i.created_at, i.id) > (?, ?)", cursor.CreatedAt, cursor.ID)
 	case LibrarySortLargest:
-		args = append(args, cursor.SizeBytes, cursor.ID)
-		return fmt.Sprintf(`(i.size_bytes, i.id) < ($%d, $%d)`, len(args)-1, len(args)), args
+		return q.Where("(i.size_bytes, i.id) < (?, ?)", cursor.SizeBytes, cursor.ID)
 	case LibrarySortFilename:
-		args = append(args, cursor.OriginalFilename, cursor.ID)
-		return fmt.Sprintf(`(i.original_filename, i.id) > ($%d, $%d)`, len(args)-1, len(args)), args
+		return q.Where("(i.original_filename, i.id) > (?, ?)", cursor.OriginalFilename, cursor.ID)
 	default:
-		args = append(args, cursor.CreatedAt, cursor.ID)
-		return fmt.Sprintf(`(i.created_at, i.id) < ($%d, $%d)`, len(args)-1, len(args)), args
+		return q.Where("(i.created_at, i.id) < (?, ?)", cursor.CreatedAt, cursor.ID)
 	}
 }
 
@@ -598,26 +466,4 @@ func libraryOrderBySQL(sortMode string) string {
 	default:
 		return "i.created_at DESC, i.id DESC"
 	}
-}
-
-func scanLibraryImageItem(row pgx.Row) (LibraryImageItem, error) {
-	var item LibraryImageItem
-	err := row.Scan(
-		&item.ID,
-		&item.UserID,
-		&item.OriginalFilename,
-		&item.MimeType,
-		&item.SizeBytes,
-		&item.Width,
-		&item.Height,
-		&item.ThumbHash,
-		&item.CreatedAt,
-		&item.HasThumbnail,
-		&item.HasPreview,
-		&item.ThumbnailWidth,
-		&item.ThumbnailHeight,
-		&item.TagCount,
-		&item.Rating,
-	)
-	return item, err
 }

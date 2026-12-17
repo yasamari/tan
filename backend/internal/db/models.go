@@ -139,13 +139,13 @@ type ImageTag struct {
 
 // ImageTagWithDetails represents an active tag attached to an image along with its metadata.
 type ImageTagWithDetails struct {
-	TagID      int64     `json:"tag_id"`
-	Name       string    `json:"name"`
-	Category   string    `json:"category"`
-	Source     string    `json:"source"`
-	Confidence *float32  `json:"confidence,omitempty"`
-	CreatedAt  time.Time `json:"created_at"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	TagID      int64     `json:"tag_id" bun:"tag_id"`
+	Name       string    `json:"name" bun:"name"`
+	Category   string    `json:"category" bun:"category"`
+	Source     string    `json:"source" bun:"source"`
+	Confidence *float32  `json:"confidence,omitempty" bun:"confidence"`
+	CreatedAt  time.Time `json:"created_at" bun:"created_at"`
+	UpdatedAt  time.Time `json:"updated_at" bun:"updated_at"`
 }
 
 // ImageEmbedding represents a stored dense feature embedding for similarity search.

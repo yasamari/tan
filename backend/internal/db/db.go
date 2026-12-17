@@ -24,12 +24,12 @@ var (
 	_ do.ShutdownerWithError      = (*Handle)(nil)
 )
 
-// Handle owns both the native pgxpool.Pool (used by River and pgx transactions)
-// and a Bun *bun.DB backed by pgx/v5/stdlib in simple protocol mode.
+// Handle owns both the native pgxpool.Pool (used by River listener and vector index ops)
+// and a Bun *bun.DB + *sql.DB backed by pgx/v5/stdlib.
 type Handle struct {
-	Bun   *bun.DB
-	Pool  *pgxpool.Pool
-	sqlDB *sql.DB
+	Bun  *bun.DB
+	SQL  *sql.DB
+	Pool *pgxpool.Pool
 }
 
 // HealthCheck implements do.HealthcheckerWithContext.
@@ -63,8 +63,8 @@ func (h *Handle) Close() error {
 		if err := h.Bun.Close(); err != nil {
 			errs = append(errs, err)
 		}
-	} else if h.sqlDB != nil {
-		if err := h.sqlDB.Close(); err != nil {
+	} else if h.SQL != nil {
+		if err := h.SQL.Close(); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -98,9 +98,9 @@ func Open(ctx context.Context, cfg config.Config) (*Handle, error) {
 
 	bunDB := bun.NewDB(sqlDB, pgdialect.New())
 	return &Handle{
-		Bun:   bunDB,
-		Pool:  pool,
-		sqlDB: sqlDB,
+		Bun:  bunDB,
+		SQL:  sqlDB,
+		Pool: pool,
 	}, nil
 }
 

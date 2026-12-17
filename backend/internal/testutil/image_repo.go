@@ -9,12 +9,14 @@ import (
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/yasamari/tan/backend/internal/db"
 )
 
-var _ db.ImageRepository = (*MemoryImageRepo)(nil)
+var (
+	_ db.ImageRepository = (*MemoryImageRepo)(nil)
+	_ db.Transactor      = (*MemoryImageRepo)(nil)
+)
 
 // MemoryImageRepo is an in-memory thread-safe db.ImageRepository fake for tests.
 type MemoryImageRepo struct {
@@ -78,23 +80,29 @@ func (m *MemoryImageRepo) CreateImage(_ context.Context, img *db.Image) error {
 	return nil
 }
 
-func (m *MemoryImageRepo) CreateImageWithTx(
-	ctx context.Context,
-	img *db.Image,
-	afterInsert func(ctx context.Context, tx pgx.Tx) error,
-) error {
+func (m *MemoryImageRepo) RunInTx(ctx context.Context, fn func(ctx context.Context) error) error {
 	m.mu.Lock()
-	err := m.Err
-	m.mu.Unlock()
-	if err != nil {
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
 		return err
 	}
-	if afterInsert != nil {
-		if err := afterInsert(ctx, nil); err != nil {
-			return err
-		}
+	snapshotImages := make(map[uuid.UUID]*db.Image, len(m.images))
+	for k, v := range m.images {
+		cp := *v
+		snapshotImages[k] = &cp
 	}
-	return m.CreateImage(ctx, img)
+	snapshotOrder := append([]uuid.UUID(nil), m.order...)
+	m.mu.Unlock()
+
+	if err := fn(ctx); err != nil {
+		m.mu.Lock()
+		m.images = snapshotImages
+		m.order = snapshotOrder
+		m.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func (m *MemoryImageRepo) GetImageByID(_ context.Context, id uuid.UUID) (*db.Image, error) {

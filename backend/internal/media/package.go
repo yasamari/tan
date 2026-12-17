@@ -16,8 +16,9 @@ var Package = do.Package(
 func provideService(i do.Injector) (*Service, error) {
 	repo := do.MustInvoke[db.ImageRepository](i)
 	tagRepo := do.MustInvoke[db.TagRepository](i)
+	tx := do.MustInvoke[db.Transactor](i)
 	store := do.MustInvoke[storage.Store](i)
 	cfg := do.MustInvoke[config.Config](i)
 	enqueuer := do.MustInvoke[VariantJobEnqueuer](i)
-	return NewService(repo, tagRepo, store, cfg.MaxUploadBytes, enqueuer), nil
+	return NewService(repo, tagRepo, tx, store, cfg.MaxUploadBytes, enqueuer), nil
 }

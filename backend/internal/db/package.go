@@ -9,9 +9,11 @@ import (
 	"github.com/yasamari/tan/backend/internal/config"
 )
 
-// Package provides the database handle and repository implementations.
+// Package provides the database handle, transactor, and repository implementations.
 var Package = do.Package(
 	do.Lazy(provideHandle),
+	do.Lazy(provideTransactor),
+	do.Bind[*BunTransactor, Transactor](),
 	do.Lazy(provideAuthRepository),
 	do.Bind[*BunAuthRepository, AuthRepository](),
 	do.Lazy(provideImageRepository),
@@ -29,6 +31,11 @@ func provideHandle(i do.Injector) (*Handle, error) {
 	return Open(ctx, cfg)
 }
 
+func provideTransactor(i do.Injector) (*BunTransactor, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewTransactor(h.Bun), nil
+}
+
 func provideAuthRepository(i do.Injector) (*BunAuthRepository, error) {
 	h := do.MustInvoke[*Handle](i)
 	return NewAuthRepository(h.Bun), nil
@@ -36,12 +43,12 @@ func provideAuthRepository(i do.Injector) (*BunAuthRepository, error) {
 
 func provideImageRepository(i do.Injector) (*BunImageRepository, error) {
 	h := do.MustInvoke[*Handle](i)
-	return NewImageRepository(h.Bun, h.Pool), nil
+	return NewImageRepository(h.Bun), nil
 }
 
 func provideTagRepository(i do.Injector) (*BunTagRepository, error) {
 	h := do.MustInvoke[*Handle](i)
-	return NewTagRepository(h.Bun, h.Pool), nil
+	return NewTagRepository(h.Bun), nil
 }
 
 func provideVectorIndexRepository(i do.Injector) (*BunVectorIndexRepository, error) {

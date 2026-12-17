@@ -2,17 +2,18 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/riverqueue/river"
-	"github.com/riverqueue/river/riverdriver/riverpgxv5"
+	"github.com/riverqueue/river/riverdriver/riverdatabasesql"
 	"github.com/samber/do/v2"
+	"github.com/uptrace/bun"
 
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
@@ -22,8 +23,8 @@ var _ do.ShutdownerWithContextAndError = (*Manager)(nil)
 
 // Manager owns the RiverQueue client lifecycle, job enqueueing, and admin inspection operations.
 type Manager struct {
-	client          *river.Client[pgx.Tx]
-	pool            *pgxpool.Pool
+	client          *river.Client[*sql.Tx]
+	bunDB           *bun.DB
 	imageRepo       db.ImageRepository
 	tagRepo         db.TagRepository
 	vectorIndexRepo db.VectorIndexRepository
@@ -35,11 +36,13 @@ type Manager struct {
 	started bool
 }
 
-// NewManager initializes a River client using riverpgxv5.
-// When no background worker feature is enabled, the client operates in insert/admin-only mode
-// without registering queues or starting worker loops.
+// NewManager initializes a River client using riverdatabasesql.
+// When no background worker feature is enabled, it creates an insert-only client without a listener pool,
+// registering no queues and skipping worker loop startup.
 func NewManager(
 	cfg config.Config,
+	sqlDB *sql.DB,
+	bunDB *bun.DB,
 	pool *pgxpool.Pool,
 	imageRepo db.ImageRepository,
 	tagRepo db.TagRepository,
@@ -50,8 +53,14 @@ func NewManager(
 	bulkEnqueueWorker *BulkEnqueueTaskWorker,
 	logger *slog.Logger,
 ) (*Manager, error) {
-	if pool == nil {
-		return nil, errors.New("pgxpool must not be nil")
+	if sqlDB == nil {
+		return nil, errors.New("sql.DB must not be nil")
+	}
+	if bunDB == nil {
+		return nil, errors.New("bun.DB must not be nil")
+	}
+	if cfg.HasWorkers() && pool == nil {
+		return nil, errors.New("pgxpool must not be nil when workers are enabled")
 	}
 	if logger == nil {
 		logger = slog.Default()
@@ -111,14 +120,21 @@ func NewManager(
 		riverCfg.Queues = queues
 	}
 
-	client, err := river.NewClient(riverpgxv5.New(pool), riverCfg)
+	var driver *riverdatabasesql.Driver
+	if cfg.HasWorkers() {
+		driver = riverdatabasesql.NewWithPgxListener(sqlDB, pool)
+	} else {
+		driver = riverdatabasesql.New(sqlDB)
+	}
+
+	client, err := river.NewClient(driver, riverCfg)
 	if err != nil {
 		return nil, fmt.Errorf("create river client: %w", err)
 	}
 
 	return &Manager{
 		client:          client,
-		pool:            pool,
+		bunDB:           bunDB,
 		imageRepo:       imageRepo,
 		tagRepo:         tagRepo,
 		vectorIndexRepo: vectorIndexRepo,
@@ -175,38 +191,32 @@ func (m *Manager) Stop(ctx context.Context) error {
 	return nil
 }
 
-// EnqueueImageVariants enqueues a background job to generate image variants outside an existing transaction.
+// EnqueueImageVariants enqueues a background job to generate image variants,
+// automatically participating in an active database transaction from ctx when present.
 func (m *Manager) EnqueueImageVariants(ctx context.Context, imageID uuid.UUID) error {
-	_, err := m.client.Insert(ctx, GenerateImageVariantsArgs{ImageID: imageID}, nil)
+	var err error
+	if tx, ok := db.TxFromContext(ctx); ok {
+		_, err = m.client.InsertTx(ctx, tx.Tx, GenerateImageVariantsArgs{ImageID: imageID}, nil)
+	} else {
+		_, err = m.client.Insert(ctx, GenerateImageVariantsArgs{ImageID: imageID}, nil)
+	}
 	if err != nil {
 		return fmt.Errorf("enqueue image variants job: %w", err)
 	}
 	return nil
 }
 
-// EnqueueImageVariantsTx atomically enqueues a variant generation job inside tx.
-func (m *Manager) EnqueueImageVariantsTx(ctx context.Context, tx pgx.Tx, imageID uuid.UUID) error {
-	_, err := m.client.InsertTx(ctx, tx, GenerateImageVariantsArgs{ImageID: imageID}, nil)
-	if err != nil {
-		return fmt.Errorf("enqueue image variants job in tx: %w", err)
-	}
-	return nil
-}
-
-// EnqueueTagImage enqueues a background job to tag an image and extract its embedding.
+// EnqueueTagImage enqueues a background job to tag an image and extract its embedding,
+// automatically participating in an active database transaction from ctx when present.
 func (m *Manager) EnqueueTagImage(ctx context.Context, imageID uuid.UUID) error {
-	_, err := m.client.Insert(ctx, TagImageArgs{ImageID: imageID}, nil)
+	var err error
+	if tx, ok := db.TxFromContext(ctx); ok {
+		_, err = m.client.InsertTx(ctx, tx.Tx, TagImageArgs{ImageID: imageID}, nil)
+	} else {
+		_, err = m.client.Insert(ctx, TagImageArgs{ImageID: imageID}, nil)
+	}
 	if err != nil {
 		return fmt.Errorf("enqueue tag image job: %w", err)
-	}
-	return nil
-}
-
-// EnqueueTagImageTx atomically enqueues a tagging job inside tx.
-func (m *Manager) EnqueueTagImageTx(ctx context.Context, tx pgx.Tx, imageID uuid.UUID) error {
-	_, err := m.client.InsertTx(ctx, tx, TagImageArgs{ImageID: imageID}, nil)
-	if err != nil {
-		return fmt.Errorf("enqueue tag image job in tx: %w", err)
 	}
 	return nil
 }

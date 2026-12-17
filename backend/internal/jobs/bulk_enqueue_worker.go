@@ -2,13 +2,13 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 
@@ -94,7 +94,7 @@ func (w *BulkEnqueueTaskWorker) Work(ctx context.Context, job *river.Job[BulkEnq
 
 	inserter := w.inserter
 	if inserter == nil {
-		client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+		client, err := river.ClientFromContextSafely[*sql.Tx](ctx)
 		if err != nil {
 			return fmt.Errorf("resolve river client from context: %w", err)
 		}

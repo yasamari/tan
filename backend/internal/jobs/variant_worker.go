@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
 	"go.n16f.net/thumbhash"
@@ -214,7 +214,7 @@ func (w *GenerateImageVariantsWorker) enqueueTagging(ctx context.Context, imageI
 	if w.tagEnqueuer != nil {
 		return w.tagEnqueuer.EnqueueTagImage(ctx, imageID)
 	}
-	client, err := river.ClientFromContextSafely[pgx.Tx](ctx)
+	client, err := river.ClientFromContextSafely[*sql.Tx](ctx)
 	if err != nil {
 		// No River client in context (e.g. direct test invocation without mock enqueuer).
 		return nil

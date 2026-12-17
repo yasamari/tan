@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"github.com/uptrace/bun"
 
 	"github.com/yasamari/tan/backend/internal/db"
 )
@@ -142,44 +143,36 @@ func (m *Manager) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) 
 		queueNames = append(queueNames, def.queueName)
 	}
 
-	rows, err := m.pool.Query(ctx, `
-		SELECT queue, state::text, COUNT(*)
-		FROM river_job
-		WHERE queue = ANY($1)
-		GROUP BY queue, state
-	`, queueNames)
-	if err != nil {
+	var counts []struct {
+		QueueName string `bun:"queue"`
+		State     string `bun:"state"`
+		Count     int64  `bun:"count"`
+	}
+	if err := m.bunDB.NewSelect().
+		Table("river_job").
+		ColumnExpr("queue, state::text AS state, COUNT(*) AS count").
+		Where("queue IN (?)", bun.In(queueNames)).
+		Group("queue", "state").
+		Scan(ctx, &counts); err != nil {
 		return nil, fmt.Errorf("count river jobs by task: %w", err)
 	}
-	defer rows.Close()
 
-	for rows.Next() {
-		var (
-			queueName string
-			state     string
-			cnt       int64
-		)
-		if err := rows.Scan(&queueName, &state, &cnt); err != nil {
-			return nil, fmt.Errorf("scan task counts: %w", err)
-		}
-		summary, ok := byQueue[queueName]
+	for _, row := range counts {
+		summary, ok := byQueue[row.QueueName]
 		if !ok {
 			continue
 		}
-		switch rivertype.JobState(state) {
+		switch rivertype.JobState(row.State) {
 		case rivertype.JobStateRunning:
-			summary.ActiveCount += cnt
+			summary.ActiveCount += row.Count
 		case rivertype.JobStateAvailable,
 			rivertype.JobStatePending,
 			rivertype.JobStateScheduled,
 			rivertype.JobStateRetryable:
-			summary.WaitingCount += cnt
+			summary.WaitingCount += row.Count
 		case rivertype.JobStateDiscarded:
-			summary.FailedCount += cnt
+			summary.FailedCount += row.Count
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("iterate task counts: %w", err)
 	}
 
 	queueRes, err := m.client.QueueList(ctx, river.NewQueueListParams().First(100))

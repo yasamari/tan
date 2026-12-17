@@ -66,6 +66,8 @@ func provideManager(i do.Injector) (*Manager, error) {
 	logger := do.MustInvoke[*slog.Logger](i)
 	return NewManager(
 		cfg,
+		handle.SQL,
+		handle.Bun,
 		handle.Pool,
 		repo,
 		tagRepo,

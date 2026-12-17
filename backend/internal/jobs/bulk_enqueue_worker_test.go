@@ -227,8 +227,8 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	_, err = Migrate(ctx, handle.Pool)
 	require.NoError(t, err)
 
-	imgRepo := db.NewImageRepository(handle.Bun, handle.Pool)
-	tagRepo := db.NewTagRepository(handle.Bun, handle.Pool)
+	imgRepo := db.NewImageRepository(handle.Bun)
+	tagRepo := db.NewTagRepository(handle.Bun)
 	vecRepo := db.NewVectorIndexRepository(handle.Pool)
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
@@ -277,7 +277,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	bulkWorker.pageSize = 1
 
 	// Use an insert-only manager first to verify RunTask deduplication before workers consume the job.
-	insertMgr, err := NewManager(config.Config{DatabaseURL: dsn}, handle.Pool, imgRepo, tagRepo, vecRepo, nil, nil, nil, nil, logger)
+	insertMgr, err := NewManager(config.Config{DatabaseURL: dsn}, handle.SQL, handle.Bun, nil, imgRepo, tagRepo, vecRepo, nil, nil, nil, nil, logger)
 	require.NoError(t, err)
 
 	queued, err := insertMgr.RunTask(ctx, TaskImageVariants, RunScopeMissing)
@@ -290,7 +290,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	assert.False(t, queuedAgain)
 
 	// Start worker manager to process BulkEnqueueTaskArgs and enqueue/generate missing variants.
-	workerMgr, err := NewManager(cfg, handle.Pool, imgRepo, tagRepo, vecRepo, variantWorker, nil, nil, bulkWorker, logger)
+	workerMgr, err := NewManager(cfg, handle.SQL, handle.Bun, handle.Pool, imgRepo, tagRepo, vecRepo, variantWorker, nil, nil, bulkWorker, logger)
 	require.NoError(t, err)
 	require.NoError(t, workerMgr.Start(ctx))
 	defer func() { _ = workerMgr.Stop(context.Background()) }()
@@ -343,4 +343,59 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	assert.Equal(t, TaskVectorIndex, vecItem.TaskID)
 	assert.Empty(t, vecItem.Target)
 	assert.Equal(t, FailedJobTargetKindIndexForce, vecItem.TargetKind)
+
+	// Verify context-propagated transaction with insert-only River client (rollback & commit).
+	txManager := db.NewTransactor(handle.Bun)
+	rollbackID, err := uuid.NewV7()
+	require.NoError(t, err)
+	rollbackErr := txManager.RunInTx(ctx, func(txCtx context.Context) error {
+		if err := imgRepo.CreateImage(txCtx, &db.Image{
+			ID:               rollbackID,
+			UserID:           userID,
+			OriginalFilename: "rollback.png",
+			StoragePath:      "originals/rollback.png",
+			MimeType:         "image/png",
+			SizeBytes:        100,
+			SHA256:           rollbackID.String(),
+			CreatedAt:        time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		if err := insertMgr.EnqueueImageVariants(txCtx, rollbackID); err != nil {
+			return err
+		}
+		return fmt.Errorf("force rollback")
+	})
+	require.Error(t, rollbackErr)
+	_, err = imgRepo.GetImageByID(ctx, rollbackID)
+	require.ErrorIs(t, err, db.ErrNotFound)
+
+	var rollbackJobCount int
+	require.NoError(t, handle.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM river_job WHERE args->>'image_id' = $1`, rollbackID.String()).Scan(&rollbackJobCount))
+	assert.Equal(t, 0, rollbackJobCount)
+
+	commitID, err := uuid.NewV7()
+	require.NoError(t, err)
+	require.NoError(t, txManager.RunInTx(ctx, func(txCtx context.Context) error {
+		if err := imgRepo.CreateImage(txCtx, &db.Image{
+			ID:               commitID,
+			UserID:           userID,
+			OriginalFilename: "commit.png",
+			StoragePath:      "originals/commit.png",
+			MimeType:         "image/png",
+			SizeBytes:        100,
+			SHA256:           commitID.String(),
+			CreatedAt:        time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
+		return insertMgr.EnqueueImageVariants(txCtx, commitID)
+	}))
+	committedImg, err := imgRepo.GetImageByID(ctx, commitID)
+	require.NoError(t, err)
+	assert.Equal(t, "commit.png", committedImg.OriginalFilename)
+
+	var commitJobCount int
+	require.NoError(t, handle.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM river_job WHERE args->>'image_id' = $1`, commitID.String()).Scan(&commitJobCount))
+	assert.Equal(t, 1, commitJobCount)
 }

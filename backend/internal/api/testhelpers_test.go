@@ -69,6 +69,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	do.OverrideValue[db.AuthRepository](inj, authRepo)
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[db.Transactor](inj, imageRepo)
 	do.OverrideValue[api.Pinger](inj, authRepo)
 	do.OverrideValue[media.VariantJobEnqueuer](inj, nil)
 	do.OverrideValue[jobs.AdminService](inj, nil)

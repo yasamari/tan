@@ -92,6 +92,7 @@ func TestNewContainer_CloneWithOverrides(t *testing.T) {
 	do.OverrideValue[db.AuthRepository](testInj, authRepo)
 	do.OverrideValue[db.ImageRepository](testInj, imageRepo)
 	do.OverrideValue[db.TagRepository](testInj, tagRepo)
+	do.OverrideValue[db.Transactor](testInj, imageRepo)
 	do.OverrideValue[api.Pinger](testInj, authRepo)
 	do.OverrideValue[media.VariantJobEnqueuer](testInj, nil)
 	do.OverrideValue[jobs.AdminService](testInj, nil)

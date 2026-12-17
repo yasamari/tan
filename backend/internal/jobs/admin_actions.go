@@ -52,9 +52,9 @@ func (m *Manager) PauseTask(ctx context.Context, taskID string) (*TaskSummary, e
 	}
 
 	// Ensure queue row exists so pausing succeeds even before any worker process starts.
-	if _, err := m.pool.Exec(ctx, `
+	if _, err := m.bunDB.ExecContext(ctx, `
 		INSERT INTO river_queue (name, created_at, metadata, paused_at, updated_at)
-		VALUES ($1, NOW(), '{}'::jsonb, NULL, NOW())
+		VALUES (?, NOW(), '{}'::jsonb, NULL, NOW())
 		ON CONFLICT (name) DO NOTHING
 	`, def.queueName); err != nil {
 		return nil, fmt.Errorf("ensure river queue row: %w", err)
