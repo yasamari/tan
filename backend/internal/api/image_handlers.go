@@ -168,6 +168,7 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 				SHA256:           detail.Image.SHA256,
 				Width:            detail.Image.Width,
 				Height:           detail.Image.Height,
+				ThumbHash:        detail.Image.ThumbHash,
 				CreatedAt:        detail.Image.CreatedAt,
 				UploadedBy:       detail.UploaderUsername,
 				CanDelete:        detail.CanDelete,

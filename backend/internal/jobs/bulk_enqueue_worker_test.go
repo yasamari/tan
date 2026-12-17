@@ -72,8 +72,9 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 		}))
 	}
 
-	// First two images already have both variants; third has only thumbnail; last two have none.
+	// First two images already have both variants and thumbhash; third has only thumbnail; fourth has both variants but no thumbhash; fifth has none.
 	for _, id := range allIDs[:2] {
+		require.NoError(t, imgRepo.UpdateImageThumbHash(ctx, id, "1QcSHQRnh493V4dIh4eXh1h4kJ"))
 		for _, spec := range imaging.DefaultVariantSpecs() {
 			require.NoError(t, imgRepo.UpsertImageVariant(ctx, &db.ImageVariant{
 				ID:      uuid.New(),
@@ -87,6 +88,13 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 		ImageID: allIDs[2],
 		Kind:    db.VariantKindThumbnail,
 	}))
+	for _, spec := range imaging.DefaultVariantSpecs() {
+		require.NoError(t, imgRepo.UpsertImageVariant(ctx, &db.ImageVariant{
+			ID:      uuid.New(),
+			ImageID: allIDs[3],
+			Kind:    spec.Kind,
+		}))
+	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -291,6 +299,10 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		for _, id := range testImgIDs {
 			variants, err := imgRepo.ListImageVariants(ctx, id)
 			if err != nil || len(variants) < 2 {
+				return false
+			}
+			img, err := imgRepo.GetImageByID(ctx, id)
+			if err != nil || img.ThumbHash == nil || *img.ThumbHash == "" {
 				return false
 			}
 		}

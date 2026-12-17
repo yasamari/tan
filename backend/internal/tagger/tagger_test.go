@@ -9,13 +9,12 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/cshum/vipsgen/v2/vips"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	ort "github.com/yalue/onnxruntime_go"
 
 	"github.com/yasamari/tan/backend/internal/db"
-	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/testutil"
 )
 
 func TestLoadModelMetadataAndDecodeOutputs(t *testing.T) {
@@ -97,8 +96,6 @@ func TestLoadModelMetadataAndDecodeOutputs(t *testing.T) {
 }
 
 func TestPreprocessImage_AlphaWhiteLetterboxBlackAndCHWOrder(t *testing.T) {
-	imaging.Startup(nil)
-
 	const (
 		srcW       = 400
 		srcH       = 200
@@ -126,11 +123,8 @@ func TestPreprocessImage_AlphaWhiteLetterboxBlackAndCHWOrder(t *testing.T) {
 	require.NoError(t, f.Close())
 
 	// Also test WebP (preview variant format) round-trip.
-	vimg, err := vips.NewImageFromFile(pngPath, nil)
-	require.NoError(t, err)
 	webpPath := filepath.Join(dir, "preview.webp")
-	require.NoError(t, vimg.Webpsave(webpPath, &vips.WebpsaveOptions{Lossless: true}))
-	vimg.Close()
+	testutil.ConvertToLosslessWebP(t, pngPath, webpPath)
 
 	tensor, err := PreprocessPixAIV1Image(webpPath, outputSize)
 	require.NoError(t, err)

@@ -385,6 +385,9 @@ components:
           items:
             $ref: "#/components/schemas/ImageTagResponse"
           type: array
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
         uploaded_by:
           description: Uploader username if available
           type: string
@@ -493,6 +496,9 @@ components:
           description: Count of active tags attached to this image
           format: int64
           type: integer
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
         thumbnail_height:
           description: Thumbnail height in pixels if generated
           format: int64
@@ -909,6 +915,9 @@ components:
           description: Count of active tags attached to this image
           format: int64
           type: integer
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
         thumbnail_height:
           description: Thumbnail height in pixels if generated
           format: int64
@@ -966,6 +975,19 @@ components:
         - created_at
         - updated_at
       type: object
+    TagSampleImageResponse:
+      additionalProperties: false
+      properties:
+        id:
+          description: Sample image ID
+          format: uuid
+          type: string
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
+      required:
+        - id
+      type: object
     TagSummaryResponse:
       additionalProperties: false
       properties:
@@ -992,6 +1014,11 @@ components:
           items:
             type: string
           type: array
+        sample_images:
+          description: Up to 4 sample images with optional ThumbHash placeholders
+          items:
+            $ref: "#/components/schemas/TagSampleImageResponse"
+          type: array
         updated_at:
           description: Last updated timestamp
           format: date-time
@@ -1002,6 +1029,7 @@ components:
         - category
         - image_count
         - sample_image_ids
+        - sample_images
         - created_at
         - updated_at
       type: object

@@ -17,7 +17,9 @@ require (
 	github.com/uptrace/bun v1.3.0
 	github.com/uptrace/bun/dialect/pgdialect v1.3.0
 	github.com/yalue/onnxruntime_go v1.31.0
+	go.n16f.net/thumbhash v1.1.0
 	golang.org/x/crypto v0.61.0
+	golang.org/x/image v0.49.0
 )
 
 require (

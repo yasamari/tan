@@ -86,9 +86,9 @@ func (c Config) NeedsStorage() bool {
 	return c.EnableAPI || c.EnableImageVariantWorker || c.EnableTaggerWorker
 }
 
-// NeedsVips reports whether this instance initializes libvips for image inspection or processing.
+// NeedsVips reports whether this instance initializes libvips for uploaded image inspection or WebP conversion.
 func (c Config) NeedsVips() bool {
-	return c.EnableAPI || c.EnableImageVariantWorker || c.EnableTaggerWorker
+	return c.EnableAPI || c.EnableImageVariantWorker
 }
 
 // Load reads configuration from environment variables and applies defaults.

@@ -16,7 +16,7 @@
         inherit version;
         src = ../backend;
         subPackages = [ "cmd/tan" ];
-        vendorHash = "sha256-JG/yzwGMIYIaVMFCjkB+GcATqtdDvaB/Iodxd1cn3ik=";
+        vendorHash = "sha256-fycUhGjXPNIdJJK/VFdO5SEN8EIUJ4JsVYYwTh1uGyg=";
 
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.vips ];
@@ -37,7 +37,7 @@
           inherit (finalAttrs) pname version src;
           pnpm = pkgs.pnpm;
           fetcherVersion = 5;
-          hash = "sha256-6AJbvf+l4QyegLr0vabiY8pXDpdJJ9WQd+lcD5AzTa8=";
+          hash = "sha256-5plWNlJ6vAL1nWYG9judkBrq20OtN4YdBIp0wTTKkv8=";
         };
 
         nativeBuildInputs = [

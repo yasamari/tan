@@ -33,7 +33,7 @@ func TestAPI_ListAndUpdateTags(t *testing.T) {
 	require.NoError(t, err)
 
 	now := time.Now().UTC()
-	img1 := seedTestImage(t, harness, store, user.ID, "one.png", 4, 4, now.Add(-2*time.Minute), false)
+	img1 := seedTestImage(t, harness, store, user.ID, "one.png", 4, 4, now.Add(-2*time.Minute), true)
 	img2 := seedTestImage(t, harness, store, user.ID, "two.png", 4, 4, now.Add(-1*time.Minute), false)
 
 	emb := make([]float32, 1024)
@@ -76,6 +76,16 @@ func TestAPI_ListAndUpdateTags(t *testing.T) {
 	assert.Equal(t, "1girl", listResp.Items[0].Name)
 	assert.Equal(t, int64(2), listResp.Items[0].ImageCount)
 	assert.Len(t, listResp.Items[0].SampleImageIDs, 2)
+	require.Len(t, listResp.Items[0].SampleImages, 2)
+	sampleByID := make(map[string]api.TagSampleImageResponse, 2)
+	for _, s := range listResp.Items[0].SampleImages {
+		sampleByID[s.ID] = s
+	}
+	require.Contains(t, sampleByID, img1.ID.String())
+	require.NotNil(t, sampleByID[img1.ID.String()].ThumbHash)
+	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *sampleByID[img1.ID.String()].ThumbHash)
+	require.Contains(t, sampleByID, img2.ID.String())
+	assert.Nil(t, sampleByID[img2.ID.String()].ThumbHash)
 
 	// Including unused tags exposes unused_later
 	unusedRec := doJSON(t, h, http.MethodGet, "/api/v1/tags?only_used=false&q=unused%20later", nil, cookie)

@@ -435,6 +435,7 @@ func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*d
 		}
 
 		var samples []uuid.UUID
+		sampleImages := []db.TagSampleImage{}
 		if filter.IncludeSamples && len(imgIDs) > 0 {
 			sortedIDs := append([]uuid.UUID(nil), imgIDs...)
 			sort.Slice(sortedIDs, func(i, j int) bool {
@@ -449,6 +450,18 @@ func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*d
 				sortedIDs = sortedIDs[:4]
 			}
 			samples = sortedIDs
+			sampleImages = make([]db.TagSampleImage, 0, len(sortedIDs))
+			for _, sid := range sortedIDs {
+				var thumbHash *string
+				if img, ok := imageMeta[sid]; ok && img.ThumbHash != nil {
+					cp := *img.ThumbHash
+					thumbHash = &cp
+				}
+				sampleImages = append(sampleImages, db.TagSampleImage{
+					ID:        sid,
+					ThumbHash: thumbHash,
+				})
+			}
 		} else {
 			samples = []uuid.UUID{}
 		}
@@ -459,6 +472,7 @@ func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*d
 			Category:       tag.Category,
 			ImageCount:     imgCount,
 			SampleImageIDs: samples,
+			SampleImages:   sampleImages,
 			CreatedAt:      tag.CreatedAt,
 			UpdatedAt:      tag.UpdatedAt,
 		})

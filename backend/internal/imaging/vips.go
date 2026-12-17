@@ -32,7 +32,7 @@ type VariantSpec struct {
 	Quality   int
 }
 
-// Processor abstracts image metadata extraction and derivative generation.
+// Processor abstracts uploaded image metadata extraction and WebP derivative generation.
 type Processor interface {
 	InspectFile(filePath string) (*Metadata, error)
 	GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, error)

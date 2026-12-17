@@ -164,6 +164,23 @@ func TestLoadFeatureModes(t *testing.T) {
 		assert.False(t, cfg.NeedsVips())
 	})
 
+	t.Run("tagger-worker-only", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TAN_ENABLE_FRONTEND", "false")
+		t.Setenv("TAN_ENABLE_API", "false")
+		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
+		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "true")
+		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
+
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.True(t, cfg.HasWorkers())
+		assert.False(t, cfg.NeedsHTTP())
+		assert.True(t, cfg.NeedsDB())
+		assert.True(t, cfg.NeedsStorage())
+		assert.False(t, cfg.NeedsVips())
+	})
+
 	t.Run("all-disabled fails", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_ENABLE_FRONTEND", "false")

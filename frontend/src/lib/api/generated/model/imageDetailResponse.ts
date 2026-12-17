@@ -31,6 +31,8 @@ export interface ImageDetailResponse {
   size_bytes: number;
   /** Active tags attached to this artwork */
   tags: ImageTagResponse[];
+  /** Base64-encoded ThumbHash placeholder if generated */
+  thumbhash?: string;
   /** Uploader username if available */
   uploaded_by?: string;
   /** Available generated image variants */

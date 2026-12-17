@@ -100,6 +100,7 @@ type LibraryImageItem struct {
 	SizeBytes        int64
 	Width            *int
 	Height           *int
+	ThumbHash        *string
 	CreatedAt        time.Time
 	HasThumbnail     bool
 	HasPreview       bool
@@ -141,6 +142,12 @@ type TagListFilter struct {
 	Offset         int
 }
 
+// TagSampleImage identifies a sample image for a tag along with its optional ThumbHash placeholder.
+type TagSampleImage struct {
+	ID        uuid.UUID
+	ThumbHash *string
+}
+
 // TagWithStats summarizes a tag together with active image count and optional sample image IDs.
 type TagWithStats struct {
 	ID             int64
@@ -148,6 +155,7 @@ type TagWithStats struct {
 	Category       string
 	ImageCount     int64
 	SampleImageIDs []uuid.UUID
+	SampleImages   []TagSampleImage
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }
@@ -226,6 +234,7 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 			i.size_bytes,
 			i.width,
 			i.height,
+			i.thumbhash,
 			i.created_at,
 			(vt.id IS NOT NULL) AS has_thumbnail,
 			(vp.id IS NOT NULL) AS has_preview,
@@ -311,6 +320,7 @@ func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (
 			i.sha256,
 			i.width,
 			i.height,
+			i.thumbhash,
 			i.created_at,
 			u.username
 		FROM images i
@@ -326,6 +336,7 @@ func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (
 		&img.SHA256,
 		&img.Width,
 		&img.Height,
+		&img.ThumbHash,
 		&img.CreatedAt,
 		&username,
 	)
@@ -402,6 +413,7 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 			i.size_bytes,
 			i.width,
 			i.height,
+			i.thumbhash,
 			i.created_at,
 			(vt.id IS NOT NULL) AS has_thumbnail,
 			(vp.id IS NOT NULL) AS has_preview,
@@ -452,6 +464,7 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 			&item.SizeBytes,
 			&item.Width,
 			&item.Height,
+			&item.ThumbHash,
 			&item.CreatedAt,
 			&item.HasThumbnail,
 			&item.HasPreview,
@@ -597,6 +610,7 @@ func scanLibraryImageItem(row pgx.Row) (LibraryImageItem, error) {
 		&item.SizeBytes,
 		&item.Width,
 		&item.Height,
+		&item.ThumbHash,
 		&item.CreatedAt,
 		&item.HasThumbnail,
 		&item.HasPreview,

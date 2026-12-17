@@ -95,3 +95,15 @@ func EncodeBMP(t *testing.T, w, h int) []byte {
 	require.NoError(t, err)
 	return data
 }
+
+// ConvertToLosslessWebP converts srcPath to a lossless WebP file at dstPath for tests.
+func ConvertToLosslessWebP(t *testing.T, srcPath, dstPath string) {
+	t.Helper()
+	imaging.Startup(nil)
+
+	vimg, err := vips.NewImageFromFile(srcPath, nil)
+	require.NoError(t, err)
+	defer vimg.Close()
+
+	require.NoError(t, vimg.Webpsave(dstPath, &vips.WebpsaveOptions{Lossless: true}))
+}

@@ -3,6 +3,7 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"log/slog"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.n16f.net/thumbhash"
 
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
@@ -107,6 +109,16 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 	prev := byKind[db.VariantKindPreview]
 	assert.Equal(t, 1600, prev.Width)
 	assert.Equal(t, 800, prev.Height)
+
+	updatedImg, err := repo.GetImageByID(ctx, imageID)
+	require.NoError(t, err)
+	require.NotNil(t, updatedImg.ThumbHash)
+	assert.NotEmpty(t, *updatedImg.ThumbHash)
+	rawThumbHash, err := base64.StdEncoding.DecodeString(*updatedImg.ThumbHash)
+	require.NoError(t, err)
+	decodedThumb, err := thumbhash.DecodeImage(rawThumbHash)
+	require.NoError(t, err)
+	assert.Greater(t, decodedThumb.Bounds().Dx(), decodedThumb.Bounds().Dy())
 
 	// Missing image ID should return a river.JobCancel error.
 	missingID, err := uuid.NewV7()

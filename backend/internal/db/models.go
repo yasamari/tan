@@ -94,6 +94,7 @@ type Image struct {
 	SHA256           string    `bun:",notnull"`
 	Width            *int      `bun:","`
 	Height           *int      `bun:","`
+	ThumbHash        *string   `bun:"thumbhash"`
 	CreatedAt        time.Time `bun:",notnull,default:current_timestamp"`
 }
 

@@ -5,6 +5,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
+	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
 		isPlainLeftClick,
 		libraryEvents,
@@ -109,9 +110,32 @@
 		displayPrevId ? imageFileUrl(displayPrevId, activeVariant) : undefined,
 	);
 	let imageSrc = $derived(imageFileUrl(displayCurrentId, activeVariant));
+	let placeholderUrl = $derived(
+		thumbHashToDataUrl(
+			displayCurrentId === detail.id ? detail.thumbhash : undefined,
+		),
+	);
 	let nextSrc = $derived(
 		displayNextId ? imageFileUrl(displayNextId, activeVariant) : undefined,
 	);
+	let activeDims = $derived.by(() => {
+		if (displayCurrentId !== detail.id) return undefined;
+		if (!showOriginal) {
+			const preview = detail.variants.find((v) => v.kind === 'preview');
+			if (preview && preview.width > 0 && preview.height > 0) {
+				return { width: preview.width, height: preview.height };
+			}
+		}
+		if (
+			detail.width &&
+			detail.height &&
+			detail.width > 0 &&
+			detail.height > 0
+		) {
+			return { width: detail.width, height: detail.height };
+		}
+		return undefined;
+	});
 	let currentImgLoaded = $derived(
 		loadedUrls.has(imageSrc) || libraryEvents.hasLoadedUrl(imageSrc),
 	);
@@ -649,18 +673,40 @@
 				{/if}
 
 				<div class="swipe-slide swipe-slide-current">
-					<img
-						bind:this={stageImgElement}
-						src={imageSrc}
-						alt={detail.original_filename}
-						draggable="false"
-						class={[
-							'stage-image',
-							'stage-image-fit',
-							currentImgLoaded && 'stage-image-loaded',
-						]}
-						onload={() => markImageLoaded(imageSrc)}
+					<div
+						class="stage-media-frame"
+						style:width={activeDims
+							? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}), ${activeDims.width}px)`
+							: undefined}
+						style:height={activeDims
+							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}), ${activeDims.height}px)`
+							: undefined}
 					>
+						{#if placeholderUrl && activeDims}
+							<img
+								src={placeholderUrl}
+								alt=""
+								aria-hidden="true"
+								draggable="false"
+								class={[
+									'stage-placeholder',
+									currentImgLoaded && 'stage-placeholder-hidden',
+								]}
+							>
+						{/if}
+						<img
+							bind:this={stageImgElement}
+							src={imageSrc}
+							alt={detail.original_filename}
+							draggable="false"
+							class={[
+								'stage-image',
+								activeDims ? 'stage-image-framed' : 'stage-image-fit',
+								currentImgLoaded && 'stage-image-loaded',
+							]}
+							onload={() => markImageLoaded(imageSrc)}
+						>
+					</div>
 				</div>
 
 				{#if nextSrc}
@@ -863,13 +909,35 @@
 				bind:this={lightboxCurrentSlideElement}
 				class="swipe-slide swipe-slide-current lightbox-slide"
 			>
-				<img
-					src={imageSrc}
-					alt={detail.original_filename}
-					draggable="false"
-					class="lightbox-image"
-					onload={() => markImageLoaded(imageSrc)}
+				<div
+					class="stage-media-frame"
+					style:width={activeDims
+						? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}))`
+						: undefined}
+					style:height={activeDims
+						? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
+						: undefined}
 				>
+					{#if placeholderUrl && activeDims}
+						<img
+							src={placeholderUrl}
+							alt=""
+							aria-hidden="true"
+							draggable="false"
+							class={[
+								'stage-placeholder',
+								currentImgLoaded && 'stage-placeholder-hidden',
+							]}
+						>
+					{/if}
+					<img
+						src={imageSrc}
+						alt={detail.original_filename}
+						draggable="false"
+						class={['lightbox-image', activeDims && 'lightbox-image-framed']}
+						onload={() => markImageLoaded(imageSrc)}
+					>
+				</div>
 			</div>
 
 			{#if nextSrc}
@@ -953,8 +1021,10 @@
 	}
 
 	.swipe-slide {
+		position: relative;
 		width: 100%;
 		height: 100%;
+		container-type: size;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -1060,17 +1130,57 @@
 		}
 	}
 
+	.stage-media-frame {
+		position: relative;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 100%;
+		height: 100%;
+		max-width: 100%;
+		max-height: 100%;
+		overflow: hidden;
+		pointer-events: none;
+	}
+
+	.stage-placeholder {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		width: 100%;
+		height: 100%;
+		object-fit: fill;
+		pointer-events: none;
+		user-select: none;
+		opacity: 1;
+		transition: opacity var(--np-motion-expressive-default-effects);
+		transition-delay: 120ms;
+	}
+
+	.stage-placeholder-hidden {
+		opacity: 0;
+	}
+
 	.stage-image {
+		position: relative;
+		z-index: 1;
 		display: block;
 		margin: 0;
 		border-radius: 0;
 		opacity: 0;
 		transition: opacity var(--np-motion-expressive-default-effects);
+		pointer-events: auto;
 		user-select: none;
 	}
 
 	.stage-image-loaded {
 		opacity: 1;
+	}
+
+	.stage-image-framed {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
 	}
 
 	.stage-image-fit {
@@ -1183,12 +1293,20 @@
 	}
 
 	.lightbox-image {
+		position: relative;
+		z-index: 1;
 		display: block;
 		height: 100%;
 		width: auto;
 		max-width: 100%;
 		max-height: 100%;
 		object-fit: contain;
+		pointer-events: auto;
 		user-select: none;
+	}
+
+	.lightbox-image-framed {
+		width: 100%;
+		height: 100%;
 	}
 </style>

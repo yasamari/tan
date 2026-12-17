@@ -36,6 +36,7 @@ type ImageSummaryResponse struct {
 	SizeBytes        int64     `json:"size_bytes" doc:"File size in bytes"`
 	Width            *int      `json:"width,omitempty" doc:"Image width in pixels if known"`
 	Height           *int      `json:"height,omitempty" doc:"Image height in pixels if known"`
+	ThumbHash        *string   `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
 	CreatedAt        time.Time `json:"created_at" doc:"Upload timestamp"`
 	HasThumbnail     bool      `json:"has_thumbnail" doc:"Whether a WebP thumbnail variant is available"`
 	HasPreview       bool      `json:"has_preview" doc:"Whether a WebP preview variant is available"`
@@ -76,6 +77,7 @@ type ImageDetailResponse struct {
 	SHA256           string                 `json:"sha256" doc:"Hex-encoded SHA-256 digest of the original file"`
 	Width            *int                   `json:"width,omitempty" doc:"Image width in pixels if known"`
 	Height           *int                   `json:"height,omitempty" doc:"Image height in pixels if known"`
+	ThumbHash        *string                `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
 	CreatedAt        time.Time              `json:"created_at" doc:"Upload timestamp"`
 	UploadedBy       *string                `json:"uploaded_by,omitempty" doc:"Uploader username if available"`
 	CanDelete        bool                   `json:"can_delete" doc:"Whether the current user can delete this artwork"`
@@ -176,6 +178,7 @@ func toImageSummaryResponse(item db.LibraryImageItem) ImageSummaryResponse {
 		SizeBytes:        item.SizeBytes,
 		Width:            item.Width,
 		Height:           item.Height,
+		ThumbHash:        item.ThumbHash,
 		CreatedAt:        item.CreatedAt,
 		HasThumbnail:     item.HasThumbnail,
 		HasPreview:       item.HasPreview,

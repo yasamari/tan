@@ -1,8 +1,11 @@
 <script lang="ts">
 	import { Card, IconButton, Ripple } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { SvelteSet } from 'svelte/reactivity';
 	import type { TagSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
+	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
+	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
 		formatTagDisplay,
@@ -22,8 +25,14 @@
 	} = $props();
 
 	let linkElement = $state<HTMLAnchorElement | undefined>(undefined);
+	const loadedSampleUrls = new SvelteSet<string>();
 	let meta = $derived(getTagCategoryMeta(tag.category));
-	let samples = $derived(tag.sample_image_ids.slice(0, 4));
+	let samples = $derived(
+		(tag.sample_images.length > 0
+			? tag.sample_images
+			: tag.sample_image_ids.map((id) => ({ id, thumbhash: undefined }))
+		).slice(0, 4),
+	);
 	let searchHref = $derived(buildLibrarySearchUrl({ tags: [tag.name] }));
 </script>
 
@@ -47,18 +56,37 @@
 						<Icon>{meta.icon}</Icon>
 					</div>
 				{:else}
-					{#each samples as imageId, idx (imageId)}
+					{#each samples as sample, idx (sample.id)}
+						{@const src = imageFileUrl(sample.id, 'thumbnail')}
+						{@const placeholderUrl = thumbHashToDataUrl(sample.thumbhash)}
+						{@const isLoaded =
+							loadedSampleUrls.has(src) || libraryEvents.hasLoadedUrl(src)}
 						<div
 							class={[
 								'mosaic-cell',
 								samples.length === 3 && idx === 0 && 'mosaic-cell-tall',
 							]}
 						>
+							{#if placeholderUrl}
+								<div
+									class={[
+										'mosaic-placeholder',
+										isLoaded && 'mosaic-placeholder-hidden',
+									]}
+									aria-hidden="true"
+									style:background-image={`url("${placeholderUrl}")`}
+								></div>
+							{/if}
 							<img
-								src={imageFileUrl(imageId, 'thumbnail')}
+								{src}
 								alt=""
 								loading="lazy"
 								decoding="async"
+								class={['mosaic-img', isLoaded && 'mosaic-img-loaded']}
+								onload={() => {
+									loadedSampleUrls.add(src);
+									libraryEvents.markUrlLoaded(src);
+								}}
 							>
 						</div>
 					{/each}
@@ -200,6 +228,7 @@
 	}
 
 	.mosaic-cell {
+		position: relative;
 		min-width: 0;
 		min-height: 0;
 		overflow: hidden;
@@ -210,12 +239,37 @@
 		grid-row: 1 / span 2;
 	}
 
-	.mosaic-cell img {
+	.mosaic-placeholder {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		background-size: cover;
+		background-position: center;
+		pointer-events: none;
+		opacity: 1;
+		transition: opacity var(--np-motion-expressive-default-effects);
+		transition-delay: 120ms;
+	}
+
+	.mosaic-placeholder-hidden {
+		opacity: 0;
+	}
+
+	.mosaic-cell .mosaic-img {
+		position: relative;
+		z-index: 1;
 		display: block;
 		width: 100%;
 		height: 100%;
 		object-fit: cover;
-		transition: transform var(--np-motion-expressive-fast-spatial);
+		opacity: 0;
+		transition:
+			opacity var(--np-motion-expressive-default-effects),
+			transform var(--np-motion-expressive-fast-spatial);
+	}
+
+	.mosaic-cell .mosaic-img-loaded {
+		opacity: 1;
 	}
 
 	.tag-card-link:hover .mosaic-cell img {

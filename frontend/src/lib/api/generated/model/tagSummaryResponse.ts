@@ -5,6 +5,7 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
+import type { TagSampleImageResponse } from './tagSampleImageResponse.ts';
 
 export interface TagSummaryResponse {
   /** Tag category */
@@ -19,6 +20,8 @@ export interface TagSummaryResponse {
   name: string;
   /** Up to 4 sample image IDs */
   sample_image_ids: string[];
+  /** Up to 4 sample images with optional ThumbHash placeholders */
+  sample_images: TagSampleImageResponse[];
   /** Last updated timestamp */
   updated_at: string;
 }

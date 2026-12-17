@@ -108,6 +108,21 @@ func (m *MemoryImageRepo) GetImageByID(_ context.Context, id uuid.UUID) (*db.Ima
 	return &cp, nil
 }
 
+func (m *MemoryImageRepo) UpdateImageThumbHash(_ context.Context, imageID uuid.UUID, thumbHash string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	img, ok := m.images[imageID]
+	if !ok {
+		return db.ErrNotFound
+	}
+	th := thumbHash
+	img.ThumbHash = &th
+	return nil
+}
+
 func (m *MemoryImageRepo) UpsertImageVariant(_ context.Context, variant *db.ImageVariant) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -179,11 +194,14 @@ func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, require
 			continue
 		}
 		byKind := m.variants[id]
-		missing := false
-		for _, k := range requiredKinds {
-			if _, ok := byKind[k]; !ok {
-				missing = true
-				break
+		img := m.images[id]
+		missing := img == nil || img.ThumbHash == nil || *img.ThumbHash == ""
+		if !missing {
+			for _, k := range requiredKinds {
+				if _, ok := byKind[k]; !ok {
+					missing = true
+					break
+				}
 			}
 		}
 		if missing {
@@ -513,6 +531,11 @@ func (m *MemoryImageRepo) ListSimilarImages(ctx context.Context, imageID uuid.UU
 }
 
 func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []db.ImageTagWithDetails) db.LibraryImageItem {
+	var thumbHash *string
+	if img.ThumbHash != nil {
+		cp := *img.ThumbHash
+		thumbHash = &cp
+	}
 	item := db.LibraryImageItem{
 		ID:               img.ID,
 		UserID:           img.UserID,
@@ -521,6 +544,7 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 		SizeBytes:        img.SizeBytes,
 		Width:            img.Width,
 		Height:           img.Height,
+		ThumbHash:        thumbHash,
 		CreatedAt:        img.CreatedAt,
 		TagCount:         len(tags),
 	}

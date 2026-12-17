@@ -22,14 +22,20 @@ type ListTagsInput struct {
 	Offset         int    `query:"offset" minimum:"0" default:"0" doc:"Pagination offset"`
 }
 
+type TagSampleImageResponse struct {
+	ID        string  `json:"id" format:"uuid" doc:"Sample image ID"`
+	ThumbHash *string `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
+}
+
 type TagSummaryResponse struct {
-	ID             int64     `json:"id" doc:"Tag ID"`
-	Name           string    `json:"name" doc:"Canonical tag name"`
-	Category       string    `json:"category" doc:"Tag category"`
-	ImageCount     int64     `json:"image_count" doc:"Active image count"`
-	SampleImageIDs []string  `json:"sample_image_ids" nullable:"false" doc:"Up to 4 sample image IDs"`
-	CreatedAt      time.Time `json:"created_at" doc:"Creation timestamp"`
-	UpdatedAt      time.Time `json:"updated_at" doc:"Last updated timestamp"`
+	ID             int64                    `json:"id" doc:"Tag ID"`
+	Name           string                   `json:"name" doc:"Canonical tag name"`
+	Category       string                   `json:"category" doc:"Tag category"`
+	ImageCount     int64                    `json:"image_count" doc:"Active image count"`
+	SampleImageIDs []string                 `json:"sample_image_ids" nullable:"false" doc:"Up to 4 sample image IDs"`
+	SampleImages   []TagSampleImageResponse `json:"sample_images" nullable:"false" doc:"Up to 4 sample images with optional ThumbHash placeholders"`
+	CreatedAt      time.Time                `json:"created_at" doc:"Creation timestamp"`
+	UpdatedAt      time.Time                `json:"updated_at" doc:"Last updated timestamp"`
 }
 
 type ListTagsOutput struct {
@@ -97,12 +103,20 @@ func registerTagRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Lo
 			for _, id := range item.SampleImageIDs {
 				samples = append(samples, id.String())
 			}
+			sampleImages := make([]TagSampleImageResponse, 0, len(item.SampleImages))
+			for _, sample := range item.SampleImages {
+				sampleImages = append(sampleImages, TagSampleImageResponse{
+					ID:        sample.ID.String(),
+					ThumbHash: sample.ThumbHash,
+				})
+			}
 			items = append(items, TagSummaryResponse{
 				ID:             item.ID,
 				Name:           item.Name,
 				Category:       item.Category,
 				ImageCount:     item.ImageCount,
 				SampleImageIDs: samples,
+				SampleImages:   sampleImages,
 				CreatedAt:      item.CreatedAt,
 				UpdatedAt:      item.UpdatedAt,
 			})

@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
+	"go.n16f.net/thumbhash"
 
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
@@ -115,6 +117,8 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 
 	specs := imaging.DefaultVariantSpecs()
 	hasPreview := false
+	var thumbPath string
+	var previewPath string
 	for _, spec := range specs {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -154,8 +158,39 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		if err := w.repo.UpsertImageVariant(ctx, variant); err != nil {
 			return fmt.Errorf("upsert %s variant row for %s: %w", spec.Kind, img.ID, err)
 		}
+		if spec.Kind == db.VariantKindThumbnail {
+			resolved, resolveErr := w.store.ResolvePath(relPath)
+			if resolveErr != nil {
+				return fmt.Errorf("resolve thumbnail variant path %q: %w", relPath, resolveErr)
+			}
+			thumbPath = resolved
+		}
 		if spec.Kind == db.VariantKindPreview {
 			hasPreview = true
+			if resolved, resolveErr := w.store.ResolvePath(relPath); resolveErr == nil {
+				previewPath = resolved
+			}
+		}
+	}
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	hashSourcePath := thumbPath
+	if hashSourcePath == "" {
+		hashSourcePath = previewPath
+	}
+	if hashSourcePath != "" {
+		decoded, err := imaging.DecodeWebPFile(hashSourcePath)
+		if err != nil {
+			return fmt.Errorf("decode webp for thumbhash %s: %w", img.ID, err)
+		}
+		thumbHash := base64.StdEncoding.EncodeToString(thumbhash.EncodeImage(decoded))
+		if err := w.repo.UpdateImageThumbHash(ctx, img.ID, thumbHash); err != nil {
+			if errors.Is(err, db.ErrNotFound) {
+				return river.JobCancel(fmt.Errorf("image %s does not exist: %w", img.ID, err))
+			}
+			return fmt.Errorf("update thumbhash for %s: %w", img.ID, err)
 		}
 	}
 

@@ -17,6 +17,7 @@ type ImageRepository interface {
 	CreateImage(ctx context.Context, img *Image) error
 	CreateImageWithTx(ctx context.Context, img *Image, afterInsert func(ctx context.Context, tx pgx.Tx) error) error
 	GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error)
+	UpdateImageThumbHash(ctx context.Context, imageID uuid.UUID, thumbHash string) error
 	UpsertImageVariant(ctx context.Context, variant *ImageVariant) error
 	GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error)
 	ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error)
@@ -111,6 +112,31 @@ func (r *BunImageRepository) GetImageByID(ctx context.Context, id uuid.UUID) (*I
 	return img, nil
 }
 
+func (r *BunImageRepository) UpdateImageThumbHash(ctx context.Context, imageID uuid.UUID, thumbHash string) error {
+	if r.pool != nil {
+		tag, err := r.pool.Exec(ctx, `UPDATE images SET thumbhash = $2 WHERE id = $1`, imageID, thumbHash)
+		if err != nil {
+			return fmt.Errorf("update image thumbhash: %w", err)
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}
+	res, err := r.db.NewUpdate().
+		Model((*Image)(nil)).
+		Set("thumbhash = ?", thumbHash).
+		Where("id = ?", imageID).
+		Exec(ctx)
+	if err != nil {
+		return fmt.Errorf("update image thumbhash: %w", err)
+	}
+	if rows, err := res.RowsAffected(); err == nil && rows == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (r *BunImageRepository) UpsertImageVariant(ctx context.Context, variant *ImageVariant) error {
 	_, err := r.db.NewInsert().
 		Model(variant).
@@ -176,8 +202,8 @@ func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, re
 		LEFT JOIN image_variants iv
 			ON iv.image_id = i.id AND iv.kind = ANY($1)
 		WHERE ($2::uuid IS NULL OR i.id > $2)
-		GROUP BY i.id
-		HAVING COUNT(DISTINCT iv.kind) < $3
+		GROUP BY i.id, i.thumbhash
+		HAVING COUNT(DISTINCT iv.kind) < $3 OR i.thumbhash IS NULL OR i.thumbhash = ''
 		ORDER BY i.id ASC
 		LIMIT $4
 	`, requiredKinds, cursor, len(requiredKinds), limit)

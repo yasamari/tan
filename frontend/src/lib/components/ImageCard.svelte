@@ -4,6 +4,7 @@
 	import { untrack } from 'svelte';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import { formatDimensions, imageFileUrl } from '#lib/api/media-url.ts';
+	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
 		cloneNavContext,
 		isPlainLeftClick,
@@ -27,6 +28,7 @@
 	let cardElement = $state<HTMLAnchorElement | undefined>(undefined);
 	let imgElement = $state<HTMLImageElement | undefined>(undefined);
 	let src = $derived(imageFileUrl(item.id, 'thumbnail'));
+	let placeholderUrl = $derived(thumbHashToDataUrl(item.thumbhash));
 	let loaded = $state(untrack(() => libraryEvents.hasLoadedUrl(src)));
 	let failed = $state(false);
 	let ratio = $derived.by(() => {
@@ -64,6 +66,13 @@
 	aria-label={item.original_filename}
 >
 	{#if !failed}
+		{#if placeholderUrl}
+			<div
+				class={['card-placeholder', loaded && 'card-placeholder-hidden']}
+				aria-hidden="true"
+				style:background-image={`url("${placeholderUrl}")`}
+			></div>
+		{/if}
 		<img
 			bind:this={imgElement}
 			{src}
@@ -132,7 +141,25 @@
 		outline-offset: 2px;
 	}
 
+	.card-placeholder {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		background-size: cover;
+		background-position: center;
+		pointer-events: none;
+		opacity: 1;
+		transition: opacity var(--np-motion-expressive-default-effects);
+		transition-delay: 120ms;
+	}
+
+	.card-placeholder-hidden {
+		opacity: 0;
+	}
+
 	.card-img {
+		position: relative;
+		z-index: 1;
 		display: block;
 		width: 100%;
 		height: 100%;

@@ -69,6 +69,7 @@ func seedTestImage(
 	require.NoError(t, harness.ImageRepo.CreateImage(ctx, img))
 
 	if withThumbnail {
+		require.NoError(t, harness.ImageRepo.UpdateImageThumbHash(ctx, img.ID, "1QcSHQRnh493V4dIh4eXh1h4kJ"))
 		relPath, sizeBytes, err := store.SaveVariant(db.VariantKindThumbnail, img.SHA256, img.ID, ".webp", func(tmpPath string) error {
 			return os.WriteFile(tmpPath, []byte("WEBP-THUMB-BYTES"), 0o640)
 		})
@@ -163,6 +164,8 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	assert.Equal(t, img1.ID.String(), page2.Items[0].ID)
 	assert.Empty(t, page2.NextCursor)
 	assert.True(t, page2.Items[0].HasThumbnail)
+	require.NotNil(t, page2.Items[0].ThumbHash)
+	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *page2.Items[0].ThumbHash)
 	assert.Equal(t, 3, page2.Items[0].TagCount)
 	require.NotNil(t, page2.Items[0].Rating)
 	assert.Equal(t, "rating:g", *page2.Items[0].Rating)
@@ -275,6 +278,8 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.False(t, detail.HasEmbedding)
 	require.NotNil(t, detail.UploadedBy)
 	assert.Equal(t, "adminuser", *detail.UploadedBy)
+	require.NotNil(t, detail.ThumbHash)
+	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *detail.ThumbHash)
 	require.Len(t, detail.Variants, 1)
 
 	detailAsAdminRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, adminCookie)
@@ -351,6 +356,8 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.True(t, simResp.HasEmbedding)
 	require.Len(t, simResp.Items, 2)
 	assert.Equal(t, adminImg.ID.String(), simResp.Items[0].ID)
+	require.NotNil(t, simResp.Items[0].ThumbHash)
+	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *simResp.Items[0].ThumbHash)
 	assert.Greater(t, simResp.Items[0].Similarity, simResp.Items[1].Similarity)
 
 	// Delete permissions: normaluser cannot delete adminImg (403)

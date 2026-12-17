@@ -52,6 +52,7 @@ export * from './runAdminTaskOutputBody.ts';
 export * from './sessionResponse.ts';
 export * from './similarImageResponse.ts';
 export * from './tagResponse.ts';
+export * from './tagSampleImageResponse.ts';
 export * from './tagSummaryResponse.ts';
 export * from './updateTagInputBody.ts';
 export * from './updateTagInputBodyCategory.ts';

@@ -29,6 +29,8 @@ export interface SimilarImageResponse {
   size_bytes: number;
   /** Count of active tags attached to this image */
   tag_count: number;
+  /** Base64-encoded ThumbHash placeholder if generated */
+  thumbhash?: string;
   /** Thumbnail height in pixels if generated */
   thumbnail_height?: number;
   /** Thumbnail width in pixels if generated */

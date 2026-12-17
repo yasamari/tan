@@ -703,6 +703,7 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 			return nil, fmt.Errorf("scan tag: %w", err)
 		}
 		item.SampleImageIDs = []uuid.UUID{}
+		item.SampleImages = []TagSampleImage{}
 		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
@@ -724,11 +725,12 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 		}
 
 		sampleRows, err := r.pool.Query(ctx, `
-			SELECT tag_id, image_id
+			SELECT tag_id, image_id, thumbhash
 			FROM (
 				SELECT
 					it.tag_id,
 					it.image_id,
+					i.thumbhash,
 					ROW_NUMBER() OVER (PARTITION BY it.tag_id ORDER BY i.created_at DESC, i.id DESC) AS rn
 				FROM image_tags it
 				JOIN images i ON i.id = it.image_id
@@ -743,15 +745,20 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 		}
 		for sampleRows.Next() {
 			var (
-				tagID   int64
-				imageID uuid.UUID
+				tagID     int64
+				imageID   uuid.UUID
+				thumbHash *string
 			)
-			if err := sampleRows.Scan(&tagID, &imageID); err != nil {
+			if err := sampleRows.Scan(&tagID, &imageID, &thumbHash); err != nil {
 				sampleRows.Close()
 				return nil, fmt.Errorf("scan tag sample: %w", err)
 			}
 			if idx, ok := idxByTagID[tagID]; ok {
 				items[idx].SampleImageIDs = append(items[idx].SampleImageIDs, imageID)
+				items[idx].SampleImages = append(items[idx].SampleImages, TagSampleImage{
+					ID:        imageID,
+					ThumbHash: thumbHash,
+				})
 			}
 		}
 		if err := sampleRows.Err(); err != nil {
