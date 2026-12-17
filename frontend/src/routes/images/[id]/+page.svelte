@@ -28,13 +28,21 @@
 	import ArtworkTagPanel from '#lib/components/artwork/ArtworkTagPanel.svelte';
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
-	import { libraryEvents } from '#lib/library/events.svelte.ts';
+	import {
+		cloneNavContext,
+		isPlainLeftClick,
+		libraryEvents,
+	} from '#lib/library/events.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 
 	let imageId = $derived(page.params.id ?? '');
-	let backHref = $derived(libraryEvents.navContext.returnUrl || '/');
+	let activeNavContext = $derived(
+		page.state.navContext ?? libraryEvents.navContext,
+	);
+	let backHref = $derived(activeNavContext.returnUrl || '/');
+	let isSimilarContext = $derived(Boolean(activeNavContext.fromSimilar));
 
 	let detail = $state<ImageDetailResponse | null>(null);
 	let loading = $state(true);
@@ -98,7 +106,7 @@
 	});
 
 	let navBounds = $derived.by(() => {
-		const ids = libraryEvents.navContext.imageIds;
+		const ids = activeNavContext.imageIds;
 		const idx = ids.indexOf(imageId);
 		if (idx < 0) {
 			return {
@@ -177,6 +185,19 @@
 		}
 	}
 
+	function navigateNeighbor(href: string) {
+		void goto(href, {
+			replace: true,
+			state: { navContext: cloneNavContext(activeNavContext) },
+		});
+	}
+
+	function handleBackClick(event: MouseEvent) {
+		if (!isSimilarContext || !isPlainLeftClick(event)) return;
+		event.preventDefault();
+		window.history.back();
+	}
+
 	function toggleImmersiveMode() {
 		if (!useBottomSheet) return;
 		if (detailsSheetSnap !== 'peek') {
@@ -241,7 +262,12 @@
 		aria-hidden={overlayHeader && immersiveMode ? 'true' : undefined}
 	>
 		{#snippet leading()}
-			<IconButton href={backHref} aria-label="ライブラリへ戻る" title="戻る">
+			<IconButton
+				href={backHref}
+				aria-label={isSimilarContext ? '元の作品へ戻る' : 'ライブラリへ戻る'}
+				title="戻る"
+				onclick={handleBackClick}
+			>
 				<Icon>arrow_back</Icon>
 			</IconButton>
 		{/snippet}
@@ -349,6 +375,7 @@
 								}
 							: undefined}
 						onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
+						onNavigate={navigateNeighbor}
 						bind:showOriginal
 						bind:zoomActual
 						bind:lightboxOpen

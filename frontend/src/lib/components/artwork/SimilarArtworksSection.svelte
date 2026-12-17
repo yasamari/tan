@@ -4,6 +4,7 @@
 	import { listSimilarImages } from '#lib/api/generated/endpoints.ts';
 	import type { SimilarImageResponse } from '#lib/api/generated/model/index.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
+	import type { LibraryNavContext } from '#lib/library/events.svelte.ts';
 
 	let {
 		imageId,
@@ -18,6 +19,12 @@
 	let loading = $state(true);
 	let errorMessage = $state('');
 	let requestSeq = 0;
+
+	let similarNavContext = $derived<LibraryNavContext>({
+		imageIds: items.map((item) => item.id),
+		returnUrl: `/images/${imageId}`,
+		fromSimilar: true,
+	});
 
 	$effect(() => {
 		const id = imageId;
@@ -77,7 +84,11 @@
 		<div class="similar-masonry">
 			{#each items as item (item.id)}
 				<div class="similar-item">
-					<ImageCard {item} similarity={item.similarity} />
+					<ImageCard
+						{item}
+						similarity={item.similarity}
+						navContext={similarNavContext}
+					/>
 				</div>
 			{/each}
 		</div>

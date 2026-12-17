@@ -1,6 +1,27 @@
 export interface LibraryNavContext {
 	imageIds: string[];
 	returnUrl: string;
+	fromSimilar?: boolean;
+}
+
+/** Returns a serializable copy of a detail navigation context for history state. */
+export function cloneNavContext(context: LibraryNavContext): LibraryNavContext {
+	return {
+		imageIds: [...context.imageIds],
+		returnUrl: context.returnUrl || '/',
+		...(context.fromSimilar ? { fromSimilar: true } : {}),
+	};
+}
+
+/** Returns true for unmodified primary-button mouse clicks on links. */
+export function isPlainLeftClick(event: MouseEvent): boolean {
+	return (
+		event.button === 0 &&
+		!event.metaKey &&
+		!event.ctrlKey &&
+		!event.shiftKey &&
+		!event.altKey
+	);
 }
 
 class LibraryEventsStore {

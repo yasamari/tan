@@ -3,15 +3,23 @@
 	import { Icon } from 'noph-ui/icons';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import { formatDimensions, imageFileUrl } from '#lib/api/media-url.ts';
+	import {
+		cloneNavContext,
+		isPlainLeftClick,
+		type LibraryNavContext,
+	} from '#lib/library/events.svelte.ts';
+	import { goto } from '$app/navigation';
 
 	let {
 		item,
 		similarity,
 		fillHeight = false,
+		navContext,
 	}: {
 		item: ImageSummaryResponse;
 		similarity?: number;
 		fillHeight?: boolean;
+		navContext?: LibraryNavContext;
 	} = $props();
 
 	let cardElement = $state<HTMLAnchorElement | undefined>(undefined);
@@ -34,11 +42,20 @@
 		failed = false;
 		loaded = Boolean(imgElement?.complete && imgElement.naturalWidth > 0);
 	});
+
+	function handleClick(event: MouseEvent) {
+		if (!navContext || !isPlainLeftClick(event)) return;
+		event.preventDefault();
+		void goto(`/images/${item.id}`, {
+			state: { navContext: cloneNavContext(navContext) },
+		});
+	}
 </script>
 
 <a
 	bind:this={cardElement}
 	href={`/images/${item.id}`}
+	onclick={handleClick}
 	class={['image-card', fillHeight && 'image-card-fill']}
 	style={!fillHeight ? `aspect-ratio: ${ratio};` : undefined}
 	aria-label={item.original_filename}

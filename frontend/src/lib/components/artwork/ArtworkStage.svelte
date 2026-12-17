@@ -5,6 +5,7 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
+	import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
@@ -24,6 +25,7 @@
 		disableShortcuts = false,
 		onSwipeUp,
 		onTapStage,
+		onNavigate,
 		showOriginal = $bindable(false),
 		zoomActual = $bindable(false),
 		lightboxOpen = $bindable(false),
@@ -39,6 +41,7 @@
 		disableShortcuts?: boolean;
 		onSwipeUp?: () => void;
 		onTapStage?: () => void;
+		onNavigate?: (href: string) => void;
 		showOriginal?: boolean;
 		zoomActual?: boolean;
 		lightboxOpen?: boolean;
@@ -175,6 +178,23 @@
 		);
 	}
 
+	function navigateNeighbor(href: string) {
+		if (onNavigate) {
+			onNavigate(href);
+			return;
+		}
+		void goto(href, { replace: true });
+	}
+
+	function handleNeighborLinkClick(
+		event: MouseEvent,
+		href: string | undefined,
+	) {
+		if (!href || !isPlainLeftClick(event)) return;
+		event.preventDefault();
+		navigateNeighbor(href);
+	}
+
 	function commitSwipe(
 		dir: 'prev' | 'next',
 		targetId: string,
@@ -184,7 +204,7 @@
 		frozenSlides = { prevId, currentId: detail.id, nextId };
 		swipeTargetId = targetId;
 		swipeSlideDone = false;
-		void goto(targetHref);
+		navigateNeighbor(targetHref);
 
 		if (prefersReducedMotion()) {
 			swipeTransitioning = false;
@@ -556,12 +576,12 @@
 		}
 		if (event.key === 'ArrowLeft' && prevHref) {
 			event.preventDefault();
-			void goto(prevHref);
+			navigateNeighbor(prevHref);
 			return;
 		}
 		if (event.key === 'ArrowRight' && nextHref) {
 			event.preventDefault();
-			void goto(nextHref);
+			navigateNeighbor(nextHref);
 		}
 	}
 </script>
@@ -666,6 +686,7 @@
 				disabled={!prevHref}
 				title="前の作品 (←)"
 				aria-label="前の作品"
+				onclick={(event) => handleNeighborLinkClick(event, prevHref)}
 			>
 				<Icon>chevron_left</Icon>
 			</IconButton>
@@ -680,6 +701,7 @@
 				disabled={!nextHref}
 				title="次の作品 (→)"
 				aria-label="次の作品"
+				onclick={(event) => handleNeighborLinkClick(event, nextHref)}
 			>
 				<Icon>chevron_right</Icon>
 			</IconButton>
@@ -721,6 +743,7 @@
 						disabled={!prevHref}
 						aria-label="前の作品"
 						title="前の作品 (←)"
+						onclick={(event) => handleNeighborLinkClick(event, prevHref)}
 					>
 						<Icon>arrow_back</Icon>
 					</IconButton>
@@ -729,6 +752,7 @@
 						disabled={!nextHref}
 						aria-label="次の作品"
 						title="次の作品 (→)"
+						onclick={(event) => handleNeighborLinkClick(event, nextHref)}
 					>
 						<Icon>arrow_forward</Icon>
 					</IconButton>
@@ -766,6 +790,7 @@
 				disabled={!prevHref}
 				title="前の作品 (←)"
 				aria-label="前の作品"
+				onclick={(event) => handleNeighborLinkClick(event, prevHref)}
 			>
 				<Icon>chevron_left</Icon>
 			</IconButton>
@@ -780,6 +805,7 @@
 				disabled={!nextHref}
 				title="次の作品 (→)"
 				aria-label="次の作品"
+				onclick={(event) => handleNeighborLinkClick(event, nextHref)}
 			>
 				<Icon>chevron_right</Icon>
 			</IconButton>

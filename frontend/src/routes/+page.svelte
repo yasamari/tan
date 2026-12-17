@@ -483,6 +483,7 @@
 				hasMore={Boolean(nextCursor)}
 				{loadingMore}
 				onLoadMore={() => void loadMore()}
+				navContext={libraryEvents.navContext}
 			/>
 
 			{#if loadingMore}

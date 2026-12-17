@@ -3,6 +3,7 @@
 	import { onMount, untrack } from 'svelte';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
+	import type { LibraryNavContext } from '#lib/library/events.svelte.ts';
 
 	export type MasonryDensity = 'compact' | 'comfortable' | 'large';
 
@@ -18,12 +19,14 @@
 		hasMore = false,
 		loadingMore = false,
 		onLoadMore,
+		navContext,
 	}: {
 		items: ImageSummaryResponse[];
 		density?: MasonryDensity;
 		hasMore?: boolean;
 		loadingMore?: boolean;
 		onLoadMore?: () => void;
+		navContext?: LibraryNavContext;
 	} = $props();
 
 	let gridElement = $state<HTMLDivElement | undefined>(undefined);
@@ -168,7 +171,7 @@
 				class="masonry-item"
 				style={`width: ${columnWidth}px; height: ${virtualItem.size}px; transform: translate3d(${left}px, ${top}px, 0);`}
 			>
-				<ImageCard {item} fillHeight />
+				<ImageCard {item} fillHeight {navContext} />
 			</div>
 		{/if}
 	{/each}
