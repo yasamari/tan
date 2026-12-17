@@ -3,10 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
-	"math"
-	"os"
 	"strings"
 	"time"
+
+	"github.com/kelseyhightower/envconfig"
 )
 
 const (
@@ -66,6 +66,111 @@ type Config struct {
 	TaggerThresholdRating    *float64
 }
 
+type envSpec struct {
+	ListenAddr        trimmedString         `envconfig:"TAN_LISTEN_ADDR" default:"127.0.0.1:8080"`
+	DatabaseURL       trimmedString         `envconfig:"TAN_DATABASE_URL"`
+	DatabaseSocket    trimmedString         `envconfig:"TAN_DATABASE_SOCKET"`
+	DatabasePort      portNumber            `envconfig:"TAN_DATABASE_PORT" default:"5432"`
+	DatabaseUser      trimmedString         `envconfig:"TAN_DATABASE_USER" default:"tan"`
+	DatabaseName      trimmedString         `envconfig:"TAN_DATABASE_NAME" default:"tan"`
+	CookieName        trimmedString         `envconfig:"TAN_COOKIE_NAME" default:"tan_session"`
+	CookieSecure      bool                  `envconfig:"TAN_COOKIE_SECURE" default:"true"`
+	SessionTTL        positiveDuration      `envconfig:"TAN_SESSION_TTL" default:"720h"`
+	AllowRegistration bool                  `envconfig:"TAN_ALLOW_REGISTRATION" default:"true"`
+	AutoMigrate       bool                  `envconfig:"TAN_AUTO_MIGRATE" default:"true"`
+	StaticDir         trimmedString         `envconfig:"TAN_STATIC_DIR"`
+	StorageDir        trimmedString         `envconfig:"TAN_STORAGE_DIR" default:"./.data/storage"`
+	MaxUploadBytes    positiveInt64         `envconfig:"TAN_MAX_UPLOAD_BYTES" default:"52428800"`
+	TrustedOrigins    commaSeparatedStrings `envconfig:"TAN_TRUSTED_ORIGINS"`
+	TrustProxy        bool                  `envconfig:"TAN_TRUST_PROXY" default:"false"`
+
+	EnableFrontend                 optionalBool     `envconfig:"TAN_ENABLE_FRONTEND"`
+	EnableAPI                      bool             `envconfig:"TAN_ENABLE_API" default:"true"`
+	EnableImageVariantWorker       bool             `envconfig:"TAN_ENABLE_IMAGE_VARIANT_WORKER" default:"true"`
+	ImageVariantWorkerConcurrency  positiveInt      `envconfig:"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY" default:"4"`
+	EnableTaggerWorker             bool             `envconfig:"TAN_ENABLE_TAGGER_WORKER" default:"true"`
+	TaggerWorkerConcurrency        positiveInt      `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
+	EnableVectorIndexWorker        bool             `envconfig:"TAN_ENABLE_VECTOR_INDEX_WORKER" default:"true"`
+	VectorIndexMaintenanceInterval positiveDuration `envconfig:"TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL" default:"6h"`
+
+	TaggerModelID            trimmedString     `envconfig:"TAN_TAGGER_MODEL_ID" default:"yasamari/pixai-tagger-v1.0-onnx"`
+	TaggerModelRevision      trimmedString     `envconfig:"TAN_TAGGER_MODEL_REVISION" default:"main"`
+	TaggerModelDir           trimmedString     `envconfig:"TAN_TAGGER_MODEL_DIR"`
+	ModelCacheDir            trimmedString     `envconfig:"TAN_MODEL_CACHE_DIR" default:"./.data/models"`
+	HFToken                  trimmedString     `envconfig:"TAN_HF_TOKEN"`
+	FallbackHFToken          trimmedString     `envconfig:"HF_TOKEN"`
+	ONNXRuntimeLibPath       trimmedString     `envconfig:"TAN_ONNXRUNTIME_LIB_PATH"`
+	TaggerExecutionProvider  executionProvider `envconfig:"TAN_TAGGER_EXECUTION_PROVIDER" default:"auto"`
+	TaggerCUDADeviceID       nonNegativeInt    `envconfig:"TAN_TAGGER_CUDA_DEVICE_ID" default:"0"`
+	TaggerOpenVINODeviceType trimmedString     `envconfig:"TAN_TAGGER_OPENVINO_DEVICE_TYPE" default:"AUTO"`
+	TaggerIntraOpThreads     nonNegativeInt    `envconfig:"TAN_TAGGER_INTRA_OP_THREADS" default:"0"`
+	TaggerInterOpThreads     nonNegativeInt    `envconfig:"TAN_TAGGER_INTER_OP_THREADS" default:"0"`
+
+	TaggerThresholdGeneral   optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_GENERAL"`
+	TaggerThresholdCharacter optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_CHARACTER"`
+	TaggerThresholdCopyright optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_COPYRIGHT"`
+	TaggerThresholdStyle     optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_STYLE"`
+	TaggerThresholdMeta      optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_META"`
+	TaggerThresholdRating    optionalThreshold `envconfig:"TAN_TAGGER_THRESHOLD_RATING"`
+}
+
+func (s envSpec) toConfig() Config {
+	staticDir := string(s.StaticDir)
+	enableFrontend := staticDir != ""
+	if s.EnableFrontend.value != nil {
+		enableFrontend = *s.EnableFrontend.value
+	}
+
+	hfToken := string(s.HFToken)
+	if hfToken == "" {
+		hfToken = string(s.FallbackHFToken)
+	}
+
+	return Config{
+		ListenAddr:                     string(s.ListenAddr),
+		DatabaseURL:                    string(s.DatabaseURL),
+		DatabaseSocket:                 string(s.DatabaseSocket),
+		DatabasePort:                   int(s.DatabasePort),
+		DatabaseUser:                   string(s.DatabaseUser),
+		DatabaseName:                   string(s.DatabaseName),
+		CookieName:                     string(s.CookieName),
+		CookieSecure:                   s.CookieSecure,
+		SessionTTL:                     time.Duration(s.SessionTTL),
+		AllowRegistration:              s.AllowRegistration,
+		AutoMigrate:                    s.AutoMigrate,
+		StaticDir:                      staticDir,
+		StorageDir:                     string(s.StorageDir),
+		MaxUploadBytes:                 int64(s.MaxUploadBytes),
+		TrustedOrigins:                 []string(s.TrustedOrigins),
+		TrustProxy:                     s.TrustProxy,
+		EnableFrontend:                 enableFrontend,
+		EnableAPI:                      s.EnableAPI,
+		EnableImageVariantWorker:       s.EnableImageVariantWorker,
+		ImageVariantWorkerConcurrency:  int(s.ImageVariantWorkerConcurrency),
+		EnableTaggerWorker:             s.EnableTaggerWorker,
+		TaggerWorkerConcurrency:        int(s.TaggerWorkerConcurrency),
+		EnableVectorIndexWorker:        s.EnableVectorIndexWorker,
+		VectorIndexMaintenanceInterval: time.Duration(s.VectorIndexMaintenanceInterval),
+		TaggerModelID:                  string(s.TaggerModelID),
+		TaggerModelRevision:            string(s.TaggerModelRevision),
+		TaggerModelDir:                 string(s.TaggerModelDir),
+		ModelCacheDir:                  string(s.ModelCacheDir),
+		HFToken:                        hfToken,
+		ONNXRuntimeLibPath:             string(s.ONNXRuntimeLibPath),
+		TaggerExecutionProvider:        string(s.TaggerExecutionProvider),
+		TaggerCUDADeviceID:             int(s.TaggerCUDADeviceID),
+		TaggerOpenVINODeviceType:       string(s.TaggerOpenVINODeviceType),
+		TaggerIntraOpThreads:           int(s.TaggerIntraOpThreads),
+		TaggerInterOpThreads:           int(s.TaggerInterOpThreads),
+		TaggerThresholdGeneral:         s.TaggerThresholdGeneral.value,
+		TaggerThresholdCharacter:       s.TaggerThresholdCharacter.value,
+		TaggerThresholdCopyright:       s.TaggerThresholdCopyright.value,
+		TaggerThresholdStyle:           s.TaggerThresholdStyle.value,
+		TaggerThresholdMeta:            s.TaggerThresholdMeta.value,
+		TaggerThresholdRating:          s.TaggerThresholdRating.value,
+	}
+}
+
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
 func (c Config) HasWorkers() bool {
 	return c.EnableImageVariantWorker || c.EnableTaggerWorker || c.EnableVectorIndexWorker
@@ -93,131 +198,12 @@ func (c Config) NeedsVips() bool {
 
 // Load reads configuration from environment variables and applies defaults.
 func Load() (Config, error) {
-	staticDir := strings.TrimSpace(os.Getenv("TAN_STATIC_DIR"))
-	hfToken := strings.TrimSpace(os.Getenv("TAN_HF_TOKEN"))
-	if hfToken == "" {
-		hfToken = strings.TrimSpace(os.Getenv("HF_TOKEN"))
-	}
-
-	cfg := Config{
-		ListenAddr:                     envString("TAN_LISTEN_ADDR", "127.0.0.1:8080"),
-		DatabaseURL:                    strings.TrimSpace(os.Getenv("TAN_DATABASE_URL")),
-		DatabaseSocket:                 strings.TrimSpace(os.Getenv("TAN_DATABASE_SOCKET")),
-		DatabasePort:                   5432,
-		DatabaseUser:                   envString("TAN_DATABASE_USER", "tan"),
-		DatabaseName:                   envString("TAN_DATABASE_NAME", "tan"),
-		CookieName:                     envString("TAN_COOKIE_NAME", "tan_session"),
-		CookieSecure:                   true,
-		SessionTTL:                     720 * time.Hour,
-		AllowRegistration:              true,
-		AutoMigrate:                    true,
-		StaticDir:                      staticDir,
-		StorageDir:                     envString("TAN_STORAGE_DIR", "./.data/storage"),
-		MaxUploadBytes:                 50 * 1024 * 1024,
-		TrustProxy:                     false,
-		EnableFrontend:                 staticDir != "",
-		EnableAPI:                      true,
-		EnableImageVariantWorker:       true,
-		ImageVariantWorkerConcurrency:  4,
-		EnableTaggerWorker:             true,
-		TaggerWorkerConcurrency:        1,
-		EnableVectorIndexWorker:        true,
-		VectorIndexMaintenanceInterval: 6 * time.Hour,
-		TaggerModelID:                  envString("TAN_TAGGER_MODEL_ID", DefaultTaggerModelID),
-		TaggerModelRevision:            envString("TAN_TAGGER_MODEL_REVISION", "main"),
-		TaggerModelDir:                 strings.TrimSpace(os.Getenv("TAN_TAGGER_MODEL_DIR")),
-		ModelCacheDir:                  envString("TAN_MODEL_CACHE_DIR", "./.data/models"),
-		HFToken:                        hfToken,
-		ONNXRuntimeLibPath:             strings.TrimSpace(os.Getenv("TAN_ONNXRUNTIME_LIB_PATH")),
-		TaggerExecutionProvider:        strings.ToLower(envString("TAN_TAGGER_EXECUTION_PROVIDER", ExecutionProviderAuto)),
-		TaggerCUDADeviceID:             0,
-		TaggerOpenVINODeviceType:       envString("TAN_TAGGER_OPENVINO_DEVICE_TYPE", "AUTO"),
-		TaggerIntraOpThreads:           0,
-		TaggerInterOpThreads:           0,
-	}
-
-	var err error
-	if cfg.EnableFrontend, err = envBool("TAN_ENABLE_FRONTEND", cfg.EnableFrontend); err != nil {
-		return Config{}, err
-	}
-	if cfg.EnableAPI, err = envBool("TAN_ENABLE_API", cfg.EnableAPI); err != nil {
-		return Config{}, err
-	}
-	if cfg.EnableImageVariantWorker, err = envBool("TAN_ENABLE_IMAGE_VARIANT_WORKER", cfg.EnableImageVariantWorker); err != nil {
-		return Config{}, err
-	}
-	if cfg.ImageVariantWorkerConcurrency, err = envInt("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY", cfg.ImageVariantWorkerConcurrency); err != nil {
-		return Config{}, err
-	}
-	if cfg.EnableTaggerWorker, err = envBool("TAN_ENABLE_TAGGER_WORKER", cfg.EnableTaggerWorker); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerWorkerConcurrency, err = envInt("TAN_TAGGER_WORKER_CONCURRENCY", cfg.TaggerWorkerConcurrency); err != nil {
-		return Config{}, err
-	}
-	if cfg.EnableVectorIndexWorker, err = envBool("TAN_ENABLE_VECTOR_INDEX_WORKER", cfg.EnableVectorIndexWorker); err != nil {
-		return Config{}, err
-	}
-	if cfg.VectorIndexMaintenanceInterval, err = envDuration("TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL", cfg.VectorIndexMaintenanceInterval); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerCUDADeviceID, err = envInt("TAN_TAGGER_CUDA_DEVICE_ID", cfg.TaggerCUDADeviceID); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerIntraOpThreads, err = envInt("TAN_TAGGER_INTRA_OP_THREADS", cfg.TaggerIntraOpThreads); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerInterOpThreads, err = envInt("TAN_TAGGER_INTER_OP_THREADS", cfg.TaggerInterOpThreads); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdGeneral, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_GENERAL"); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdCharacter, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_CHARACTER"); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdCopyright, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_COPYRIGHT"); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdStyle, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_STYLE"); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdMeta, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_META"); err != nil {
-		return Config{}, err
-	}
-	if cfg.TaggerThresholdRating, err = envOptionalFloat64("TAN_TAGGER_THRESHOLD_RATING"); err != nil {
-		return Config{}, err
-	}
-	if cfg.MaxUploadBytes, err = envInt64("TAN_MAX_UPLOAD_BYTES", cfg.MaxUploadBytes); err != nil {
-		return Config{}, err
-	}
-	if cfg.DatabasePort, err = envInt("TAN_DATABASE_PORT", cfg.DatabasePort); err != nil {
-		return Config{}, err
-	}
-	if cfg.CookieSecure, err = envBool("TAN_COOKIE_SECURE", cfg.CookieSecure); err != nil {
-		return Config{}, err
-	}
-	if cfg.SessionTTL, err = envDuration("TAN_SESSION_TTL", cfg.SessionTTL); err != nil {
-		return Config{}, err
-	}
-	if cfg.AllowRegistration, err = envBool("TAN_ALLOW_REGISTRATION", cfg.AllowRegistration); err != nil {
-		return Config{}, err
-	}
-	if cfg.AutoMigrate, err = envBool("TAN_AUTO_MIGRATE", cfg.AutoMigrate); err != nil {
-		return Config{}, err
-	}
-	if cfg.TrustProxy, err = envBool("TAN_TRUST_PROXY", cfg.TrustProxy); err != nil {
+	var spec envSpec
+	if err := envconfig.Process("", &spec); err != nil {
 		return Config{}, err
 	}
 
-	if rawOrigins := strings.TrimSpace(os.Getenv("TAN_TRUSTED_ORIGINS")); rawOrigins != "" {
-		for part := range strings.SplitSeq(rawOrigins, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				cfg.TrustedOrigins = append(cfg.TrustedOrigins, trimmed)
-			}
-		}
-	}
-
+	cfg := spec.toConfig()
 	if err := cfg.Validate(); err != nil {
 		return Config{}, err
 	}
@@ -264,10 +250,8 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(c.TaggerModelDir) == "" && strings.TrimSpace(c.ModelCacheDir) == "" {
 			return errors.New("TAN_MODEL_CACHE_DIR must not be empty when TAN_TAGGER_MODEL_DIR is unset")
 		}
-		switch c.TaggerExecutionProvider {
-		case "", ExecutionProviderAuto, ExecutionProviderCUDA, ExecutionProviderOpenVINO, ExecutionProviderCPU:
-		default:
-			return fmt.Errorf("invalid TAN_TAGGER_EXECUTION_PROVIDER %q (expected: auto, cuda, openvino, cpu)", c.TaggerExecutionProvider)
+		if err := validateExecutionProvider(c.TaggerExecutionProvider); err != nil {
+			return fmt.Errorf("TAN_TAGGER_EXECUTION_PROVIDER: %w", err)
 		}
 		if c.TaggerCUDADeviceID < 0 {
 			return errors.New("TAN_TAGGER_CUDA_DEVICE_ID must be non-negative")
@@ -286,16 +270,20 @@ func (c Config) Validate() error {
 			"TAN_TAGGER_THRESHOLD_META":      c.TaggerThresholdMeta,
 			"TAN_TAGGER_THRESHOLD_RATING":    c.TaggerThresholdRating,
 		} {
-			if val != nil && (math.IsNaN(*val) || math.IsInf(*val, 0) || *val <= 0 || *val >= 1) {
-				return fmt.Errorf("%s must be in (0, 1)", name)
+			if val != nil {
+				if err := validateThreshold(*val); err != nil {
+					return fmt.Errorf("%s %w", name, err)
+				}
 			}
 		}
 	}
 	if c.EnableVectorIndexWorker && c.VectorIndexMaintenanceInterval <= 0 {
 		return errors.New("TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL must be positive")
 	}
-	if c.NeedsDB() && (c.DatabasePort <= 0 || c.DatabasePort > 65535) {
-		return fmt.Errorf("TAN_DATABASE_PORT out of range: %d", c.DatabasePort)
+	if c.NeedsDB() {
+		if err := validatePort(c.DatabasePort); err != nil {
+			return fmt.Errorf("TAN_DATABASE_PORT %w", err)
+		}
 	}
 	return nil
 }
