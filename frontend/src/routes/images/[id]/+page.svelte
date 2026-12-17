@@ -8,7 +8,7 @@
 		LoadingIndicator,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import { deleteImage, getImage } from '#lib/api/generated/endpoints.ts';
 	import type {
@@ -184,13 +184,15 @@
 	$effect(() => {
 		const id = imageId;
 		if (!id) return;
-		zoomActual = false;
-		similarLoadedId = '';
-		if (pendingScrollRestore?.imageId !== id) {
-			detailsSheetSnap = 'peek';
-		}
-		const seq = ++loadSeq;
-		void loadDetail(id, seq);
+		untrack(() => {
+			zoomActual = false;
+			similarLoadedId = '';
+			if (pendingScrollRestore?.imageId !== id) {
+				detailsSheetSnap = 'peek';
+			}
+			const seq = ++loadSeq;
+			void loadDetail(id, seq);
+		});
 	});
 
 	$effect(() => {
