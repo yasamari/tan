@@ -3,9 +3,12 @@
 	import { onMount, untrack } from 'svelte';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
-	import type { LibraryNavContext } from '#lib/library/events.svelte.ts';
+	import type {
+		LibraryDensity,
+		LibraryNavContext,
+	} from '#lib/library/events.svelte.ts';
 
-	export type MasonryDensity = 'compact' | 'comfortable' | 'large';
+	export type MasonryDensity = LibraryDensity;
 
 	const TARGET_COLUMN_WIDTH: Record<MasonryDensity, number> = {
 		compact: 200,
@@ -20,6 +23,10 @@
 		loadingMore = false,
 		onLoadMore,
 		navContext,
+		initialContainerWidth = 0,
+		initialScrollMargin = 0,
+		initialScrollY,
+		onLayoutMetrics,
 	}: {
 		items: ImageSummaryResponse[];
 		density?: MasonryDensity;
@@ -27,11 +34,15 @@
 		loadingMore?: boolean;
 		onLoadMore?: () => void;
 		navContext?: LibraryNavContext;
+		initialContainerWidth?: number;
+		initialScrollMargin?: number;
+		initialScrollY?: number;
+		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
 	} = $props();
 
 	let gridElement = $state<HTMLDivElement | undefined>(undefined);
-	let containerWidth = $state(0);
-	let scrollMargin = $state(0);
+	let containerWidth = $state(untrack(() => initialContainerWidth));
+	let scrollMargin = $state(untrack(() => initialScrollMargin));
 
 	let gap = $derived(containerWidth > 0 && containerWidth < 600 ? 10 : 14);
 
@@ -63,8 +74,11 @@
 		count: untrack(() => items.length),
 		lanes: untrack(() => lanes),
 		gap: untrack(() => gap),
-		scrollMargin: 0,
+		scrollMargin: untrack(() => scrollMargin),
 		overscan: 6,
+		...(untrack(() => initialScrollY) !== undefined
+			? { initialOffset: untrack(() => initialScrollY) }
+			: {}),
 		getItemKey: (index) => items[index]?.id ?? index,
 		estimateSize: (index) => estimateItemHeight(index, columnWidth),
 	});
@@ -124,6 +138,9 @@
 		prevCount = count;
 
 		untrack(() => {
+			if (currentColWidth > 0 && containerWidth > 0) {
+				onLayoutMetrics?.(containerWidth, currentMargin);
+			}
 			$virtualizer.setOptions({
 				count,
 				lanes: currentLanes,

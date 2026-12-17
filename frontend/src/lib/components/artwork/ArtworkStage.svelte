@@ -5,7 +5,10 @@
 	import { SvelteSet } from 'svelte/reactivity';
 	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
-	import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
+	import {
+		isPlainLeftClick,
+		libraryEvents,
+	} from '#lib/library/events.svelte.ts';
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
@@ -109,11 +112,14 @@
 	let nextSrc = $derived(
 		displayNextId ? imageFileUrl(displayNextId, activeVariant) : undefined,
 	);
-	let currentImgLoaded = $derived(loadedUrls.has(imageSrc));
+	let currentImgLoaded = $derived(
+		loadedUrls.has(imageSrc) || libraryEvents.hasLoadedUrl(imageSrc),
+	);
 
 	function markImageLoaded(url: string | undefined) {
 		if (url) {
 			loadedUrls.add(url);
+			libraryEvents.markUrlLoaded(url);
 		}
 	}
 
@@ -496,7 +502,7 @@
 		const src = imageSrc;
 		untrack(() => {
 			if (stageImgElement?.complete && stageImgElement.naturalWidth > 0) {
-				loadedUrls.add(src);
+				markImageLoaded(src);
 			}
 		});
 	});

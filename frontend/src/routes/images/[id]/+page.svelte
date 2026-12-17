@@ -8,6 +8,7 @@
 		LoadingIndicator,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { tick } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import { deleteImage, getImage } from '#lib/api/generated/endpoints.ts';
 	import type {
@@ -29,12 +30,14 @@
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import {
+		type ArtworkScrollSnapshot,
 		cloneNavContext,
 		isPlainLeftClick,
 		libraryEvents,
+		scheduleWindowScrollRestore,
 	} from '#lib/library/events.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 
 	let imageId = $derived(page.params.id ?? '');
@@ -76,6 +79,58 @@
 	let deleteDialogOpen = $state(false);
 	let deleting = $state(false);
 	let loadSeq = 0;
+
+	let sheetBodyElement = $state<HTMLDivElement | undefined>(undefined);
+	let similarLoadedId = $state('');
+	let navigatingNeighbor = false;
+	let pendingScrollRestore = $state<
+		({ imageId: string } & ArtworkScrollSnapshot) | null
+	>(null);
+
+	beforeNavigate((navigation) => {
+		if (navigation.willUnload || navigatingNeighbor || !imageId) return;
+		libraryEvents.saveArtworkScroll(imageId, {
+			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+			sheetSnap: detailsSheetSnap,
+			sheetScrollTop: sheetBodyElement?.scrollTop ?? 0,
+		});
+	});
+
+	afterNavigate((navigation) => {
+		navigatingNeighbor = false;
+		if (navigation.type !== 'popstate') {
+			pendingScrollRestore = null;
+			return;
+		}
+		const saved = libraryEvents.consumeArtworkScroll(imageId);
+		if (!saved) {
+			pendingScrollRestore = null;
+			return;
+		}
+		pendingScrollRestore = { imageId, ...saved };
+		void (async () => {
+			await tick();
+			if (
+				!pendingScrollRestore ||
+				pendingScrollRestore.imageId !== imageId ||
+				useBottomSheet ||
+				loading ||
+				detail?.id !== imageId ||
+				similarLoadedId !== imageId ||
+				typeof window === 'undefined'
+			) {
+				return;
+			}
+			const maxScroll = Math.max(
+				0,
+				document.documentElement.scrollHeight - window.innerHeight,
+			);
+			if (maxScroll >= saved.scrollY) {
+				window.scrollTo({ top: saved.scrollY, behavior: 'instant' });
+				pendingScrollRestore = null;
+			}
+		})();
+	});
 
 	$effect(() => {
 		if (typeof window === 'undefined') return;
@@ -130,9 +185,60 @@
 		const id = imageId;
 		if (!id) return;
 		zoomActual = false;
-		detailsSheetSnap = 'peek';
+		similarLoadedId = '';
+		if (pendingScrollRestore?.imageId !== id) {
+			detailsSheetSnap = 'peek';
+		}
 		const seq = ++loadSeq;
 		void loadDetail(id, seq);
+	});
+
+	$effect(() => {
+		const target = pendingScrollRestore;
+		if (!target || target.imageId !== imageId || loading) return;
+		if (!detail || detail.id !== target.imageId) {
+			pendingScrollRestore = null;
+			return;
+		}
+		if (similarLoadedId !== target.imageId) return;
+
+		if (useBottomSheet) {
+			detailsSheetSnap = target.sheetSnap;
+			if (
+				typeof window === 'undefined' ||
+				target.sheetSnap === 'peek' ||
+				target.sheetScrollTop <= 0
+			) {
+				pendingScrollRestore = null;
+				return;
+			}
+			let cancelled = false;
+			let attempts = 0;
+
+			const tryRestoreSheet = () => {
+				if (cancelled) return;
+				const body = sheetBodyElement;
+				if (body && !body.classList.contains('sheet-body-peek')) {
+					const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
+					if (maxScroll >= target.sheetScrollTop || attempts >= 24) {
+						body.scrollTop = Math.min(target.sheetScrollTop, maxScroll);
+						pendingScrollRestore = null;
+						return;
+					}
+				}
+				attempts += 1;
+				requestAnimationFrame(tryRestoreSheet);
+			};
+
+			requestAnimationFrame(tryRestoreSheet);
+			return () => {
+				cancelled = true;
+			};
+		}
+
+		return scheduleWindowScrollRestore(target.scrollY, () => {
+			pendingScrollRestore = null;
+		});
 	});
 
 	$effect(() => {
@@ -142,16 +248,32 @@
 	});
 
 	async function loadDetail(id: string, seq: number) {
-		loading = true;
-		notFound = false;
-		errorMessage = '';
+		const cached = libraryEvents.getDetailCache(id);
+		if (cached) {
+			detail = cached.detail;
+			loading = false;
+			notFound = false;
+			errorMessage = '';
+			if (cached.revision === libraryEvents.revision) {
+				return;
+			}
+		} else {
+			if (!navigatingNeighbor && detail?.id !== id) {
+				detail = null;
+			}
+			loading = true;
+			notFound = false;
+			errorMessage = '';
+		}
 
 		try {
 			const res = await getImage(id);
 			if (seq !== loadSeq) return;
 			detail = res;
+			libraryEvents.saveDetailCache(id, res);
 		} catch (err: unknown) {
 			if (seq !== loadSeq) return;
+			if (cached) return;
 			if (err instanceof ApiError) {
 				if (err.status === 401) {
 					auth.clearSession();
@@ -186,14 +308,21 @@
 	}
 
 	function navigateNeighbor(href: string) {
+		navigatingNeighbor = true;
 		void goto(href, {
 			replace: true,
 			state: { navContext: cloneNavContext(activeNavContext) },
+		}).finally(() => {
+			navigatingNeighbor = false;
 		});
 	}
 
 	function handleBackClick(event: MouseEvent) {
-		if (!isSimilarContext || !isPlainLeftClick(event)) return;
+		if (!isPlainLeftClick(event)) return;
+		if (!isSimilarContext) {
+			libraryEvents.requestLibraryScrollRestore();
+			return;
+		}
 		event.preventDefault();
 		window.history.back();
 	}
@@ -209,11 +338,13 @@
 
 	function handleTagsUpdated(nextTags: ImageTagResponse[]) {
 		if (!detail) return;
-		detail = {
+		const updatedDetail = {
 			...detail,
 			tags: nextTags,
 		};
+		detail = updatedDetail;
 		libraryEvents.notifyChanged();
+		libraryEvents.saveDetailCache(updatedDetail.id, updatedDetail);
 	}
 
 	async function confirmDelete() {
@@ -398,6 +529,9 @@
 						<SimilarArtworksSection
 							imageId={detail.id}
 							detailHasEmbedding={detail.has_embedding}
+							onLoaded={(loadedId) => {
+								similarLoadedId = loadedId;
+							}}
 						/>
 					</div>
 				{/if}
@@ -439,7 +573,11 @@
 </Dialog>
 
 {#if useBottomSheet && detail}
-	<ArtworkBottomSheet bind:snap={detailsSheetSnap} hidden={immersiveMode}>
+	<ArtworkBottomSheet
+		bind:snap={detailsSheetSnap}
+		bind:bodyElement={sheetBodyElement}
+		hidden={immersiveMode}
+	>
 		<div class="artwork-sheet-content">
 			<ArtworkTagPanel
 				imageId={detail.id}
@@ -454,6 +592,9 @@
 				<SimilarArtworksSection
 					imageId={detail.id}
 					detailHasEmbedding={detail.has_embedding}
+					onLoaded={(loadedId) => {
+						similarLoadedId = loadedId;
+					}}
 				/>
 			</div>
 		</div>

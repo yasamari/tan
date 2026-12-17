@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { Ripple } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { untrack } from 'svelte';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import { formatDimensions, imageFileUrl } from '#lib/api/media-url.ts';
 	import {
 		cloneNavContext,
 		isPlainLeftClick,
 		type LibraryNavContext,
+		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
 	import { goto } from '$app/navigation';
 
@@ -24,10 +26,9 @@
 
 	let cardElement = $state<HTMLAnchorElement | undefined>(undefined);
 	let imgElement = $state<HTMLImageElement | undefined>(undefined);
-	let loaded = $state(false);
-	let failed = $state(false);
-
 	let src = $derived(imageFileUrl(item.id, 'thumbnail'));
+	let loaded = $state(untrack(() => libraryEvents.hasLoadedUrl(src)));
+	let failed = $state(false);
 	let ratio = $derived.by(() => {
 		const w = item.thumbnail_width ?? item.width;
 		const h = item.thumbnail_height ?? item.height;
@@ -38,9 +39,11 @@
 
 	$effect(() => {
 		// Reset load state whenever the item ID changes across recycled virtual nodes.
-		void item.id;
+		const currentSrc = src;
 		failed = false;
-		loaded = Boolean(imgElement?.complete && imgElement.naturalWidth > 0);
+		loaded =
+			libraryEvents.hasLoadedUrl(currentSrc) ||
+			Boolean(imgElement?.complete && imgElement.naturalWidth > 0);
 	});
 
 	function handleClick(event: MouseEvent) {
@@ -69,6 +72,7 @@
 			decoding="async"
 			class={['card-img', loaded && 'card-img-loaded']}
 			onload={() => {
+				libraryEvents.markUrlLoaded(src);
 				loaded = true;
 			}}
 			onerror={() => {

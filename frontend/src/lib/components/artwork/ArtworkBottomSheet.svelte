@@ -10,11 +10,13 @@
 		snap = $bindable<BottomSheetSnap>('peek'),
 		hidden = false,
 		ariaLabel = '作品の詳細と類似する作品',
+		bodyElement = $bindable<HTMLDivElement | undefined>(undefined),
 		children,
 	}: {
 		snap?: BottomSheetSnap;
 		hidden?: boolean;
 		ariaLabel?: string;
+		bodyElement?: HTMLDivElement | undefined;
 		children?: Snippet;
 	} = $props();
 
@@ -238,6 +240,7 @@
 
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
+		bind:this={bodyElement}
 		class={['sheet-body', snap === 'peek' && 'sheet-body-peek']}
 		onpointerdown={(event) => handleDragStart(event, 'body')}
 		onpointermove={handleDragMove}

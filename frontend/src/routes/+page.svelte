@@ -10,7 +10,7 @@
 		MenuItem,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import { listImages } from '#lib/api/generated/endpoints.ts';
 	import type {
@@ -25,14 +25,17 @@
 	} from '#lib/components/MasonryGrid.svelte';
 	import TagSearchBar from '#lib/components/TagSearchBar.svelte';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
-	import { libraryEvents } from '#lib/library/events.svelte.ts';
+	import {
+		libraryEvents,
+		scheduleWindowScrollRestore,
+	} from '#lib/library/events.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
 		getCachedTagCategory,
 		normalizeTagInput,
 		type SearchTagToken,
 	} from '#lib/tags/tag-meta.ts';
-	import { goto } from '$app/navigation';
+	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 
 	const SORT_LABELS: Record<ListImagesSort, string> = {
@@ -93,28 +96,44 @@
 		return { tokens, query, sort, tagged };
 	}
 
+	const initialSearch = untrack(() => page.url.search);
+	const initialCachedView = libraryEvents.getLibraryView(initialSearch);
 	const initialUrlState = parseUrlState(untrack(() => page.url.searchParams));
 
 	let tokens = $state<SearchTagToken[]>(initialUrlState.tokens);
 	let query = $state(initialUrlState.query);
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
-	let density = $state<MasonryDensity>('comfortable');
+	let density = $state<MasonryDensity>(
+		initialCachedView ? initialCachedView.density : 'comfortable',
+	);
 
-	let items = $state<ImageSummaryResponse[]>([]);
-	let nextCursor = $state<string | undefined>(undefined);
-	let totalCount = $state(0);
-	let initialLoading = $state(true);
+	let items = $state<ImageSummaryResponse[]>(
+		initialCachedView ? [...initialCachedView.items] : [],
+	);
+	let nextCursor = $state<string | undefined>(
+		initialCachedView ? initialCachedView.nextCursor : undefined,
+	);
+	let totalCount = $state(initialCachedView ? initialCachedView.totalCount : 0);
+	let initialLoading = $state(!initialCachedView);
 	let loadingMore = $state(false);
 	let errorMessage = $state('');
+	let pendingScrollRestoreY = $state<number | null>(null);
 
 	let sortMenuAnchor = $state<HTMLElement | undefined>(undefined);
 	let sortMenuOpen = $state(false);
 	let uploadDialogOpen = $state(false);
 
 	let activeFetchSeq = 0;
-	let lastUrlSignature: string | null = null;
-	let lastRevision = untrack(() => libraryEvents.revision);
+	let lastUrlSignature: string | null = initialCachedView
+		? initialSearch
+		: null;
+	let lastRevision = initialCachedView
+		? initialCachedView.revision
+		: untrack(() => libraryEvents.revision);
+	let usedInitialCache = Boolean(initialCachedView);
+	let lastGridWidth = initialCachedView?.containerWidth ?? 0;
+	let lastGridMargin = initialCachedView?.scrollMargin ?? 0;
 
 	let currentTargetUrl = $derived(
 		buildLibrarySearchUrl({
@@ -130,6 +149,65 @@
 		tokens.length > 0 || query.length > 0 || tagged !== 'all',
 	);
 
+	if (initialCachedView) {
+		libraryEvents.setNavContext(
+			initialCachedView.items.map((item) => item.id),
+			untrack(() => currentTargetUrl),
+		);
+	}
+
+	async function restoreLibraryScrollImmediately(targetY: number) {
+		await tick();
+		if (typeof window === 'undefined') return;
+		const maxScroll = Math.max(
+			0,
+			document.documentElement.scrollHeight - window.innerHeight,
+		);
+		const clamped = Math.min(targetY, maxScroll);
+		window.scrollTo({ top: clamped, behavior: 'instant' });
+		if (Math.abs(window.scrollY - clamped) > 2 || maxScroll < targetY) {
+			pendingScrollRestoreY = targetY;
+		}
+	}
+
+	beforeNavigate((navigation) => {
+		if (navigation.willUnload || initialLoading) return;
+		libraryEvents.saveLibraryView({
+			search: page.url.search,
+			items,
+			nextCursor,
+			totalCount,
+			density,
+			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+			containerWidth: lastGridWidth > 0 ? lastGridWidth : undefined,
+			scrollMargin: lastGridMargin > 0 ? lastGridMargin : undefined,
+			revision: lastRevision,
+		});
+	});
+
+	afterNavigate((navigation) => {
+		const shouldRestore =
+			navigation.type === 'popstate' ||
+			libraryEvents.consumeLibraryScrollRestore();
+
+		if (usedInitialCache && initialCachedView) {
+			usedInitialCache = false;
+			if (shouldRestore) {
+				void restoreLibraryScrollImmediately(initialCachedView.scrollY);
+			} else {
+				void loadInitial(false);
+			}
+			return;
+		}
+
+		if (shouldRestore) {
+			const cached = libraryEvents.getLibraryView(page.url.search);
+			if (cached) {
+				void restoreLibraryScrollImmediately(cached.scrollY);
+			}
+		}
+	});
+
 	// Sync when URL search params change (e.g. clicking a tag on /tags or /images/[id], or back/forward).
 	$effect(() => {
 		const search = page.url.search;
@@ -142,7 +220,32 @@
 		sort = parsed.sort;
 		tagged = parsed.tagged;
 
+		const cached = libraryEvents.getLibraryView(search);
+		if (cached) {
+			density = cached.density;
+			items = [...cached.items];
+			nextCursor = cached.nextCursor;
+			totalCount = cached.totalCount;
+			initialLoading = false;
+			libraryEvents.setNavContext(
+				items.map((item) => item.id),
+				untrack(() => currentTargetUrl),
+			);
+			if (cached.revision !== libraryEvents.revision) {
+				void loadInitial(true);
+			}
+			return;
+		}
+
 		void loadInitial(false);
+	});
+
+	$effect(() => {
+		const targetY = pendingScrollRestoreY;
+		if (targetY === null || initialLoading) return;
+		return scheduleWindowScrollRestore(targetY, () => {
+			pendingScrollRestoreY = null;
+		});
 	});
 
 	// Refresh when uploads or deletions increment libraryEvents.revision.
@@ -241,6 +344,7 @@
 	}
 
 	function syncUrlAndReload(scrollToTop = true) {
+		pendingScrollRestoreY = null;
 		const target = currentTargetUrl;
 		const qIndex = target.indexOf('?');
 		lastUrlSignature = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -484,6 +588,13 @@
 				{loadingMore}
 				onLoadMore={() => void loadMore()}
 				navContext={libraryEvents.navContext}
+				initialContainerWidth={initialCachedView?.containerWidth ?? 0}
+				initialScrollMargin={initialCachedView?.scrollMargin ?? 0}
+				initialScrollY={initialCachedView?.scrollY}
+				onLayoutMetrics={(width, margin) => {
+					lastGridWidth = width;
+					lastGridMargin = margin;
+				}}
 			/>
 
 			{#if loadingMore}

@@ -4,14 +4,19 @@
 	import { listSimilarImages } from '#lib/api/generated/endpoints.ts';
 	import type { SimilarImageResponse } from '#lib/api/generated/model/index.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
-	import type { LibraryNavContext } from '#lib/library/events.svelte.ts';
+	import {
+		type LibraryNavContext,
+		libraryEvents,
+	} from '#lib/library/events.svelte.ts';
 
 	let {
 		imageId,
 		detailHasEmbedding,
+		onLoaded,
 	}: {
 		imageId: string;
 		detailHasEmbedding: boolean;
+		onLoaded?: (imageId: string) => void;
 	} = $props();
 
 	let items = $state<SimilarImageResponse[]>([]);
@@ -28,10 +33,25 @@
 
 	$effect(() => {
 		const id = imageId;
-		void detailHasEmbedding;
+		const expectedEmbedding = detailHasEmbedding;
 		const seq = ++requestSeq;
-		loading = true;
-		errorMessage = '';
+		const cached = libraryEvents.getSimilarCache(id);
+		if (cached) {
+			items = cached.items;
+			hasEmbedding = cached.hasEmbedding;
+			loading = false;
+			errorMessage = '';
+			onLoaded?.(id);
+			if (
+				cached.revision === libraryEvents.revision &&
+				cached.hasEmbedding === expectedEmbedding
+			) {
+				return;
+			}
+		} else {
+			loading = true;
+			errorMessage = '';
+		}
 
 		void (async () => {
 			try {
@@ -39,13 +59,17 @@
 				if (seq !== requestSeq) return;
 				items = res.items;
 				hasEmbedding = res.has_embedding;
+				libraryEvents.saveSimilarCache(id, res.items, res.has_embedding);
 			} catch {
 				if (seq !== requestSeq) return;
-				items = [];
-				errorMessage = '類似作品の読み込みに失敗しました';
+				if (!cached) {
+					items = [];
+					errorMessage = '類似作品の読み込みに失敗しました';
+				}
 			} finally {
 				if (seq === requestSeq) {
 					loading = false;
+					onLoaded?.(id);
 				}
 			}
 		})();
