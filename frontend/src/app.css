@@ -1,3 +1,61 @@
+/* Default Material 3 (SPEC_2025) theme generated from #a8d5be */
+:root {
+	--np-color-background: light-dark(#f9faf6, #0c0f0d);
+	--np-color-error: light-dark(#bb1b1b, #ff7164);
+	--np-color-error-container: light-dark(#fe4e44, #ac0c12);
+	--np-color-inverse-on-surface: light-dark(#9c9d9b, #535553);
+	--np-color-inverse-primary: light-dark(#c5f3db, #3e6755);
+	--np-color-inverse-surface: light-dark(#0c0f0d, #f9faf6);
+	--np-color-neutral-palette-key-color: light-dark(#757775, #757775);
+	--np-color-neutral-variant-palette-key-color: light-dark(#717974, #717974);
+	--np-color-on-background: light-dark(#313331, #e5e6e3);
+	--np-color-on-error: light-dark(#fff7f6, #4a0002);
+	--np-color-on-error-container: light-dark(#570003, #ffb8b0);
+	--np-color-on-primary: light-dark(#e5fff0, #345d4b);
+	--np-color-on-primary-container: light-dark(#345d4b, #00291b);
+	--np-color-on-primary-fixed: light-dark(#214a39, #214a39);
+	--np-color-on-primary-fixed-variant: light-dark(#3e6755, #3e6755);
+	--np-color-on-secondary: light-dark(#ebfdf1, #34443b);
+	--np-color-on-secondary-container: light-dark(#45554d, #b2c4b9);
+	--np-color-on-secondary-fixed: light-dark(#33433b, #33433b);
+	--np-color-on-secondary-fixed-variant: light-dark(#4f5f56, #4f5f56);
+	--np-color-on-surface: light-dark(#313331, #e5e6e3);
+	--np-color-on-surface-variant: light-dark(#5e5f5d, #aaaba9);
+	--np-color-on-tertiary: light-dark(#faf8ff, #4c5174);
+	--np-color-on-tertiary-container: light-dark(#44496b, #44496b);
+	--np-color-on-tertiary-fixed: light-dark(#313657, #313657);
+	--np-color-on-tertiary-fixed-variant: light-dark(#4d5275, #4d5275);
+	--np-color-outline: light-dark(#797b79, #747673);
+	--np-color-outline-variant: light-dark(#b1b2af, #464846);
+	--np-color-primary: light-dark(#3e6755, #c5f3db);
+	--np-color-primary-container: light-dark(#c5f3db, #7eaa94);
+	--np-color-primary-fixed: light-dark(#c5f3db, #c5f3db);
+	--np-color-primary-fixed-dim: light-dark(#b7e4cd, #b7e4cd);
+	--np-color-primary-palette-key-color: light-dark(#56806c, #56806c);
+	--np-color-scrim: light-dark(#000000, #000000);
+	--np-color-secondary: light-dark(#52635a, #b9cbc0);
+	--np-color-secondary-container: light-dark(#d5e7db, #2f3f37);
+	--np-color-secondary-fixed: light-dark(#d5e7db, #d5e7db);
+	--np-color-secondary-fixed-dim: light-dark(#c7d9cd, #c7d9cd);
+	--np-color-secondary-palette-key-color: light-dark(#6a7b71, #6a7b71);
+	--np-color-shadow: light-dark(#000000, #000000);
+	--np-color-surface: light-dark(#f9faf6, #0c0f0d);
+	--np-color-surface-bright: light-dark(#f9faf6, #2a2d2b);
+	--np-color-surface-container: light-dark(#edeeeb, #181a19);
+	--np-color-surface-container-high: light-dark(#e8e8e5, #1e201e);
+	--np-color-surface-container-highest: light-dark(#e2e3e0, #242625);
+	--np-color-surface-container-low: light-dark(#f3f4f1, #121412);
+	--np-color-surface-container-lowest: light-dark(#ffffff, #000000);
+	--np-color-surface-dim: light-dark(#d9dad7, #0c0f0d);
+	--np-color-surface-tint: light-dark(#3e6755, #c5f3db);
+	--np-color-surface-variant: light-dark(#e2e3e0, #242625);
+	--np-color-tertiary: light-dark(#585d80, #e2e3ff);
+	--np-color-tertiary-container: light-dark(#d1d4fe, #d1d4fe);
+	--np-color-tertiary-fixed: light-dark(#d1d4fe, #d1d4fe);
+	--np-color-tertiary-fixed-dim: light-dark(#c3c7f0, #c3c7f0);
+	--np-color-tertiary-palette-key-color: light-dark(#c4c8f1, #c4c8f1);
+}
+
 *,
 *::before,
 *::after {

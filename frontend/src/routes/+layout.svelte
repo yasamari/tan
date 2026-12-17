@@ -19,9 +19,22 @@
 
 	let { children }: { children: Snippet } = $props();
 
+	if (typeof window !== 'undefined') {
+		theme.init();
+	}
+
 	onMount(() => {
 		theme.init();
+		if (theme.accentSource === 'device') {
+			theme.refreshDeviceAccent();
+		}
 		void auth.init();
+
+		const handleWindowFocus = () => {
+			if (theme.accentSource === 'device') {
+				theme.refreshDeviceAccent();
+			}
+		};
 
 		// Prevent stray clicks from passing through to underlying elements when a
 		// modal <dialog> closes on pointerup via native `closedby="any"` light-dismiss.
@@ -51,9 +64,11 @@
 			event.stopImmediatePropagation();
 		};
 
+		window.addEventListener('focus', handleWindowFocus);
 		document.addEventListener('pointerdown', handlePointerDown, true);
 		document.addEventListener('click', handleClickCapture, true);
 		return () => {
+			window.removeEventListener('focus', handleWindowFocus);
 			document.removeEventListener('pointerdown', handlePointerDown, true);
 			document.removeEventListener('click', handleClickCapture, true);
 		};

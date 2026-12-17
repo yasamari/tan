@@ -13,13 +13,15 @@
 		auth.user?.username ? auth.user.username.slice(0, 1).toUpperCase() : '?',
 	);
 
-	let currentThemeLabel = $derived(
-		theme.mode === 'light'
-			? 'ライト'
-			: theme.mode === 'dark'
-				? 'ダーク'
-				: 'システム設定に従う',
-	);
+	let currentThemeLabel = $derived.by(() => {
+		const modeLabel =
+			theme.mode === 'light'
+				? 'ライト'
+				: theme.mode === 'dark'
+					? 'ダーク'
+					: 'システム設定に従う';
+		return `${modeLabel} · ${theme.activeAccentLabel}`;
+	});
 
 	async function handleLogout() {
 		if (signingOut) return;

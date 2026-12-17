@@ -17,6 +17,9 @@ importers:
       '@fontsource/roboto':
         specifier: ^5.3.1
         version: 5.3.1
+      '@materialx/material-color-utilities':
+        specifier: ^0.4.8
+        version: 0.4.8
       '@tanstack/svelte-virtual':
         specifier: ^3.14.0
         version: 3.14.0(svelte@5.61.1)
@@ -308,6 +311,9 @@ packages:
 
   '@jridgewell/trace-mapping@0.3.31':
     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+
+  '@materialx/material-color-utilities@0.4.8':
+    resolution: {integrity: sha512-YIjnG6K0pB1dZlRfd1f58TlXu3pCVUT5PtMS3PyhDq21P3EePvVj1McXbYMChhFv5yF/ESOHIoRD7AHQjYusHA==}
 
   '@orval/angular@8.53.0':
     resolution: {integrity: sha512-WEUKXnb4ergKD3JbUijHtVMjWnOQMTdYQANwhCyvxtBpIZF15O1OkuGB58M6I94PAWRqG22jbVX6HI71E57H7w==}
@@ -1418,6 +1424,8 @@ snapshots:
     dependencies:
       '@jridgewell/resolve-uri': 3.1.3
       '@jridgewell/sourcemap-codec': 1.6.0
+
+  '@materialx/material-color-utilities@0.4.8': {}
 
   '@orval/angular@8.53.0':
     dependencies:
