@@ -30,14 +30,38 @@
 
 	const ACCEPT_TYPES =
 		'image/png,image/jpeg,image/webp,image/gif,image/avif,image/bmp';
+	const TOUCH_MEDIA_QUERY = '(hover: none) and (pointer: coarse)';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
 
 	let queue = $state<UploadQueueItem[]>([]);
 	let uploading = $state(false);
 	let dragActive = $state(false);
+	let isTouchDevice = $state(
+		typeof window !== 'undefined'
+			? window.matchMedia(TOUCH_MEDIA_QUERY).matches
+			: false,
+	);
 	let fileInput = $state<HTMLInputElement | undefined>(undefined);
 	let nextSeq = 0;
+
+	$effect(() => {
+		if (typeof window === 'undefined') return;
+		const touchMq = window.matchMedia(TOUCH_MEDIA_QUERY);
+		isTouchDevice = touchMq.matches;
+
+		const handleTouchChange = (event: MediaQueryListEvent) => {
+			isTouchDevice = event.matches;
+			if (event.matches) {
+				dragActive = false;
+			}
+		};
+
+		touchMq.addEventListener('change', handleTouchChange);
+		return () => {
+			touchMq.removeEventListener('change', handleTouchChange);
+		};
+	});
 
 	let actionableCount = $derived(
 		queue.filter((item) => item.status === 'pending' || item.status === 'error')
@@ -209,23 +233,46 @@
 			onchange={handleFileChange}
 		>
 
-		<button
-			type="button"
-			class={['dropzone', dragActive && 'dropzone-active']}
-			disabled={uploading}
-			onclick={() => fileInput?.click()}
-			ondragover={handleDragOver}
-			ondragleave={handleDragLeave}
-			ondrop={handleDrop}
-		>
-			<span class="dropzone-icon" aria-hidden="true">
-				<Icon>cloud_upload</Icon>
-			</span>
-			<span class="dropzone-title">
-				クリックして画像を選択、またはここにドロップ
-			</span>
-			<span class="dropzone-hint">複数ファイルの同時選択に対応しています</span>
-		</button>
+		{#if isTouchDevice}
+			<div class="touch-picker">
+				<Button
+					variant="tonal"
+					size="m"
+					type="button"
+					class="touch-select-btn"
+					disabled={uploading}
+					onclick={() => fileInput?.click()}
+				>
+					{#snippet start()}
+						<Icon>add_photo_alternate</Icon>
+					{/snippet}
+					画像を選択
+				</Button>
+				<span class="dropzone-hint"
+					>複数ファイルの同時選択に対応しています</span
+				>
+			</div>
+		{:else}
+			<button
+				type="button"
+				class={['dropzone', dragActive && 'dropzone-active']}
+				disabled={uploading}
+				onclick={() => fileInput?.click()}
+				ondragover={handleDragOver}
+				ondragleave={handleDragLeave}
+				ondrop={handleDrop}
+			>
+				<span class="dropzone-icon" aria-hidden="true">
+					<Icon>cloud_upload</Icon>
+				</span>
+				<span class="dropzone-title">
+					クリックして画像を選択、またはここにドロップ
+				</span>
+				<span class="dropzone-hint"
+					>複数ファイルの同時選択に対応しています</span
+				>
+			</button>
+		{/if}
 
 		{#if uploading && queue.length > 0}
 			<LinearProgress
@@ -320,6 +367,17 @@
 		flex-direction: column;
 		gap: 1rem;
 		padding-top: 0.25rem;
+	}
+
+	.touch-picker {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.5rem;
+	}
+
+	:global(.touch-select-btn) {
+		width: 100%;
 	}
 
 	.dropzone {

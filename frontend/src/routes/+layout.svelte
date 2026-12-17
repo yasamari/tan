@@ -22,6 +22,41 @@
 	onMount(() => {
 		theme.init();
 		void auth.init();
+
+		// Prevent stray clicks from passing through to underlying elements when a
+		// modal <dialog> closes on pointerup via native `closedby="any"` light-dismiss.
+		let dismissingDialog: HTMLDialogElement | null = null;
+		let dismissingAt = 0;
+
+		const handlePointerDown = (event: PointerEvent) => {
+			if (event.target instanceof HTMLDialogElement && event.target.open) {
+				dismissingDialog = event.target;
+				dismissingAt = performance.now();
+			} else {
+				dismissingDialog = null;
+			}
+		};
+
+		const handleClickCapture = (event: MouseEvent) => {
+			const dialog = dismissingDialog;
+			if (!dialog) return;
+			dismissingDialog = null;
+
+			if (performance.now() - dismissingAt > 800) return;
+			const target = event.target;
+			if (target instanceof Node && dialog.contains(target)) return;
+
+			event.preventDefault();
+			event.stopPropagation();
+			event.stopImmediatePropagation();
+		};
+
+		document.addEventListener('pointerdown', handlePointerDown, true);
+		document.addEventListener('click', handleClickCapture, true);
+		return () => {
+			document.removeEventListener('pointerdown', handlePointerDown, true);
+			document.removeEventListener('click', handleClickCapture, true);
+		};
 	});
 
 	const publicPaths = new Set(['/login', '/register']);
