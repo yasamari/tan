@@ -48,7 +48,6 @@
 
 	let lanes = $derived.by(() => {
 		if (containerWidth <= 0) return 2;
-		if (containerWidth < 340) return 1;
 		const target = TARGET_COLUMN_WIDTH[density];
 		const raw = Math.round((containerWidth + gap) / (target + gap));
 		return Math.min(7, Math.max(2, raw));
@@ -56,7 +55,7 @@
 
 	let columnWidth = $derived(
 		containerWidth > 0
-			? Math.max(120, (containerWidth - gap * (lanes - 1)) / lanes)
+			? Math.max(80, (containerWidth - gap * (lanes - 1)) / lanes)
 			: 240,
 	);
 
