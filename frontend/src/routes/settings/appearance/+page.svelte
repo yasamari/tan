@@ -1,8 +1,9 @@
 <script lang="ts">
-	import { Button, Divider, IconButton, List, ListItem } from 'noph-ui';
+	import { Button, Divider, List, ListItem, Ripple } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import {
 		DEFAULT_SEED_HEX,
+		getSwatchIconColor,
 		THEME_PRESETS,
 	} from '#lib/theme/material-theme.ts';
 	import { type ThemeMode, theme } from '#lib/theme/theme.svelte.ts';
@@ -49,14 +50,16 @@
 				'function',
 	);
 
-	let deviceDescription = $derived.by(() => {
+	let deviceNote = $derived.by(() => {
 		if (!theme.deviceAccentSupported) {
-			return 'このブラウザはデバイスのアクセントカラー取得に対応していません';
+			return '「デバイス」は現在のブラウザでは利用できません。';
 		}
-		if (theme.deviceColor) {
-			return `取得済み: ${theme.deviceColor.toUpperCase()}（ブラウザの仕様上、固定色が返る場合があります）`;
+		if (theme.accentSource === 'device') {
+			return theme.deviceColor
+				? '端末やブラウザによっては、設定と異なる色が使われることがあります。'
+				: '端末から色を取得できなかったため、標準のカラーを使用しています。';
 		}
-		return 'ブラウザから取得できなかったため標準色を使用します';
+		return null;
 	});
 
 	function openColorPicker() {
@@ -113,9 +116,7 @@
 	<Divider />
 
 	<section aria-labelledby="accent-theme-heading" class="accent-section">
-		<h2 id="accent-theme-heading" class="section-subheader">
-			テーマカラー（Material 3）
-		</h2>
+		<h2 id="accent-theme-heading" class="section-subheader">テーマカラー</h2>
 
 		<section class="preview-card" aria-label="テーマプレビュー">
 			<div class="preview-header">
@@ -125,153 +126,148 @@
 					<span class="preview-hex">{theme.activeColorHex.toUpperCase()}</span>
 				</div>
 				<div class="preview-swatches" aria-hidden="true">
-					<span class="role-pill role-primary" title="Primary">Primary</span>
-					<span class="role-pill role-secondary" title="Secondary"
-						>Secondary</span
-					>
-					<span class="role-pill role-tertiary" title="Tertiary">Tertiary</span>
+					<span class="role-pill role-primary">Primary</span>
+					<span class="role-pill role-secondary">Secondary</span>
+					<span class="role-pill role-tertiary">Tertiary</span>
 				</div>
 			</div>
 			<div class="preview-actions" aria-hidden="true">
 				<Button variant="filled" size="s" tabindex={-1}>メイン</Button>
 				<Button variant="tonal" size="s" tabindex={-1}>トーン</Button>
-				<Button variant="outlined" size="s" tabindex={-1}>枠線</Button>
+				<Button variant="text" size="s" tabindex={-1}>テキスト</Button>
 			</div>
 		</section>
 
-		<List
-			selection="single"
-			aria-label="テーマカラーソース"
-			class="appearance-list"
-		>
-			<ListItem
+		<fieldset class="color-grid" aria-labelledby="accent-theme-heading">
+			<button
 				type="button"
-				selected={theme.accentSource === 'default'}
-				supportingText="標準のミントグリーン（#A8D5BE）を使用します"
+				aria-pressed={theme.accentSource === 'default'}
+				class="color-tile"
+				class:selected={theme.accentSource === 'default'}
 				onclick={() => theme.setDefaultAccent()}
 			>
-				{#snippet start()}
-					<span
-						class="source-swatch"
-						style:background-color={DEFAULT_SEED_HEX}
-						aria-hidden="true"
-					></span>
-				{/snippet}
-				標準
-				{#snippet end()}
+				<Ripple />
+				<span
+					class="color-swatch"
+					style:background-color={DEFAULT_SEED_HEX}
+					style:color={getSwatchIconColor(DEFAULT_SEED_HEX)}
+					aria-hidden="true"
+				>
 					{#if theme.accentSource === 'default'}
 						<Icon>check</Icon>
 					{/if}
-				{/snippet}
-			</ListItem>
+				</span>
+				<span class="color-label">標準</span>
+			</button>
 
-			<ListItem
-				type="button"
-				selected={theme.accentSource === 'device'}
-				disabled={!theme.deviceAccentSupported}
-				supportingText={deviceDescription}
-				onclick={() => theme.setDeviceAccent()}
-			>
-				{#snippet start()}
-					<span
-						class="source-swatch"
-						class:swatch-unavailable={!theme.deviceColor}
-						style:background-color={theme.deviceColor ?? 'transparent'}
-						aria-hidden="true"
-					>
-						{#if !theme.deviceColor}
-							<Icon>devices</Icon>
-						{/if}
-					</span>
-				{/snippet}
-				デバイスのアクセントカラー
-				{#snippet end()}
-					{#if theme.accentSource === 'device'}
-						<Icon>check</Icon>
-					{/if}
-				{/snippet}
-			</ListItem>
-		</List>
-
-		<div class="preset-block">
-			<h3 id="preset-colors-heading" class="subsection-label">プリセット</h3>
-			<fieldset class="preset-grid" aria-labelledby="preset-colors-heading">
-				{#each THEME_PRESETS as preset (preset.id)}
-					{@const isSelected =
-						theme.accentSource === 'preset' && theme.presetId === preset.id}
-					<button
-						type="button"
-						aria-pressed={isSelected}
-						class="preset-chip"
-						class:selected={isSelected}
-						onclick={() => theme.setPresetAccent(preset.id)}
-					>
-						<span
-							class="preset-swatch"
-							style:background-color={preset.seedHex}
-							aria-hidden="true"
-						>
-							{#if isSelected}
-								<Icon>check</Icon>
-							{/if}
-						</span>
-						<span class="preset-label">{preset.label}</span>
-					</button>
-				{/each}
-			</fieldset>
-		</div>
-
-		<div class="custom-row">
 			<button
 				type="button"
-				class="custom-trigger"
+				aria-pressed={theme.accentSource === 'device'}
+				disabled={!theme.deviceAccentSupported}
+				class="color-tile"
+				class:selected={theme.accentSource === 'device'}
+				onclick={() => theme.setDeviceAccent()}
+			>
+				{#if theme.deviceAccentSupported}
+					<Ripple />
+				{/if}
+				<span
+					class="color-swatch"
+					class:swatch-device-empty={!theme.deviceColor}
+					style:background-color={theme.deviceColor ?? undefined}
+					style:color={theme.deviceColor
+						? getSwatchIconColor(theme.deviceColor)
+						: undefined}
+					aria-hidden="true"
+				>
+					{#if theme.accentSource === 'device'}
+						<Icon>check</Icon>
+					{:else if !theme.deviceColor}
+						<Icon>devices</Icon>
+					{/if}
+				</span>
+				<span class="color-label">デバイス</span>
+			</button>
+
+			{#each THEME_PRESETS as preset (preset.id)}
+				{@const isSelected =
+					theme.accentSource === 'preset' && theme.presetId === preset.id}
+				<button
+					type="button"
+					aria-pressed={isSelected}
+					class="color-tile"
+					class:selected={isSelected}
+					onclick={() => theme.setPresetAccent(preset.id)}
+				>
+					<Ripple />
+					<span
+						class="color-swatch"
+						style:background-color={preset.seedHex}
+						style:color={getSwatchIconColor(preset.seedHex)}
+						aria-hidden="true"
+					>
+						{#if isSelected}
+							<Icon>check</Icon>
+						{/if}
+					</span>
+					<span class="color-label">{preset.label}</span>
+				</button>
+			{/each}
+
+			<button
+				type="button"
+				aria-pressed={theme.accentSource === 'custom'}
+				class="color-tile"
 				class:selected={theme.accentSource === 'custom'}
 				onclick={openColorPicker}
 			>
+				<Ripple />
 				<span
-					class="source-swatch"
+					class="color-swatch"
 					style:background-color={theme.customColor}
+					style:color={getSwatchIconColor(theme.customColor)}
 					aria-hidden="true"
-				></span>
-				<span class="custom-text">
-					<span class="custom-title">カスタムカラー</span>
-					<span class="custom-supporting">
-						任意の色を選択（{theme.customColor.toUpperCase()}）
-					</span>
+				>
+					<Icon>{theme.accentSource === 'custom' ? 'check' : 'tune'}</Icon>
 				</span>
-				{#if theme.accentSource === 'custom'}
-					<span class="custom-check">
-						<Icon>check</Icon>
-					</span>
-				{/if}
+				<span class="color-label">カスタム</span>
 			</button>
+		</fieldset>
 
-			{#if eyeDropperSupported}
-				<IconButton
+		{#if deviceNote}
+			<p class="accent-note">{deviceNote}</p>
+		{/if}
+
+		{#if eyeDropperSupported}
+			<div class="eyedropper-row">
+				<Button
 					variant="tonal"
+					size="s"
 					type="button"
-					aria-label="画面から色をスポイトで取得"
-					title="画面から色を取得"
 					onclick={handleEyeDropper}
 				>
-					<Icon>colorize</Icon>
-				</IconButton>
-			{/if}
+					{#snippet start()}
+						<Icon>colorize</Icon>
+					{/snippet}
+					画面から色をスポイトで取得
+				</Button>
+			</div>
+		{/if}
 
-			<input
-				bind:this={colorInputEl}
-				type="color"
-				class="sr-color-input"
-				aria-label="カスタムアクセントカラー"
-				value={theme.customColor}
-				oninput={handleColorInput}
-			>
-		</div>
+		<input
+			bind:this={colorInputEl}
+			type="color"
+			class="sr-color-input"
+			aria-label="カスタムアクセントカラー"
+			value={theme.customColor}
+			oninput={handleColorInput}
+		>
 	</section>
 </div>
 
 <style>
 	.appearance-page {
+		position: relative;
 		max-width: 720px;
 		display: flex;
 		flex-direction: column;
@@ -292,7 +288,7 @@
 	.accent-section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
+		gap: 0.875rem;
 	}
 
 	.appearance-page :global(.appearance-list) {
@@ -308,11 +304,10 @@
 	.preview-card {
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
-		padding: 1rem 1.125rem;
-		border-radius: var(--np-shape-corner-large);
+		gap: 1rem;
+		padding: 1.125rem 1.25rem;
+		border-radius: var(--np-shape-corner-extra-large);
 		background-color: var(--np-color-surface-container);
-		border: 1px solid var(--np-color-outline-variant);
 	}
 
 	.preview-header {
@@ -357,7 +352,7 @@
 	.role-pill {
 		font-size: 0.6875rem;
 		font-weight: 500;
-		padding: 0.25rem 0.5rem;
+		padding: 0.25rem 0.625rem;
 		border-radius: var(--np-shape-corner-full);
 	}
 
@@ -384,164 +379,90 @@
 		pointer-events: none;
 	}
 
-	.source-swatch {
-		width: 1.5rem;
-		height: 1.5rem;
-		border-radius: var(--np-shape-corner-full);
-		border: 1px solid
-			color-mix(in srgb, var(--np-color-outline) 45%, transparent);
-		display: inline-flex;
-		align-items: center;
-		justify-content: center;
-		flex-shrink: 0;
-	}
-
-	.swatch-unavailable {
-		border-style: dashed;
-		color: var(--np-color-on-surface-variant);
-	}
-
-	.swatch-unavailable :global(.np-icon) {
-		font-size: 0.875rem;
-	}
-
-	.preset-block {
-		display: flex;
-		flex-direction: column;
-		gap: 0.5rem;
-		padding: 0.25rem 0.5rem 0;
-	}
-
-	.subsection-label {
-		margin: 0;
-		padding: 0 0.5rem;
-		font-size: 0.8125rem;
-		font-weight: 500;
-		color: var(--np-color-on-surface-variant);
-	}
-
-	.preset-grid {
+	.color-grid {
 		border: 0;
 		padding: 0;
 		margin: 0;
 		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
-		gap: 0.5rem;
+		grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+		gap: 0.375rem;
 	}
 
-	.preset-chip {
+	.color-tile {
+		position: relative;
+		overflow: hidden;
 		display: flex;
+		flex-direction: column;
 		align-items: center;
-		gap: 0.625rem;
-		padding: 0.625rem 0.75rem;
-		border-radius: var(--np-shape-corner-medium);
-		border: 1px solid var(--np-color-outline-variant);
-		background-color: var(--np-color-surface-container-low);
+		gap: 0.5rem;
+		padding: 0.75rem 0.5rem;
+		border: none;
+		border-radius: var(--np-shape-corner-large);
+		background-color: transparent;
 		color: var(--np-color-on-surface);
 		font: inherit;
-		font-size: 0.875rem;
+		font-size: 0.75rem;
+		font-weight: 500;
 		cursor: pointer;
-		text-align: left;
-		transition:
-			background-color var(--np-motion-standard-fast-effects),
-			border-color var(--np-motion-standard-fast-effects);
 	}
 
-	.preset-chip:hover {
-		background-color: var(--np-color-surface-container);
+	.color-tile:hover:not(:disabled) {
+		background-color: var(--np-color-surface-container-low);
 	}
 
-	.preset-chip.selected {
+	.color-tile:focus-visible {
+		outline: 2px solid var(--np-color-secondary);
+		outline-offset: -2px;
+	}
+
+	.color-tile.selected {
 		background-color: var(--np-color-secondary-container);
 		color: var(--np-color-on-secondary-container);
-		border-color: var(--np-color-primary);
-		font-weight: 500;
 	}
 
-	.preset-swatch {
-		width: 1.5rem;
-		height: 1.5rem;
+	.color-tile:disabled {
+		opacity: 0.48;
+		cursor: not-allowed;
+	}
+
+	.color-swatch {
+		width: 2.5rem;
+		height: 2.5rem;
 		border-radius: var(--np-shape-corner-full);
 		flex-shrink: 0;
 		display: inline-flex;
 		align-items: center;
 		justify-content: center;
-		color: #ffffff;
-		border: 1px solid rgba(0, 0, 0, 0.14);
+		box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12);
 	}
 
-	.preset-swatch :global(.np-icon) {
-		font-size: 1rem;
-		text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+	.swatch-device-empty {
+		box-shadow: none;
+		background-color: var(--np-color-surface-container-highest);
+		color: var(--np-color-on-surface-variant);
 	}
 
-	.preset-label {
+	.color-swatch :global(.np-icon) {
+		font-size: 1.25rem;
+	}
+
+	.color-label {
+		max-width: 100%;
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
 	}
 
-	.custom-row {
-		position: relative;
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-	}
-
-	.custom-trigger {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		align-items: center;
-		gap: 1rem;
-		padding: 0.75rem 1rem;
-		border: none;
-		border-radius: var(--np-shape-corner-medium);
-		background-color: transparent;
-		color: var(--np-color-on-surface);
-		font: inherit;
-		text-align: left;
-		cursor: pointer;
-		transition: background-color var(--np-motion-standard-fast-effects);
-	}
-
-	.custom-trigger:hover {
-		background-color: var(--np-color-surface-container);
-	}
-
-	.custom-trigger.selected {
-		background-color: var(--np-color-secondary-container);
-		color: var(--np-color-on-secondary-container);
-	}
-
-	.custom-text {
-		flex: 1;
-		min-width: 0;
-		display: flex;
-		flex-direction: column;
-		gap: 0.125rem;
-	}
-
-	.custom-title {
-		font-size: 1rem;
-		line-height: 1.5rem;
-	}
-
-	.custom-supporting {
-		font-size: 0.875rem;
-		line-height: 1.25rem;
+	.accent-note {
+		margin: 0;
+		padding-inline: 1rem;
+		font-size: 0.75rem;
+		line-height: 1.4;
 		color: var(--np-color-on-surface-variant);
 	}
 
-	.custom-trigger.selected .custom-supporting {
-		color: inherit;
-		opacity: 0.85;
-	}
-
-	.custom-check {
-		display: inline-flex;
-		align-items: center;
-		flex-shrink: 0;
+	.eyedropper-row {
+		padding-inline: 1rem;
 	}
 
 	.sr-color-input {

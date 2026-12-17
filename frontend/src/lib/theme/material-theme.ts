@@ -189,6 +189,16 @@ export function normalizeHexColor(value: unknown): string | null {
 }
 
 /**
+ * Returns a high-contrast foreground color (`#1b1b1f` or `#ffffff`) for icons placed on a swatch.
+ */
+export function getSwatchIconColor(hex: string): string {
+	const normalized = normalizeHexColor(hex);
+	if (!normalized) return '#ffffff';
+	const tone = Hct.fromInt(argbFromHex(normalized)).tone;
+	return tone >= 65 ? '#1b1b1f' : '#ffffff';
+}
+
+/**
  * Generates Material 3 SPEC_2025 CSS color variables formatted with `light-dark()`.
  */
 export function generateMaterial3Tokens(
