@@ -21,7 +21,7 @@ type RevokeSessionInput struct {
 }
 
 type RevokeSessionOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"Cleared session cookie when revoking the current session"`
+	SetCookie []http.Cookie `header:"Set-Cookie" doc:"Cleared session cookie when revoking the current session"`
 }
 
 type RevokeOtherSessionsOutput struct {
@@ -93,7 +93,7 @@ func registerSessionRoutes(cfg config.Config, group *huma.Group, authSvc AuthSer
 
 		out := &RevokeSessionOutput{}
 		if targetID == authCtx.Session.ID {
-			out.SetCookie = clearSessionCookie(cfg).String()
+			out.SetCookie = []http.Cookie{clearSessionCookie(cfg)}
 		}
 		return out, nil
 	})

@@ -7,21 +7,9 @@ import (
 	"github.com/yasamari/tan/backend/internal/config"
 )
 
-func readCookie(rawHeader, name string) string {
-	if rawHeader == "" {
-		return ""
-	}
-	req := &http.Request{Header: http.Header{"Cookie": {rawHeader}}}
-	cookie, err := req.Cookie(name)
-	if err != nil {
-		return ""
-	}
-	return cookie.Value
-}
-
-func buildSessionCookie(cfg config.Config, rawToken string, expiresAt time.Time) *http.Cookie {
+func buildSessionCookie(cfg config.Config, rawToken string, expiresAt time.Time) http.Cookie {
 	maxAge := max(int(time.Until(expiresAt).Seconds()), 0)
-	return &http.Cookie{
+	return http.Cookie{
 		Name:     cfg.CookieName,
 		Value:    rawToken,
 		Path:     "/",
@@ -33,8 +21,8 @@ func buildSessionCookie(cfg config.Config, rawToken string, expiresAt time.Time)
 	}
 }
 
-func clearSessionCookie(cfg config.Config) *http.Cookie {
-	return &http.Cookie{
+func clearSessionCookie(cfg config.Config) http.Cookie {
+	return http.Cookie{
 		Name:     cfg.CookieName,
 		Value:    "",
 		Path:     "/",

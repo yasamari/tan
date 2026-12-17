@@ -54,7 +54,7 @@ type LoginInput struct {
 }
 
 type AuthSessionOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"Session cookie header"`
+	SetCookie http.Cookie `header:"Set-Cookie" doc:"Session cookie header"`
 	Body      struct {
 		User    UserResponse    `json:"user"`
 		Session SessionResponse `json:"session"`
@@ -69,7 +69,7 @@ type MeOutput struct {
 }
 
 type LogoutOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"Cleared session cookie header"`
+	SetCookie http.Cookie `header:"Set-Cookie" doc:"Cleared session cookie header"`
 }
 
 type ChangePasswordInput struct {
@@ -81,7 +81,7 @@ type ChangePasswordInput struct {
 }
 
 type ChangePasswordOutput struct {
-	SetCookie string `header:"Set-Cookie" doc:"Rotated session cookie header"`
+	SetCookie http.Cookie `header:"Set-Cookie" doc:"Rotated session cookie header"`
 	Body      struct {
 		Session         SessionResponse `json:"session"`
 		RevokedSessions int64           `json:"revoked_sessions" doc:"Number of other sessions revoked"`
@@ -134,7 +134,7 @@ func registerPublicAuthRoutes(cfg config.Config, group *huma.Group, authSvc Auth
 		}
 
 		out := &AuthSessionOutput{}
-		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt).String()
+		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt)
 		out.Body.User = toUserResponse(res.User)
 		out.Body.Session = toSessionResponse(res.Session, true)
 		return out, nil
@@ -163,7 +163,7 @@ func registerPublicAuthRoutes(cfg config.Config, group *huma.Group, authSvc Auth
 		}
 
 		out := &AuthSessionOutput{}
-		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt).String()
+		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt)
 		out.Body.User = toUserResponse(res.User)
 		out.Body.Session = toSessionResponse(res.Session, true)
 		return out, nil
@@ -188,7 +188,7 @@ func registerProtectedAuthRoutes(cfg config.Config, group *huma.Group, authSvc A
 			return nil, mapAuthError(err)
 		}
 		out := &LogoutOutput{}
-		out.SetCookie = clearSessionCookie(cfg).String()
+		out.SetCookie = clearSessionCookie(cfg)
 		return out, nil
 	})
 
@@ -239,7 +239,7 @@ func registerProtectedAuthRoutes(cfg config.Config, group *huma.Group, authSvc A
 		}
 
 		out := &ChangePasswordOutput{}
-		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt).String()
+		out.SetCookie = buildSessionCookie(cfg, res.RawToken, res.Session.ExpiresAt)
 		out.Body.Session = toSessionResponse(res.Session, true)
 		out.Body.RevokedSessions = res.RevokedCount
 		return out, nil

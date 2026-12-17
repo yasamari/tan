@@ -60,11 +60,12 @@ func RequireAuth(api huma.API, authSvc AuthService, cookieName string, logger *s
 			return
 		}
 
-		rawToken := readCookie(ctx.Header("Cookie"), cookieName)
-		if rawToken == "" {
+		cookie, err := huma.ReadCookie(ctx, cookieName)
+		if err != nil || cookie.Value == "" {
 			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
 			return
 		}
+		rawToken := cookie.Value
 
 		authenticated, err := authSvc.Authenticate(ctx.Context(), rawToken)
 		if err != nil {
