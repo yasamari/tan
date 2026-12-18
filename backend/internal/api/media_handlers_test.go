@@ -3,8 +3,8 @@ package api_test
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
-	"os"
 	"testing"
 
 	"github.com/samber/do/v2"
@@ -59,10 +59,11 @@ func TestAPI_UploadImage(t *testing.T) {
 	images := harness.ImageRepo.Images()
 	require.Len(t, images, 1)
 
-	diskPath, err := store.ResolvePath(images[0].StoragePath)
+	reader, err := store.Open(images[0].StoragePath)
 	require.NoError(t, err)
-	diskData, err := os.ReadFile(diskPath)
+	diskData, err := io.ReadAll(reader)
 	require.NoError(t, err)
+	require.NoError(t, reader.Close())
 	assert.Equal(t, pngBytes, diskData)
 
 	// Corrupted image payload with valid PNG header returns 422

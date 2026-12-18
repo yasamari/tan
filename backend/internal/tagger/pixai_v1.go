@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -67,8 +68,8 @@ func (t *PixAIV1Tagger) ModelID() string {
 	return config.DefaultTaggerModelID
 }
 
-// TagImage preprocesses imagePath, runs ONNX inference, and returns filtered tags and normalized embedding.
-func (t *PixAIV1Tagger) TagImage(ctx context.Context, imagePath string) (*Result, error) {
+// TagImage preprocesses the image stream, runs ONNX inference, and returns filtered tags and normalized embedding.
+func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -86,9 +87,9 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, imagePath string) (*Result
 		return nil, errors.New("tagger session is not initialized")
 	}
 
-	inputData, err := PreprocessPixAIV1Image(imagePath, meta.ImageSize)
+	inputData, err := PreprocessPixAIV1Image(r, meta.ImageSize)
 	if err != nil {
-		return nil, fmt.Errorf("preprocess image %q: %w", imagePath, err)
+		return nil, fmt.Errorf("preprocess image: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err

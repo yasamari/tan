@@ -1,7 +1,6 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -79,7 +78,7 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 			require.NoError(t, imgRepo.UpsertImageVariant(ctx, &db.ImageVariant{
 				ID:      uuid.New(),
 				ImageID: id,
-				Kind:    spec.Kind,
+				Kind:    string(spec.Kind),
 			}))
 		}
 	}
@@ -92,7 +91,7 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 		require.NoError(t, imgRepo.UpsertImageVariant(ctx, &db.ImageVariant{
 			ID:      uuid.New(),
 			ImageID: allIDs[3],
-			Kind:    spec.Kind,
+			Kind:    string(spec.Kind),
 		}))
 	}
 
@@ -248,18 +247,17 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		imgID, err := uuid.NewV7()
 		require.NoError(t, err)
 		pngData := testutil.EncodePNG(t, 200, 100)
-		stored, err := store.SaveOriginal(imgID, bytes.NewReader(pngData), 10*1024*1024)
-		require.NoError(t, err)
+		stored := testutil.StoreOriginal(t, store, imgID, pngData)
 		require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 			ID:               imgID,
 			UserID:           userID,
 			OriginalFilename: fmt.Sprintf("bulk-%d.png", i),
-			StoragePath:      stored.RelativePath,
+			StoragePath:      stored.StoragePath,
 			MimeType:         stored.MimeType,
 			SizeBytes:        stored.SizeBytes,
 			SHA256:           stored.SHA256,
-			Width:            stored.Width,
-			Height:           stored.Height,
+			Width:            &stored.Width,
+			Height:           &stored.Height,
 			CreatedAt:        time.Now().UTC(),
 		}))
 		testImgIDs = append(testImgIDs, imgID)

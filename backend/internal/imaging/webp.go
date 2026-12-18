@@ -3,20 +3,17 @@ package imaging
 import (
 	"fmt"
 	"image"
-	"os"
+	"io"
 
 	"golang.org/x/image/webp"
 )
 
-// DecodeWebPFile decodes a WebP file into a standard Go image.Image without libvips.
-func DecodeWebPFile(filePath string) (image.Image, error) {
-	f, err := os.Open(filePath)
-	if err != nil {
-		return nil, fmt.Errorf("open webp %q: %w", filePath, err)
+// DecodeWebP decodes WebP data from r into a standard Go image.Image without libvips.
+func DecodeWebP(r io.Reader) (image.Image, error) {
+	if r == nil {
+		return nil, fmt.Errorf("%w: image reader is nil", ErrInvalidImage)
 	}
-	defer func() { _ = f.Close() }()
-
-	img, err := webp.Decode(f)
+	img, err := webp.Decode(r)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
 	}

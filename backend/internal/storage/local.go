@@ -1,9 +1,6 @@
 package storage
 
 import (
-	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -11,27 +8,20 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
-
-	"github.com/google/uuid"
-
-	"github.com/yasamari/tan/backend/internal/imaging"
 )
 
-var _ Store = (*LocalStorage)(nil)
+var (
+	_ Store      = (*LocalStorage)(nil)
+	_ StagedFile = (*localStagedFile)(nil)
+)
 
-// LocalStorage saves and deletes original uploaded image files under a configured base directory.
+// LocalStorage atomically stores blobs under a configured base directory.
 type LocalStorage struct {
-	baseDir   string
-	processor imaging.Processor
+	baseDir string
 }
 
-// NewLocalStorage initializes local file storage under baseDir using the default libvips processor.
+// NewLocalStorage initializes local blob storage under baseDir.
 func NewLocalStorage(baseDir string) (*LocalStorage, error) {
-	return NewLocalStorageWithProcessor(baseDir, nil)
-}
-
-// NewLocalStorageWithProcessor initializes local file storage under baseDir with the provided processor.
-func NewLocalStorageWithProcessor(baseDir string, processor imaging.Processor) (*LocalStorage, error) {
 	trimmed := strings.TrimSpace(baseDir)
 	if trimmed == "" {
 		return nil, errors.New("storage base directory must not be empty")
@@ -40,207 +30,123 @@ func NewLocalStorageWithProcessor(baseDir string, processor imaging.Processor) (
 	if err != nil {
 		return nil, fmt.Errorf("resolve storage dir: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(absDir, "originals", ".tmp"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(absDir, ".tmp"), 0o750); err != nil {
 		return nil, fmt.Errorf("create storage directory: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Join(absDir, "variants", ".tmp"), 0o750); err != nil {
-		return nil, fmt.Errorf("create variants directory: %w", err)
+	return &LocalStorage{baseDir: absDir}, nil
+}
+
+// Stage creates a temporary file that can be written to and later atomically committed under a key.
+func (s *LocalStorage) Stage() (StagedFile, error) {
+	tmpDir := filepath.Join(s.baseDir, ".tmp")
+	if err := os.MkdirAll(tmpDir, 0o750); err != nil {
+		return nil, fmt.Errorf("ensure staging dir: %w", err)
 	}
-	if processor == nil {
-		processor = imaging.NewVipsProcessor(nil)
+	f, err := os.CreateTemp(tmpDir, "stage-*")
+	if err != nil {
+		return nil, fmt.Errorf("create staged file: %w", err)
 	}
-	return &LocalStorage{
-		baseDir:   absDir,
-		processor: processor,
+	return &localStagedFile{
+		store: s,
+		file:  f,
+		path:  f.Name(),
 	}, nil
 }
 
-// BaseDir returns the resolved absolute storage base directory.
-func (s *LocalStorage) BaseDir() string {
-	return s.baseDir
+// localStagedFile is a temporary file being prepared before atomic commit under a storage key.
+type localStagedFile struct {
+	store *LocalStorage
+	file  *os.File
+	path  string
+	done  bool
 }
 
-// SaveOriginal sniffs the image type, enforces maxBytes, computes SHA-256 and dimensions,
-// and atomically writes the original file under originals/<aa>/<bb>/<id><ext>.
-func (s *LocalStorage) SaveOriginal(id uuid.UUID, r io.Reader, maxBytes int64) (*StoredFile, error) {
-	if maxBytes <= 0 {
-		return nil, errors.New("maxBytes must be positive")
+// Write implements io.Writer against the staged temporary file.
+func (f *localStagedFile) Write(p []byte) (int, error) {
+	if f == nil || f.done || f.file == nil {
+		return 0, errors.New("staged file is not writable")
 	}
-
-	head := make([]byte, 512)
-	n, err := io.ReadFull(r, head)
-	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
-		return nil, fmt.Errorf("read upload header: %w", err)
-	}
-	if n == 0 {
-		return nil, ErrEmptyFile
-	}
-	head = head[:n]
-
-	mimeType, ext, ok := imaging.DetectImage(head)
-	if !ok {
-		return nil, ErrUnsupportedMediaType
-	}
-	if int64(n) > maxBytes {
-		return nil, ErrFileTooLarge
-	}
-
-	tmpDir := filepath.Join(s.baseDir, "originals", ".tmp")
-	if err := os.MkdirAll(tmpDir, 0o750); err != nil {
-		return nil, fmt.Errorf("ensure temp dir: %w", err)
-	}
-
-	tmpFile, err := os.CreateTemp(tmpDir, "upload-*"+ext)
-	if err != nil {
-		return nil, fmt.Errorf("create temp file: %w", err)
-	}
-	tmpPath := tmpFile.Name()
-	cleanupTmp := true
-	defer func() {
-		if tmpFile != nil {
-			_ = tmpFile.Close()
-		}
-		if cleanupTmp {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-
-	hasher := sha256.New()
-	limited := io.LimitReader(io.MultiReader(bytes.NewReader(head), r), maxBytes+1)
-	written, err := io.Copy(io.MultiWriter(tmpFile, hasher), limited)
-	if err != nil {
-		return nil, fmt.Errorf("write upload data: %w", err)
-	}
-	if written > maxBytes {
-		return nil, ErrFileTooLarge
-	}
-
-	if err := tmpFile.Sync(); err != nil {
-		return nil, fmt.Errorf("sync temp file: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		tmpFile = nil
-		return nil, fmt.Errorf("close temp file: %w", err)
-	}
-	tmpFile = nil
-
-	meta, err := s.processor.InspectFile(tmpPath)
-	if err != nil {
-		return nil, err
-	}
-	width, height := meta.Width, meta.Height
-
-	sumHex := hex.EncodeToString(hasher.Sum(nil))
-	relPath := path.Join("originals", sumHex[0:2], sumHex[2:4], id.String()+ext)
-	absTarget, err := s.ResolvePath(relPath)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := os.MkdirAll(filepath.Dir(absTarget), 0o750); err != nil {
-		return nil, fmt.Errorf("create shard dir: %w", err)
-	}
-	if err := os.Rename(tmpPath, absTarget); err != nil {
-		return nil, fmt.Errorf("commit stored file: %w", err)
-	}
-	cleanupTmp = false
-
-	return &StoredFile{
-		RelativePath: relPath,
-		MimeType:     mimeType,
-		SizeBytes:    written,
-		SHA256:       sumHex,
-		Width:        &width,
-		Height:       &height,
-	}, nil
+	return f.file.Write(p)
 }
 
-// SaveVariant executes writeFn against a temporary file in variants/.tmp, measures its size,
-// and atomically commits it to variants/<kind>/<sha256[0:2]>/<sha256[2:4]>/<imageID><ext>.
-func (s *LocalStorage) SaveVariant(
-	kind, sha256Hex string,
-	imageID uuid.UUID,
-	ext string,
-	writeFn func(tmpPath string) error,
-) (relPath string, sizeBytes int64, err error) {
-	if !isSafeKind(kind) {
-		return "", 0, fmt.Errorf("invalid variant kind %q", kind)
+// Open opens a reader over the bytes written so far to the staged temporary file.
+func (f *localStagedFile) Open() (io.ReadCloser, error) {
+	if f == nil || f.done || f.path == "" {
+		return nil, errors.New("staged file is not readable")
 	}
-	if len(sha256Hex) < 4 {
-		return "", 0, errors.New("sha256 digest must be at least 4 characters")
-	}
-	if ext == "" || !strings.HasPrefix(ext, ".") || strings.ContainsAny(ext, `/\`) {
-		return "", 0, fmt.Errorf("invalid variant extension %q", ext)
-	}
-	if writeFn == nil {
-		return "", 0, errors.New("writeFn must not be nil")
-	}
-
-	tmpDir := filepath.Join(s.baseDir, "variants", ".tmp")
-	if err := os.MkdirAll(tmpDir, 0o750); err != nil {
-		return "", 0, fmt.Errorf("ensure variants temp dir: %w", err)
-	}
-
-	tmpFile, err := os.CreateTemp(tmpDir, kind+"-*"+ext)
+	file, err := os.Open(f.path)
 	if err != nil {
-		return "", 0, fmt.Errorf("create variant temp file: %w", err)
+		return nil, fmt.Errorf("open staged file: %w", err)
 	}
-	tmpPath := tmpFile.Name()
-	_ = tmpFile.Close()
+	return file, nil
+}
 
-	cleanupTmp := true
-	defer func() {
-		if cleanupTmp {
-			_ = os.Remove(tmpPath)
+// Commit validates, syncs, and atomically moves the staged file to key under the storage base directory.
+func (f *localStagedFile) Commit(key string) (int64, error) {
+	if f == nil || f.done {
+		return 0, errors.New("staged file already finalized")
+	}
+	absTarget, err := f.store.resolvePath(key)
+	if err != nil {
+		f.Discard()
+		return 0, err
+	}
+
+	f.done = true
+	if f.file != nil {
+		syncErr := f.file.Sync()
+		closeErr := f.file.Close()
+		f.file = nil
+		if syncErr != nil {
+			_ = os.Remove(f.path)
+			return 0, fmt.Errorf("sync staged file: %w", syncErr)
 		}
-	}()
-
-	if err := writeFn(tmpPath); err != nil {
-		return "", 0, err
+		if closeErr != nil {
+			_ = os.Remove(f.path)
+			return 0, fmt.Errorf("close staged file: %w", closeErr)
+		}
 	}
 
-	info, err := os.Stat(tmpPath)
+	info, err := os.Stat(f.path)
 	if err != nil {
-		return "", 0, fmt.Errorf("stat generated variant: %w", err)
+		_ = os.Remove(f.path)
+		return 0, fmt.Errorf("stat staged file: %w", err)
 	}
 	if info.Size() <= 0 {
-		return "", 0, errors.New("generated variant file is empty")
+		_ = os.Remove(f.path)
+		return 0, errors.New("staged file is empty")
 	}
 
-	relPath = path.Join("variants", kind, sha256Hex[0:2], sha256Hex[2:4], imageID.String()+ext)
-	absTarget, err := s.ResolvePath(relPath)
-	if err != nil {
-		return "", 0, err
-	}
 	if err := os.MkdirAll(filepath.Dir(absTarget), 0o750); err != nil {
-		return "", 0, fmt.Errorf("create variant shard dir: %w", err)
+		_ = os.Remove(f.path)
+		return 0, fmt.Errorf("create shard dir: %w", err)
 	}
-	if err := os.Rename(tmpPath, absTarget); err != nil {
-		return "", 0, fmt.Errorf("commit variant file: %w", err)
+	if err := os.Rename(f.path, absTarget); err != nil {
+		_ = os.Remove(f.path)
+		return 0, fmt.Errorf("commit stored file: %w", err)
 	}
-	cleanupTmp = false
-
-	return relPath, info.Size(), nil
+	return info.Size(), nil
 }
 
-func isSafeKind(kind string) bool {
-	if kind == "" {
-		return false
+// Discard closes and removes the staged temporary file if it has not been committed.
+func (f *localStagedFile) Discard() {
+	if f == nil || f.done {
+		return
 	}
-	for _, r := range kind {
-		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '_') {
-			return false
-		}
+	f.done = true
+	if f.file != nil {
+		_ = f.file.Close()
+		f.file = nil
 	}
-	return true
+	_ = os.Remove(f.path)
 }
 
-// ResolvePath safely resolves a stored slash-separated relative path inside baseDir.
-func (s *LocalStorage) ResolvePath(relativePath string) (string, error) {
-	if relativePath == "" || strings.HasPrefix(relativePath, "/") || filepath.IsAbs(relativePath) {
+// resolvePath safely resolves a stored slash-separated key inside baseDir.
+func (s *LocalStorage) resolvePath(key string) (string, error) {
+	if key == "" || strings.HasPrefix(key, "/") || filepath.IsAbs(key) {
 		return "", ErrInvalidStoragePath
 	}
-	cleaned := path.Clean(relativePath)
+	cleaned := path.Clean(key)
 	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
 		return "", ErrInvalidStoragePath
 	}
@@ -252,9 +158,25 @@ func (s *LocalStorage) ResolvePath(relativePath string) (string, error) {
 	return absTarget, nil
 }
 
-// Delete removes a stored file by its relative path, ignoring missing files.
-func (s *LocalStorage) Delete(relativePath string) error {
-	absTarget, err := s.ResolvePath(relativePath)
+// Open opens the stored blob identified by key for reading.
+func (s *LocalStorage) Open(key string) (io.ReadSeekCloser, error) {
+	absTarget, err := s.resolvePath(key)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(absTarget)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("%w: %s", ErrBlobNotFound, key)
+		}
+		return nil, fmt.Errorf("open stored blob %q: %w", key, err)
+	}
+	return file, nil
+}
+
+// Delete removes a stored blob by its key, ignoring missing files.
+func (s *LocalStorage) Delete(key string) error {
+	absTarget, err := s.resolvePath(key)
 	if err != nil {
 		return err
 	}

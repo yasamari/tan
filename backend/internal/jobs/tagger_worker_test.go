@@ -1,7 +1,6 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"io"
 	"log/slog"
@@ -22,13 +21,17 @@ import (
 )
 
 type fakeTagger struct {
-	result   *tagger.Result
-	err      error
-	lastPath string
+	result    *tagger.Result
+	err       error
+	lastImage []byte
 }
 
-func (f *fakeTagger) TagImage(_ context.Context, imagePath string) (*tagger.Result, error) {
-	f.lastPath = imagePath
+func (f *fakeTagger) TagImage(_ context.Context, r io.Reader) (*tagger.Result, error) {
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return nil, err
+	}
+	f.lastImage = data
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -60,19 +63,18 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 	require.NoError(t, err)
 	pngData := testutil.EncodePNG(t, 1200, 800)
 
-	stored, err := store.SaveOriginal(imageID, bytes.NewReader(pngData), 10*1024*1024)
-	require.NoError(t, err)
+	stored := testutil.StoreOriginal(t, store, imageID, pngData)
 
 	require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 		ID:               imageID,
 		UserID:           userID,
 		OriginalFilename: "art.png",
-		StoragePath:      stored.RelativePath,
+		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,
 		SizeBytes:        stored.SizeBytes,
 		SHA256:           stored.SHA256,
-		Width:            stored.Width,
-		Height:           stored.Height,
+		Width:            &stored.Width,
+		Height:           &stored.Height,
 		CreatedAt:        time.Now().UTC(),
 	}))
 
@@ -84,8 +86,11 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 
 	preview, err := imgRepo.GetImageVariant(ctx, imageID, db.VariantKindPreview)
 	require.NoError(t, err)
-	expectedPreviewPath, err := store.ResolvePath(preview.StoragePath)
+	previewReader, err := store.Open(preview.StoragePath)
 	require.NoError(t, err)
+	expectedPreview, err := io.ReadAll(previewReader)
+	require.NoError(t, err)
+	require.NoError(t, previewReader.Close())
 
 	fakeTaggerSvc := &fakeTagger{
 		result: &tagger.Result{
@@ -104,7 +109,7 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 		JobRow: &rivertype.JobRow{ID: 2},
 		Args:   TagImageArgs{ImageID: imageID},
 	}))
-	assert.Equal(t, expectedPreviewPath, fakeTaggerSvc.lastPath)
+	assert.Equal(t, expectedPreview, fakeTaggerSvc.lastImage)
 
 	// User manually deletes "solo" and manually adds "custom_manual_tag" (and promotes "1girl" or keeps it).
 	require.NoError(t, tagRepo.RemoveManualImageTag(ctx, imageID, "solo", db.TagCategoryGeneral))

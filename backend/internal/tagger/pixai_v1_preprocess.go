@@ -3,28 +3,28 @@ package tagger
 import (
 	"fmt"
 	"image"
+	"io"
 	"math"
-	"strings"
 
 	xdraw "golang.org/x/image/draw"
 
 	"github.com/yasamari/tan/backend/internal/imaging"
 )
 
-// PreprocessPixAIV1Image decodes imagePath into a standard Go image.Image, composites transparency onto white,
+// PreprocessPixAIV1Image decodes WebP data from r into a standard Go image.Image, composites transparency onto white,
 // preserves aspect ratio with bilinear resizing and zero-padding (black before normalization) to outputSize x outputSize,
 // and emits a CHW float32 tensor normalized with mean=0.5, std=0.5 matching PixAI Tagger v1.0.
-func PreprocessPixAIV1Image(imagePath string, outputSize int) ([]float32, error) {
-	if strings.TrimSpace(imagePath) == "" {
-		return nil, fmt.Errorf("image path must not be empty")
+func PreprocessPixAIV1Image(r io.Reader, outputSize int) ([]float32, error) {
+	if r == nil {
+		return nil, fmt.Errorf("image reader must not be nil")
 	}
 	if outputSize <= 0 {
 		return nil, fmt.Errorf("output size must be positive: %d", outputSize)
 	}
 
-	img, err := imaging.DecodeWebPFile(imagePath)
+	img, err := imaging.DecodeWebP(r)
 	if err != nil {
-		return nil, fmt.Errorf("decode image %q: %w", imagePath, err)
+		return nil, fmt.Errorf("decode image: %w", err)
 	}
 
 	bounds := img.Bounds()
@@ -33,9 +33,9 @@ func PreprocessPixAIV1Image(imagePath string, outputSize int) ([]float32, error)
 		return nil, fmt.Errorf("invalid image dimensions %dx%d", w, h)
 	}
 
-	r := math.Min(float64(outputSize)/float64(h), float64(outputSize)/float64(w))
-	newH := max(1, min(outputSize, int(float64(h)*r)))
-	newW := max(1, min(outputSize, int(float64(w)*r)))
+	scale := math.Min(float64(outputSize)/float64(h), float64(outputSize)/float64(w))
+	newH := max(1, min(outputSize, int(float64(h)*scale)))
+	newW := max(1, min(outputSize, int(float64(w)*scale)))
 	left := (outputSize - newW) / 2
 	top := (outputSize - newH) / 2
 

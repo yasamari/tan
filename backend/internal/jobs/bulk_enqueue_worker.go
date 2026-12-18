@@ -114,7 +114,7 @@ func (w *BulkEnqueueTaskWorker) Work(ctx context.Context, job *river.Job[BulkEnq
 		specs := imaging.DefaultVariantSpecs()
 		kinds := make([]string, 0, len(specs))
 		for _, spec := range specs {
-			kinds = append(kinds, spec.Kind)
+			kinds = append(kinds, string(spec.Kind))
 		}
 		if job.Args.Scope == RunScopeMissing {
 			fetch = func(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {

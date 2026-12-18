@@ -202,7 +202,7 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 
 		return &huma.StreamResponse{
 			Body: func(humaCtx huma.Context) {
-				defer func() { _ = opened.File.Close() }()
+				defer func() { _ = opened.Reader.Close() }()
 				req, w := humago.Unwrap(humaCtx)
 				w.Header().Set("Content-Type", opened.MimeType)
 				w.Header().Set("ETag", opened.ETag)
@@ -222,7 +222,7 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 				} else {
 					w.Header().Set("Content-Disposition", "inline")
 				}
-				http.ServeContent(w, req, opened.Filename, opened.ModTime, opened.File)
+				http.ServeContent(w, req, opened.Filename, opened.ModTime, opened.Reader)
 			},
 		}, nil
 	})

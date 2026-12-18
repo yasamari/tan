@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
+	"io"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/storage"
 )
 
 const VariantOriginal = "original"
@@ -46,9 +47,9 @@ type ImageDetail struct {
 	CanDelete        bool
 }
 
-// OpenedImageFile holds an open file handle and HTTP metadata for serving an original or derived image.
+// OpenedImageFile holds a seekable reader and HTTP metadata for serving an original or derived image.
 type OpenedImageFile struct {
-	File       *os.File
+	Reader     io.ReadSeekCloser
 	MimeType   string
 	Filename   string
 	ETag       string
@@ -139,65 +140,49 @@ func (s *Service) OpenImageFile(ctx context.Context, imageID uuid.UUID, variantK
 	isFallback := false
 	if variantKind != VariantOriginal {
 		variant, err := s.repo.GetImageVariant(ctx, imageID, variantKind)
-		if err == nil {
-			absPath, resolveErr := s.store.ResolvePath(variant.StoragePath)
-			if resolveErr == nil {
-				f, openErr := os.Open(absPath)
-				if openErr == nil {
-					info, statErr := f.Stat()
-					if statErr == nil && !info.IsDir() {
-						modTime := variant.UpdatedAt.UTC()
-						if modTime.IsZero() {
-							modTime = info.ModTime().UTC()
-						}
-						return &OpenedImageFile{
-							File:     f,
-							MimeType: variant.MimeType,
-							Filename: replaceExtension(img.OriginalFilename, ".webp"),
-							ETag:     fmt.Sprintf(`"%s-%s-%d"`, img.SHA256, variantKind, modTime.UnixNano()),
-							ModTime:  modTime,
-						}, nil
-					}
-					_ = f.Close()
+		switch {
+		case err == nil:
+			reader, openErr := s.store.Open(variant.StoragePath)
+			if openErr == nil {
+				modTime := variant.UpdatedAt.UTC()
+				if modTime.IsZero() {
+					modTime = img.CreatedAt.UTC()
 				}
+				return &OpenedImageFile{
+					Reader:   reader,
+					MimeType: variant.MimeType,
+					Filename: replaceExtension(img.OriginalFilename, ".webp"),
+					ETag:     fmt.Sprintf(`"%s-%s-%d"`, img.SHA256, variantKind, modTime.UnixNano()),
+					ModTime:  modTime,
+				}, nil
 			}
-		} else if !errors.Is(err, db.ErrNotFound) {
+			if !errors.Is(openErr, storage.ErrBlobNotFound) {
+				return nil, fmt.Errorf("open %s variant for %s: %w", variantKind, imageID, openErr)
+			}
+		case errors.Is(err, db.ErrNotFound):
+			// The variant has not been generated yet; fall back to the original.
+		default:
 			return nil, err
 		}
 		isFallback = true
 	}
 
-	absPath, err := s.store.ResolvePath(img.StoragePath)
+	reader, err := s.store.Open(img.StoragePath)
 	if err != nil {
-		return nil, err
-	}
-	f, err := os.Open(absPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, storage.ErrBlobNotFound) {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("open image file: %w", err)
 	}
-	info, err := f.Stat()
-	if err != nil || info.IsDir() {
-		_ = f.Close()
-		if err != nil {
-			return nil, fmt.Errorf("stat image file: %w", err)
-		}
-		return nil, ErrNotFound
-	}
 
 	modTime := img.CreatedAt.UTC()
-	if modTime.IsZero() {
-		modTime = info.ModTime().UTC()
-	}
 	etag := fmt.Sprintf(`"%s-original"`, img.SHA256)
 	if isFallback {
 		etag = fmt.Sprintf(`"%s-fallback-%s"`, img.SHA256, variantKind)
 	}
 
 	return &OpenedImageFile{
-		File:       f,
+		Reader:     reader,
 		MimeType:   img.MimeType,
 		Filename:   img.OriginalFilename,
 		ETag:       etag,

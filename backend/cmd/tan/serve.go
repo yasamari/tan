@@ -91,11 +91,10 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 
 	var storageBase string
 	if cfg.NeedsStorage() {
-		store, err := do.Invoke[storage.Store](injector)
-		if err != nil {
-			return fmt.Errorf("init local storage: %w", err)
+		if _, err := do.Invoke[storage.Store](injector); err != nil {
+			return fmt.Errorf("init storage: %w", err)
 		}
-		storageBase = store.BaseDir()
+		storageBase = cfg.StorageDir
 	}
 
 	if cfg.NeedsDB() {

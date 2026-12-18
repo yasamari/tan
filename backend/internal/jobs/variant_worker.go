@@ -110,87 +110,40 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		return fmt.Errorf("load image %s: %w", job.Args.ImageID, err)
 	}
 
-	srcPath, err := w.store.ResolvePath(img.StoragePath)
-	if err != nil {
-		return river.JobCancel(fmt.Errorf("invalid image storage path %q: %w", img.StoragePath, err))
-	}
-
 	specs := imaging.DefaultVariantSpecs()
 	hasPreview := false
-	var thumbPath string
-	var previewPath string
+	var thumbKey, previewKey string
 	for _, spec := range specs {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 
-		var meta *imaging.Metadata
-		relPath, sizeBytes, err := w.store.SaveVariant(spec.Kind, img.SHA256, img.ID, ".webp", func(tmpPath string) error {
-			var genErr error
-			meta, genErr = w.processor.GenerateWebPVariant(srcPath, tmpPath, spec)
-			return genErr
-		})
+		variant, err := w.generateVariant(img, spec)
 		if err != nil {
-			if errors.Is(err, imaging.ErrInvalidImage) {
-				return river.JobCancel(fmt.Errorf("generate %s variant for %s: %w", spec.Kind, img.ID, err))
-			}
-			return fmt.Errorf("generate %s variant for %s: %w", spec.Kind, img.ID, err)
-		}
-
-		variantID, err := uuid.NewV7()
-		if err != nil {
-			return fmt.Errorf("generate variant id: %w", err)
-		}
-
-		now := time.Now().UTC()
-		variant := &db.ImageVariant{
-			ID:          variantID,
-			ImageID:     img.ID,
-			Kind:        spec.Kind,
-			StoragePath: relPath,
-			MimeType:    "image/webp",
-			SizeBytes:   sizeBytes,
-			Width:       meta.Width,
-			Height:      meta.Height,
-			CreatedAt:   now,
-			UpdatedAt:   now,
+			return err
 		}
 		if err := w.repo.UpsertImageVariant(ctx, variant); err != nil {
 			return fmt.Errorf("upsert %s variant row for %s: %w", spec.Kind, img.ID, err)
 		}
-		if spec.Kind == db.VariantKindThumbnail {
-			resolved, resolveErr := w.store.ResolvePath(relPath)
-			if resolveErr != nil {
-				return fmt.Errorf("resolve thumbnail variant path %q: %w", relPath, resolveErr)
-			}
-			thumbPath = resolved
-		}
-		if spec.Kind == db.VariantKindPreview {
+		switch spec.Kind {
+		case imaging.VariantKindThumbnail:
+			thumbKey = variant.StoragePath
+		case imaging.VariantKindPreview:
 			hasPreview = true
-			if resolved, resolveErr := w.store.ResolvePath(relPath); resolveErr == nil {
-				previewPath = resolved
-			}
+			previewKey = variant.StoragePath
 		}
 	}
 
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	hashSourcePath := thumbPath
-	if hashSourcePath == "" {
-		hashSourcePath = previewPath
+	hashKey := thumbKey
+	if hashKey == "" {
+		hashKey = previewKey
 	}
-	if hashSourcePath != "" {
-		decoded, err := imaging.DecodeWebPFile(hashSourcePath)
-		if err != nil {
-			return fmt.Errorf("decode webp for thumbhash %s: %w", img.ID, err)
-		}
-		thumbHash := base64.StdEncoding.EncodeToString(thumbhash.EncodeImage(decoded))
-		if err := w.repo.UpdateImageThumbHash(ctx, img.ID, thumbHash); err != nil {
-			if errors.Is(err, db.ErrNotFound) {
-				return river.JobCancel(fmt.Errorf("image %s does not exist: %w", img.ID, err))
-			}
-			return fmt.Errorf("update thumbhash for %s: %w", img.ID, err)
+	if hashKey != "" {
+		if err := w.updateThumbHash(ctx, img.ID, hashKey); err != nil {
+			return err
 		}
 	}
 
@@ -207,6 +160,83 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 	}
 
 	w.logger.Info("generated image variants", "image_id", img.ID, "job_id", job.ID, "variants", len(specs))
+	return nil
+}
+
+func (w *GenerateImageVariantsWorker) generateVariant(
+	img *db.Image,
+	spec imaging.VariantSpec,
+) (*db.ImageVariant, error) {
+	key, err := imaging.VariantKey(spec.Kind, img.SHA256, img.ID)
+	if err != nil {
+		return nil, fmt.Errorf("build %s variant key for %s: %w", spec.Kind, img.ID, err)
+	}
+
+	src, err := w.store.Open(img.StoragePath)
+	if err != nil {
+		if errors.Is(err, storage.ErrInvalidStoragePath) {
+			return nil, river.JobCancel(fmt.Errorf("invalid image storage path %q: %w", img.StoragePath, err))
+		}
+		return nil, fmt.Errorf("open original %q for %s: %w", img.StoragePath, img.ID, err)
+	}
+	defer func() { _ = src.Close() }()
+
+	staged, err := w.store.Stage()
+	if err != nil {
+		return nil, fmt.Errorf("stage %s variant for %s: %w", spec.Kind, img.ID, err)
+	}
+	defer staged.Discard()
+
+	meta, err := w.processor.GenerateWebPVariant(src, staged, spec)
+	if err != nil {
+		if errors.Is(err, imaging.ErrInvalidImage) {
+			return nil, river.JobCancel(fmt.Errorf("generate %s variant for %s: %w", spec.Kind, img.ID, err))
+		}
+		return nil, fmt.Errorf("generate %s variant for %s: %w", spec.Kind, img.ID, err)
+	}
+
+	sizeBytes, err := staged.Commit(key)
+	if err != nil {
+		return nil, fmt.Errorf("commit %s variant for %s: %w", spec.Kind, img.ID, err)
+	}
+
+	variantID, err := uuid.NewV7()
+	if err != nil {
+		return nil, fmt.Errorf("generate variant id: %w", err)
+	}
+	now := time.Now().UTC()
+	return &db.ImageVariant{
+		ID:          variantID,
+		ImageID:     img.ID,
+		Kind:        string(spec.Kind),
+		StoragePath: key,
+		MimeType:    imaging.VariantMimeType,
+		SizeBytes:   sizeBytes,
+		Width:       meta.Width,
+		Height:      meta.Height,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}, nil
+}
+
+func (w *GenerateImageVariantsWorker) updateThumbHash(ctx context.Context, imageID uuid.UUID, key string) error {
+	r, err := w.store.Open(key)
+	if err != nil {
+		return fmt.Errorf("open %s for thumbhash %s: %w", key, imageID, err)
+	}
+	defer func() { _ = r.Close() }()
+
+	decoded, err := imaging.DecodeWebP(r)
+	if err != nil {
+		return fmt.Errorf("decode webp for thumbhash %s: %w", imageID, err)
+	}
+	thumbHash := base64.StdEncoding.EncodeToString(thumbhash.EncodeImage(decoded))
+	if err := w.repo.UpdateImageThumbHash(ctx, imageID, thumbHash); err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return river.JobCancel(fmt.Errorf("image %s does not exist: %w", imageID, err))
+		}
+		return fmt.Errorf("update thumbhash for %s: %w", imageID, err)
+	}
 	return nil
 }
 

@@ -1,6 +1,7 @@
 package tagger
 
 import (
+	"bytes"
 	"image"
 	"image/color"
 	"image/png"
@@ -126,7 +127,9 @@ func TestPreprocessImage_AlphaWhiteLetterboxBlackAndCHWOrder(t *testing.T) {
 	webpPath := filepath.Join(dir, "preview.webp")
 	testutil.ConvertToLosslessWebP(t, pngPath, webpPath)
 
-	tensor, err := PreprocessPixAIV1Image(webpPath, outputSize)
+	webpData, err := os.ReadFile(webpPath)
+	require.NoError(t, err)
+	tensor, err := PreprocessPixAIV1Image(bytes.NewReader(webpData), outputSize)
 	require.NoError(t, err)
 
 	planeSize := outputSize * outputSize

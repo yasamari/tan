@@ -1,12 +1,10 @@
 package api_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -19,6 +17,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/api"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
@@ -51,29 +50,25 @@ func seedTestImage(
 	id, err := uuid.NewV7()
 	require.NoError(t, err)
 
-	stored, err := store.SaveOriginal(id, bytes.NewReader(pngBytes), 1024*1024)
-	require.NoError(t, err)
+	stored := testutil.StoreOriginal(t, store, id, pngBytes)
 
 	img := &db.Image{
 		ID:               id,
 		UserID:           userID,
 		OriginalFilename: filename,
-		StoragePath:      stored.RelativePath,
+		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,
 		SizeBytes:        stored.SizeBytes,
 		SHA256:           stored.SHA256,
-		Width:            stored.Width,
-		Height:           stored.Height,
+		Width:            &stored.Width,
+		Height:           &stored.Height,
 		CreatedAt:        createdAt.UTC(),
 	}
 	require.NoError(t, harness.ImageRepo.CreateImage(ctx, img))
 
 	if withThumbnail {
 		require.NoError(t, harness.ImageRepo.UpdateImageThumbHash(ctx, img.ID, "1QcSHQRnh493V4dIh4eXh1h4kJ"))
-		relPath, sizeBytes, err := store.SaveVariant(db.VariantKindThumbnail, img.SHA256, img.ID, ".webp", func(tmpPath string) error {
-			return os.WriteFile(tmpPath, []byte("WEBP-THUMB-BYTES"), 0o640)
-		})
-		require.NoError(t, err)
+		relPath, sizeBytes := testutil.StoreVariant(t, store, imaging.VariantKindThumbnail, img.SHA256, img.ID, []byte("WEBP-THUMB-BYTES"))
 		vid, err := uuid.NewV7()
 		require.NoError(t, err)
 		require.NoError(t, harness.ImageRepo.UpsertImageVariant(ctx, &db.ImageVariant{
@@ -364,14 +359,13 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	forbidDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+adminImg.ID.String(), nil, userCookie)
 	assert.Equal(t, http.StatusForbidden, forbidDel.Code)
 
-	// Owner can delete userImg (204) and file disappears from disk
-	userDiskPath, err := store.ResolvePath(userImg.StoragePath)
+	// Owner can delete userImg (204) and file disappears from storage
+	userReader, err := store.Open(userImg.StoragePath)
 	require.NoError(t, err)
-	_, err = os.Stat(userDiskPath)
-	require.NoError(t, err)
+	require.NoError(t, userReader.Close())
 
 	okDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, userCookie)
 	assert.Equal(t, http.StatusNoContent, okDel.Code)
-	_, err = os.Stat(userDiskPath)
-	assert.ErrorIs(t, err, os.ErrNotExist)
+	_, err = store.Open(userImg.StoragePath)
+	assert.ErrorIs(t, err, storage.ErrBlobNotFound)
 }

@@ -3,35 +3,24 @@ package storage
 import (
 	"errors"
 	"io"
-
-	"github.com/google/uuid"
-
-	"github.com/yasamari/tan/backend/internal/imaging"
 )
 
 var (
-	ErrEmptyFile            = errors.New("uploaded file is empty")
-	ErrFileTooLarge         = errors.New("uploaded file exceeds maximum allowed size")
-	ErrUnsupportedMediaType = errors.New("unsupported image media type")
-	ErrInvalidImage         = imaging.ErrInvalidImage
-	ErrInvalidStoragePath   = errors.New("invalid storage path")
+	ErrInvalidStoragePath = errors.New("invalid storage path")
+	ErrBlobNotFound       = errors.New("stored blob not found")
 )
 
-// StoredFile describes an original image saved to local storage.
-type StoredFile struct {
-	RelativePath string
-	MimeType     string
-	SizeBytes    int64
-	SHA256       string
-	Width        *int
-	Height       *int
+// Store abstracts atomic persistence, reading, and deletion of blobs addressed by slash-separated keys.
+type Store interface {
+	Stage() (StagedFile, error)
+	Open(key string) (io.ReadSeekCloser, error)
+	Delete(key string) error
 }
 
-// Store abstracts persistence of original and derived image files.
-type Store interface {
-	BaseDir() string
-	SaveOriginal(id uuid.UUID, r io.Reader, maxBytes int64) (*StoredFile, error)
-	SaveVariant(kind, sha256Hex string, imageID uuid.UUID, ext string, writeFn func(tmpPath string) error) (relPath string, sizeBytes int64, err error)
-	ResolvePath(relativePath string) (string, error)
-	Delete(relativePath string) error
+// StagedFile is a blob being assembled before it is published atomically under a storage key.
+type StagedFile interface {
+	io.Writer
+	Open() (io.ReadCloser, error)
+	Commit(key string) (int64, error)
+	Discard()
 }

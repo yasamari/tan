@@ -108,12 +108,16 @@ func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs])
 		return fmt.Errorf("load preview variant for %s: %w", img.ID, err)
 	}
 
-	previewPath, err := w.store.ResolvePath(preview.StoragePath)
+	previewReader, err := w.store.Open(preview.StoragePath)
 	if err != nil {
-		return river.JobCancel(fmt.Errorf("invalid preview storage path %q: %w", preview.StoragePath, err))
+		if errors.Is(err, storage.ErrInvalidStoragePath) {
+			return river.JobCancel(fmt.Errorf("invalid preview storage path %q: %w", preview.StoragePath, err))
+		}
+		return fmt.Errorf("open preview variant for %s: %w", img.ID, err)
 	}
+	defer func() { _ = previewReader.Close() }()
 
-	res, err := w.tagger.TagImage(ctx, previewPath)
+	res, err := w.tagger.TagImage(ctx, previewReader)
 	if err != nil {
 		return fmt.Errorf("tag preview image %s: %w", img.ID, err)
 	}

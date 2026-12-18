@@ -13,7 +13,6 @@ import (
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/media"
-	"github.com/yasamari/tan/backend/internal/storage"
 )
 
 // ImageResponse represents metadata for an uploaded original image.
@@ -207,22 +206,22 @@ func toImageTagResponses(tags []db.ImageTagWithDetails) []ImageTagResponse {
 
 func mapMediaError(logger *slog.Logger, err error) error {
 	switch {
-	case errors.Is(err, storage.ErrEmptyFile):
+	case errors.Is(err, media.ErrEmptyFile):
 		return huma.Error422UnprocessableEntity(
 			"Uploaded file is empty",
 			&huma.ErrorDetail{Location: "body.file", Message: "Uploaded file is empty"},
 		)
-	case errors.Is(err, storage.ErrUnsupportedMediaType):
+	case errors.Is(err, media.ErrUnsupportedMediaType):
 		return huma.NewError(
 			http.StatusUnsupportedMediaType,
 			"Unsupported image format (supported: PNG, JPEG, WebP, GIF, AVIF, BMP)",
 		)
-	case errors.Is(err, storage.ErrInvalidImage):
+	case errors.Is(err, media.ErrInvalidImage):
 		return huma.Error422UnprocessableEntity(
 			"Invalid or corrupted image file",
 			&huma.ErrorDetail{Location: "body.file", Message: "Uploaded file could not be decoded as a valid image"},
 		)
-	case errors.Is(err, storage.ErrFileTooLarge):
+	case errors.Is(err, media.ErrFileTooLarge):
 		return huma.NewError(
 			http.StatusRequestEntityTooLarge,
 			"Uploaded file exceeds maximum allowed size",

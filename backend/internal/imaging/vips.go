@@ -1,8 +1,10 @@
 package imaging
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -26,7 +28,7 @@ type Metadata struct {
 
 // VariantSpec defines target bounding dimensions and WebP quality for a derived image variant.
 type VariantSpec struct {
-	Kind      string
+	Kind      VariantKind
 	MaxWidth  int
 	MaxHeight int
 	Quality   int
@@ -34,8 +36,8 @@ type VariantSpec struct {
 
 // Processor abstracts uploaded image metadata extraction and WebP derivative generation.
 type Processor interface {
-	InspectFile(filePath string) (*Metadata, error)
-	GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, error)
+	Inspect(r io.Reader) (*Metadata, error)
+	GenerateWebPVariant(r io.Reader, w io.Writer, spec VariantSpec) (*Metadata, error)
 }
 
 // VipsProcessor implements Processor using libvips.
@@ -49,27 +51,27 @@ func NewVipsProcessor(logger *slog.Logger) *VipsProcessor {
 	return &VipsProcessor{}
 }
 
-// InspectFile opens an image file with libvips and extracts its display-oriented dimensions.
-func (p *VipsProcessor) InspectFile(filePath string) (*Metadata, error) {
-	return InspectFile(filePath)
+// Inspect opens an image from r with libvips and extracts its display-oriented dimensions.
+func (p *VipsProcessor) Inspect(r io.Reader) (*Metadata, error) {
+	return Inspect(r)
 }
 
-// GenerateWebPVariant resizes srcPath down to fit within spec.MaxWidth x spec.MaxHeight and writes WebP to dstPath.
-func (p *VipsProcessor) GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, error) {
-	return GenerateWebPVariant(srcPath, dstPath, spec)
+// GenerateWebPVariant resizes the image from r down to fit within spec.MaxWidth x spec.MaxHeight and writes WebP to w.
+func (p *VipsProcessor) GenerateWebPVariant(r io.Reader, w io.Writer, spec VariantSpec) (*Metadata, error) {
+	return GenerateWebPVariant(r, w, spec)
 }
 
 // DefaultVariantSpecs returns the standard thumbnail and preview variant specifications.
 func DefaultVariantSpecs() []VariantSpec {
 	return []VariantSpec{
 		{
-			Kind:      "thumbnail",
+			Kind:      VariantKindThumbnail,
 			MaxWidth:  400,
 			MaxHeight: 400,
 			Quality:   80,
 		},
 		{
-			Kind:      "preview",
+			Kind:      VariantKindPreview,
 			MaxWidth:  1600,
 			MaxHeight: 1600,
 			Quality:   85,
@@ -105,15 +107,42 @@ func Shutdown() {
 	}
 }
 
-// InspectFile opens an image file with libvips and extracts its display-oriented dimensions.
-func InspectFile(filePath string) (*Metadata, error) {
-	img, err := vips.NewImageFromFile(filePath, &vips.LoadOptions{
+// seekableReadCloser keeps io.Seeker available to libvips without taking ownership of the reader.
+type seekableReadCloser struct {
+	io.ReadSeeker
+}
+
+func (seekableReadCloser) Close() error {
+	return nil
+}
+
+// newVipsSource wraps r so libvips can stream it without closing the caller's reader.
+func newVipsSource(r io.Reader) *vips.Source {
+	if rs, ok := r.(io.ReadSeeker); ok {
+		return vips.NewSource(seekableReadCloser{ReadSeeker: rs})
+	}
+	return vips.NewSource(io.NopCloser(r))
+}
+
+// Inspect opens an image from r with libvips and extracts its display-oriented dimensions.
+func Inspect(r io.Reader) (*Metadata, error) {
+	if r == nil {
+		return nil, fmt.Errorf("%w: image reader is nil", ErrInvalidImage)
+	}
+	src := newVipsSource(r)
+	defer src.Close()
+
+	img, err := vips.NewImageFromSource(src, &vips.LoadOptions{
 		FailOn: vips.FailOnError,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidImage, err)
 	}
 	defer img.Close()
+
+	if err := src.Err(); err != nil {
+		return nil, fmt.Errorf("%w: read image: %w", ErrInvalidImage, err)
+	}
 
 	w, h := img.Width(), img.Height()
 	if w <= 0 || h <= 0 {
@@ -131,18 +160,27 @@ func InspectFile(filePath string) (*Metadata, error) {
 	}, nil
 }
 
-// GenerateWebPVariant resizes srcPath down to fit within spec.MaxWidth x spec.MaxHeight
-// (never upscaling, preserving aspect ratio and EXIF orientation) and writes a WebP file to dstPath.
-func GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, error) {
+// GenerateWebPVariant resizes the image from r down to fit within spec.MaxWidth x spec.MaxHeight
+// (never upscaling, preserving aspect ratio and EXIF orientation) and writes WebP data to w.
+func GenerateWebPVariant(r io.Reader, w io.Writer, spec VariantSpec) (*Metadata, error) {
 	if spec.MaxWidth <= 0 || spec.MaxHeight <= 0 {
 		return nil, fmt.Errorf("invalid variant dimensions %dx%d", spec.MaxWidth, spec.MaxHeight)
+	}
+	if r == nil {
+		return nil, fmt.Errorf("%w: image reader is nil", ErrInvalidImage)
+	}
+	if w == nil {
+		return nil, errors.New("variant writer must not be nil")
 	}
 	quality := spec.Quality
 	if quality <= 0 || quality > 100 {
 		quality = 80
 	}
 
-	img, err := vips.NewThumbnail(srcPath, spec.MaxWidth, &vips.ThumbnailOptions{
+	src := newVipsSource(r)
+	defer src.Close()
+
+	img, err := vips.NewThumbnailSource(src, spec.MaxWidth, &vips.ThumbnailSourceOptions{
 		Height: spec.MaxHeight,
 		Size:   vips.SizeDown,
 		Crop:   vips.InterestingNone,
@@ -153,24 +191,31 @@ func GenerateWebPVariant(srcPath, dstPath string, spec VariantSpec) (*Metadata, 
 	}
 	defer img.Close()
 
-	w, h := img.Width(), img.Height()
-	if w <= 0 || h <= 0 {
-		return nil, fmt.Errorf("%w: invalid variant dimensions %dx%d", ErrInvalidImage, w, h)
+	width, height := img.Width(), img.Height()
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("%w: invalid variant dimensions %dx%d", ErrInvalidImage, width, height)
 	}
 
 	effort := 4
 	keep := vips.KeepIcc
-	if err := img.Webpsave(dstPath, &vips.WebpsaveOptions{
+	data, err := img.WebpsaveBuffer(&vips.WebpsaveBufferOptions{
 		Q:              &quality,
 		Effort:         &effort,
 		SmartSubsample: true,
 		Keep:           &keep,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, fmt.Errorf("encode webp variant: %w", err)
+	}
+	if err := src.Err(); err != nil {
+		return nil, fmt.Errorf("%w: read image: %w", ErrInvalidImage, err)
+	}
+	if _, err := io.Copy(w, bytes.NewReader(data)); err != nil {
+		return nil, fmt.Errorf("write webp variant: %w", err)
 	}
 
 	return &Metadata{
-		Width:  w,
-		Height: h,
+		Width:  width,
+		Height: height,
 	}, nil
 }

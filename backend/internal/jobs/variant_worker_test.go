@@ -1,13 +1,10 @@
 package jobs
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -52,19 +49,18 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 	require.NoError(t, err)
 	pngData := testutil.EncodePNG(t, 2000, 1000)
 
-	stored, err := store.SaveOriginal(imageID, bytes.NewReader(pngData), 10*1024*1024)
-	require.NoError(t, err)
+	stored := testutil.StoreOriginal(t, store, imageID, pngData)
 
 	require.NoError(t, repo.CreateImage(ctx, &db.Image{
 		ID:               imageID,
 		UserID:           userID,
 		OriginalFilename: "poster.png",
-		StoragePath:      stored.RelativePath,
+		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,
 		SizeBytes:        stored.SizeBytes,
 		SHA256:           stored.SHA256,
-		Width:            stored.Width,
-		Height:           stored.Height,
+		Width:            &stored.Width,
+		Height:           &stored.Height,
 		CreatedAt:        time.Now().UTC(),
 	}))
 
@@ -95,11 +91,14 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 		byKind[v.Kind] = v
 		assert.Equal(t, "image/webp", v.MimeType)
 
-		absPath, err := store.ResolvePath(v.StoragePath)
+		reader, err := store.Open(v.StoragePath)
 		require.NoError(t, err)
-		_, err = os.Stat(absPath)
+		data, err := io.ReadAll(reader)
 		require.NoError(t, err)
-		assert.Equal(t, ".webp", filepath.Ext(absPath))
+		require.NoError(t, reader.Close())
+		mime, _, ok := imaging.DetectImage(data)
+		assert.True(t, ok)
+		assert.Equal(t, "image/webp", mime)
 	}
 
 	thumb := byKind[db.VariantKindThumbnail]
