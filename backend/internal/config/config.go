@@ -76,8 +76,9 @@ type TaggerConfig struct {
 	ExecutionProvider  string   `envconfig:"TAN_TAGGER_EXECUTION_PROVIDER" default:"auto"`
 	CUDADeviceID       int      `envconfig:"TAN_TAGGER_CUDA_DEVICE_ID" default:"0"`
 	OpenVINODeviceType string   `envconfig:"TAN_TAGGER_OPENVINO_DEVICE_TYPE" default:"AUTO"`
-	IntraOpThreads     int      `envconfig:"TAN_TAGGER_INTRA_OP_THREADS" default:"0"`
-	InterOpThreads     int      `envconfig:"TAN_TAGGER_INTER_OP_THREADS" default:"0"`
+	IntraOpThreads     int           `envconfig:"TAN_TAGGER_INTRA_OP_THREADS" default:"0"`
+	InterOpThreads     int           `envconfig:"TAN_TAGGER_INTER_OP_THREADS" default:"0"`
+	IdleTimeout        time.Duration `envconfig:"TAN_TAGGER_IDLE_TIMEOUT" default:"5m"`
 	ThresholdGeneral   *float64 `envconfig:"TAN_TAGGER_THRESHOLD_GENERAL"`
 	ThresholdCharacter *float64 `envconfig:"TAN_TAGGER_THRESHOLD_CHARACTER"`
 	ThresholdCopyright *float64 `envconfig:"TAN_TAGGER_THRESHOLD_COPYRIGHT"`
@@ -258,6 +259,9 @@ func (c Config) Validate() error {
 		}
 		if c.Tagger.InterOpThreads < 0 {
 			return errors.New("TAN_TAGGER_INTER_OP_THREADS must be non-negative")
+		}
+		if c.Tagger.IdleTimeout < 0 {
+			return errors.New("TAN_TAGGER_IDLE_TIMEOUT must be non-negative")
 		}
 		for name, val := range map[string]*float64{
 			"TAN_TAGGER_THRESHOLD_GENERAL":   c.Tagger.ThresholdGeneral,

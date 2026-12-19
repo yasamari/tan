@@ -233,6 +233,12 @@ in
         description = "ONNX Runtime inter-op thread count (0 uses ONNX Runtime default).";
       };
 
+      idleTimeout = lib.mkOption {
+        type = lib.types.str;
+        default = "5m";
+        description = "Duration of inactivity after which the ONNX Runtime session is unloaded to free VRAM (Go time.ParseDuration format; 0 disables unloading).";
+      };
+
       thresholds = {
         general = lib.mkOption {
           type = lib.types.nullOr lib.types.float;
@@ -418,6 +424,7 @@ in
           TAN_TAGGER_OPENVINO_DEVICE_TYPE = cfg.tagger.openvinoDeviceType;
           TAN_TAGGER_INTRA_OP_THREADS = toString cfg.tagger.intraOpThreads;
           TAN_TAGGER_INTER_OP_THREADS = toString cfg.tagger.interOpThreads;
+          TAN_TAGGER_IDLE_TIMEOUT = cfg.tagger.idleTimeout;
         }
         // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.modelDir != null) {
           TAN_TAGGER_MODEL_DIR = cfg.tagger.modelDir;
