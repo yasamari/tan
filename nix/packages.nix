@@ -1,7 +1,12 @@
 { ... }:
 {
   perSystem =
-    { pkgs, lib, self', ... }:
+    {
+      pkgs,
+      lib,
+      self',
+      ...
+    }:
     let
       version = "0.1.0";
 
@@ -16,7 +21,7 @@
         inherit version;
         src = ../backend;
         subPackages = [ "cmd/tan" ];
-        vendorHash = "sha256-vX97K1Pchmgcn4pAyVn67e4vKMEFt6VP5R2PEzvlD+k=";
+        vendorHash = "sha256-5EcKIP9qrUOJaY1n7CBPec+oasIMGzYaLYlu4Ev2wYI=";
 
         nativeBuildInputs = [ pkgs.pkg-config ];
         buildInputs = [ pkgs.vips ];
@@ -93,7 +98,12 @@
     in
     {
       packages = {
-        inherit tan-backend tan-frontend tan vchord;
+        inherit
+          tan-backend
+          tan-frontend
+          tan
+          vchord
+          ;
         default = tan;
       };
 
