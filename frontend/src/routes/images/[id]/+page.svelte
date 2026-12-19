@@ -529,6 +529,7 @@
 						<SimilarArtworksSection
 							imageId={detail.id}
 							detailHasEmbedding={detail.has_embedding}
+							eager={pendingScrollRestore?.imageId === detail.id}
 							onLoaded={(loadedId) => {
 								similarLoadedId = loadedId;
 							}}
@@ -592,6 +593,7 @@
 				<SimilarArtworksSection
 					imageId={detail.id}
 					detailHasEmbedding={detail.has_embedding}
+					eager={pendingScrollRestore?.imageId === detail.id}
 					onLoaded={(loadedId) => {
 						similarLoadedId = loadedId;
 					}}

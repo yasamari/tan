@@ -12,10 +12,12 @@
 	let {
 		imageId,
 		detailHasEmbedding,
+		eager = false,
 		onLoaded,
 	}: {
 		imageId: string;
 		detailHasEmbedding: boolean;
+		eager?: boolean;
 		onLoaded?: (imageId: string) => void;
 	} = $props();
 
@@ -24,6 +26,34 @@
 	let loading = $state(true);
 	let errorMessage = $state('');
 	let requestSeq = 0;
+	let sectionElement = $state<HTMLElement | undefined>(undefined);
+	let shouldLoad = $state(false);
+	let trackedImageId = '';
+
+	$effect(() => {
+		const id = imageId;
+		if (id === trackedImageId) return;
+		trackedImageId = id;
+		shouldLoad = false;
+	});
+
+	$effect(() => {
+		if (shouldLoad) return;
+		if (eager || typeof IntersectionObserver === 'undefined') {
+			shouldLoad = true;
+			return;
+		}
+		const target = sectionElement;
+		if (!target) return;
+		const observer = new IntersectionObserver((entries) => {
+			if (entries.some((entry) => entry.isIntersecting)) {
+				shouldLoad = true;
+				observer.disconnect();
+			}
+		});
+		observer.observe(target);
+		return () => observer.disconnect();
+	});
 
 	let similarNavContext = $derived<LibraryNavContext>({
 		imageIds: items.map((item) => item.id),
@@ -34,6 +64,7 @@
 	$effect(() => {
 		const id = imageId;
 		const expectedEmbedding = detailHasEmbedding;
+		if (!shouldLoad) return;
 		const seq = ++requestSeq;
 		const cached = libraryEvents.getSimilarCache(id);
 		if (cached) {
@@ -76,46 +107,52 @@
 	});
 </script>
 
-<section class="similar-section" aria-labelledby="similar-heading">
+<section
+	bind:this={sectionElement}
+	class="similar-section"
+	aria-labelledby="similar-heading"
+>
 	<div class="similar-header">
 		<Icon>auto_awesome</Icon>
 		<h2 id="similar-heading">類似する作品</h2>
 	</div>
 
-	{#if loading}
-		<div class="similar-loading">
-			<LoadingIndicator aria-label="類似作品を検索中" />
-		</div>
-	{:else if errorMessage}
-		<p class="similar-muted">{errorMessage}</p>
-	{:else if !hasEmbedding}
-		<Card variant="filled" class="similar-status-card">
-			<div class="similar-status-inner">
-				<Icon>hourglass_top</Icon>
-				<p>
-					この作品の視覚特徴ベクトルはまだ生成されていません（タグ付けジョブ完了後に類似作品が表示されます）。
-				</p>
+	{#if shouldLoad}
+		{#if loading}
+			<div class="similar-loading">
+				<LoadingIndicator aria-label="類似作品を検索中" />
 			</div>
-		</Card>
-	{:else if items.length === 0}
-		<Card variant="filled" class="similar-status-card">
-			<div class="similar-status-inner">
-				<Icon>image_search</Icon>
-				<p>比較対象の類似作品がまだありません。</p>
-			</div>
-		</Card>
-	{:else}
-		<div class="similar-masonry">
-			{#each items as item (item.id)}
-				<div class="similar-item">
-					<ImageCard
-						{item}
-						similarity={item.similarity}
-						navContext={similarNavContext}
-					/>
+		{:else if errorMessage}
+			<p class="similar-muted">{errorMessage}</p>
+		{:else if !hasEmbedding}
+			<Card variant="filled" class="similar-status-card">
+				<div class="similar-status-inner">
+					<Icon>hourglass_top</Icon>
+					<p>
+						この作品の視覚特徴ベクトルはまだ生成されていません（タグ付けジョブ完了後に類似作品が表示されます）。
+					</p>
 				</div>
-			{/each}
-		</div>
+			</Card>
+		{:else if items.length === 0}
+			<Card variant="filled" class="similar-status-card">
+				<div class="similar-status-inner">
+					<Icon>image_search</Icon>
+					<p>比較対象の類似作品がまだありません。</p>
+				</div>
+			</Card>
+		{:else}
+			<div class="similar-masonry">
+				{#each items as item (item.id)}
+					<div class="similar-item">
+						<ImageCard
+							{item}
+							similarity={item.similarity}
+							navContext={similarNavContext}
+						/>
+					</div>
+				{/each}
+			</div>
+		{/if}
 	{/if}
 </section>
 
