@@ -186,6 +186,12 @@ in
         description = "Hugging Face revision (branch, tag, or commit hash) for the tagger model.";
       };
 
+      modelFile = lib.mkOption {
+        type = lib.types.str;
+        default = "model.onnx";
+        description = "ONNX model filename inside the Hugging Face repository or local model directory.";
+      };
+
       modelDir = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -406,6 +412,7 @@ in
           TAN_ONNXRUNTIME_LIB_PATH = onnxruntimeLibPath;
           TAN_TAGGER_MODEL_ID = cfg.tagger.modelId;
           TAN_TAGGER_MODEL_REVISION = cfg.tagger.modelRevision;
+          TAN_TAGGER_MODEL_FILE = cfg.tagger.modelFile;
           TAN_TAGGER_EXECUTION_PROVIDER = cfg.tagger.executionProvider;
           TAN_TAGGER_CUDA_DEVICE_ID = toString cfg.tagger.cudaDeviceId;
           TAN_TAGGER_OPENVINO_DEVICE_TYPE = cfg.tagger.openvinoDeviceType;

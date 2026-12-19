@@ -316,7 +316,12 @@ func (t *PixAIV1Tagger) resolveModelFiles(ctx context.Context) (configPath, prep
 		}
 	}
 
-	paths, err := repo.DownloadFilesCtx(ctx, pixaiV1FileConfig, pixaiV1FilePreprocessor, pixaiV1FileONNX)
+	modelFile := strings.TrimSpace(t.cfg.ModelFile)
+	if modelFile == "" {
+		modelFile = pixaiV1FileONNX
+	}
+
+	paths, err := repo.DownloadFilesCtx(ctx, pixaiV1FileConfig, pixaiV1FilePreprocessor, modelFile)
 	if err != nil {
 		return "", "", "", err
 	}

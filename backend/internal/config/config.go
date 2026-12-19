@@ -68,6 +68,7 @@ type AuthConfig struct {
 type TaggerConfig struct {
 	ModelID            string   `envconfig:"TAN_TAGGER_MODEL_ID" default:"yasamari/pixai-tagger-v1.0-onnx"`
 	ModelRevision      string   `envconfig:"TAN_TAGGER_MODEL_REVISION" default:"main"`
+	ModelFile          string   `envconfig:"TAN_TAGGER_MODEL_FILE" default:"model.onnx"`
 	ModelDir           string   `envconfig:"TAN_TAGGER_MODEL_DIR"`
 	ModelCacheDir      string   `envconfig:"TAN_MODEL_CACHE_DIR" default:"./.data/models"`
 	HFToken            string   `envconfig:"TAN_HF_TOKEN"`
@@ -175,6 +176,7 @@ func (c *Config) normalize() {
 
 	c.Tagger.ModelID = strings.TrimSpace(c.Tagger.ModelID)
 	c.Tagger.ModelRevision = strings.TrimSpace(c.Tagger.ModelRevision)
+	c.Tagger.ModelFile = strings.TrimSpace(c.Tagger.ModelFile)
 	c.Tagger.ModelDir = strings.TrimSpace(c.Tagger.ModelDir)
 	c.Tagger.ModelCacheDir = strings.TrimSpace(c.Tagger.ModelCacheDir)
 	c.Tagger.HFToken = strings.TrimSpace(c.Tagger.HFToken)
