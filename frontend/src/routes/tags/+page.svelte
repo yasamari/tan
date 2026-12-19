@@ -557,10 +557,7 @@
 	}
 
 	:global(.tags-app-bar .np-app-bar-row) {
-		width: 100%;
-		max-width: 1120px;
 		min-height: 3.5rem;
-		margin-inline: auto;
 		padding-inline: 1.5rem;
 	}
 
