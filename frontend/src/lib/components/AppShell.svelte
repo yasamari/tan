@@ -12,6 +12,7 @@
 	import { Icon } from 'noph-ui/icons';
 	import { type Snippet, untrack } from 'svelte';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
+	import { selectionMode } from '#lib/ui/selection-mode.svelte.ts';
 	import { page } from '$app/state';
 
 	interface NavItem {
@@ -252,18 +253,20 @@
 </div>
 
 {#if showBottomBar}
-	<div class="shell-bottom-fab">
-		<Fab
-			label="アップロード"
-			onclick={() => {
-				uploadDialogOpen = true;
-			}}
-		>
-			{#snippet icon()}
-				<Icon>upload</Icon>
-			{/snippet}
-		</Fab>
-	</div>
+	{#if !selectionMode.active}
+		<div class="shell-bottom-fab">
+			<Fab
+				label="アップロード"
+				onclick={() => {
+					uploadDialogOpen = true;
+				}}
+			>
+				{#snippet icon()}
+					<Icon>upload</Icon>
+				{/snippet}
+			</Fab>
+		</div>
+	{/if}
 
 	<div class="shell-bottom-bar">
 		<NavigationBar aria-label="プライマリナビゲーション">

@@ -2,14 +2,14 @@
 	import {
 		AppBar,
 		Button,
-		ButtonGroup,
 		ChipSet,
 		Dialog,
 		FilterChip,
 		IconButton,
 		LoadingIndicator,
+		Menu,
+		MenuItem,
 		Select,
-		TextField,
 		Toolbar,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
@@ -25,7 +25,7 @@
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
-	import TagCard from '#lib/components/tags/TagCard.svelte';
+	import TagList from '#lib/components/tags/TagList.svelte';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
@@ -36,12 +36,18 @@
 		TAG_CATEGORY_ORDER,
 		type TagCategory,
 	} from '#lib/tags/tag-meta.ts';
+	import { selectionMode } from '#lib/ui/selection-mode.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 
 	const PAGE_SIZE = 48;
 	const VALID_SORTS = new Set<ListTagsSort>(['count', 'name', 'recent']);
+	const SORT_LABELS: Record<ListTagsSort, string> = {
+		count: '多い順',
+		name: '名前順',
+		recent: '最近',
+	};
 
 	function parseUrl(searchParams: Pick<URLSearchParams, 'get'>): {
 		q: string;
@@ -74,9 +80,12 @@
 	let hasMore = $state(false);
 	let loading = $state(true);
 	let loadingMore = $state(false);
+	let resetting = $state(false);
 	let errorMessage = $state('');
 
 	let selectedTagNames = $state<string[]>([]);
+	let sortMenuAnchor = $state<HTMLElement | undefined>(undefined);
+	let sortMenuOpen = $state(false);
 
 	let editDialogOpen = $state(false);
 	let editingTag = $state<TagSummaryResponse | null>(null);
@@ -99,6 +108,14 @@
 	);
 
 	let selectedSet = $derived(new Set(selectedTagNames));
+
+	// The mobile upload FAB gives the floating selection toolbar the bottom edge.
+	$effect(() => {
+		selectionMode.active = selectedTagNames.length > 0;
+		return () => {
+			selectionMode.active = false;
+		};
+	});
 
 	function buildTagsUrl(): string {
 		const params = new URLSearchParams();
@@ -145,11 +162,13 @@
 	});
 
 	async function loadTags(reset: boolean) {
+		if (!reset && (loadingMore || resetting)) return;
 		const seq = ++activeSeq;
 		errorMessage = '';
 		if (reset) {
 			loading = items.length === 0;
 			loadingMore = false;
+			resetting = true;
 		} else {
 			loadingMore = true;
 		}
@@ -187,6 +206,7 @@
 			if (seq === activeSeq) {
 				loading = false;
 				loadingMore = false;
+				resetting = false;
 			}
 		}
 	}
@@ -211,6 +231,7 @@
 	}
 
 	function handleSortChange(nextSort: ListTagsSort) {
+		sortMenuOpen = false;
 		if (sort === nextSort) return;
 		sort = nextSort;
 		syncUrlAndLoad();
@@ -268,76 +289,91 @@
 </script>
 
 <div class="tags-page">
-	<AppBar
-		variant="small"
-		headline="タグ"
-		subtitle={`${totalCount.toLocaleString()} 件のタグ`}
-		headlineLevel={1}
-	/>
+	<AppBar variant="small" class="tags-app-bar">
+		{#snippet leading()}
+			<div class="tags-heading">
+				<h1 class="tags-title">タグ</h1>
+				<span class="tags-total">{totalCount.toLocaleString()}件</span>
+			</div>
+		{/snippet}
+	</AppBar>
 
 	<div
 		class={['tags-body', selectedTagNames.length > 0 && 'has-selection-bar']}
 	>
 		<div class="tags-controls">
 			<div class="tags-search-row">
-				<TextField
-					variant="outlined"
-					label="タグを検索"
-					placeholder="例: hatsune miku, 1girl"
-					bind:value={searchQuery}
-					class="tags-search-field"
-				>
-					{#snippet start()}
+				<search class="tags-search-bar">
+					<span class="tags-search-leading" aria-hidden="true">
 						<Icon>search</Icon>
-					{/snippet}
-					{#snippet end()}
-						{#if searchQuery}
-							<IconButton
-								type="button"
-								aria-label="検索をクリア"
-								onclick={() => {
-									searchQuery = '';
-									committedQuery = '';
-									syncUrlAndLoad();
-								}}
-							>
-								<Icon>close</Icon>
-							</IconButton>
-						{/if}
-					{/snippet}
-				</TextField>
-
-				<div class="tags-sort-row">
-					<ButtonGroup
-						variant="connected"
-						selection="single"
-						required
-						size="xs"
-						value={sort}
-						aria-label="タグの並び替え"
+					</span>
+					<input
+						class="tags-search-input"
+						type="text"
+						placeholder="例: hatsune miku, 1girl"
+						aria-label="タグを検索"
+						autocomplete="off"
+						spellcheck="false"
+						bind:value={searchQuery}
 					>
-						<Button
-							variant="tonal"
-							value="count"
-							onclick={() => handleSortChange('count')}
+					{#if searchQuery}
+						<IconButton
+							type="button"
+							aria-label="検索をクリア"
+							onclick={() => {
+								searchQuery = '';
+								committedQuery = '';
+								syncUrlAndLoad();
+							}}
 						>
-							多い順
-						</Button>
+							<Icon>close</Icon>
+						</IconButton>
+					{/if}
+				</search>
+
+				<div class="tags-filter-row">
+					<div class="sort-menu-wrap">
 						<Button
+							bind:element={sortMenuAnchor}
 							variant="tonal"
-							value="name"
-							onclick={() => handleSortChange('name')}
+							size="xs"
+							type="button"
+							aria-haspopup="menu"
+							aria-expanded={sortMenuOpen}
+							onclick={() => {
+								sortMenuOpen = !sortMenuOpen;
+							}}
 						>
-							名前順
+							{#snippet start()}
+								<Icon>sort</Icon>
+							{/snippet}
+							{SORT_LABELS[sort]}
+							{#snippet end()}
+								<Icon>arrow_drop_down</Icon>
+							{/snippet}
 						</Button>
-						<Button
-							variant="tonal"
-							value="recent"
-							onclick={() => handleSortChange('recent')}
+						<Menu
+							anchor={sortMenuAnchor}
+							bind:open={sortMenuOpen}
+							aria-label="並び替え"
 						>
-							最近
-						</Button>
-					</ButtonGroup>
+							{#each Object.entries(SORT_LABELS) as [value, label] (value)}
+								<MenuItem
+									role="menuitemradio"
+									selected={sort === value}
+									aria-checked={sort === value}
+									onclick={() => handleSortChange(value as ListTagsSort)}
+								>
+									{#snippet start()}
+										{#if sort === value}
+											<Icon>check</Icon>
+										{/if}
+									{/snippet}
+									{label}
+								</MenuItem>
+							{/each}
+						</Menu>
+					</div>
 
 					<FilterChip
 						label="未使用を含む"
@@ -352,7 +388,7 @@
 				</div>
 			</div>
 
-			<ChipSet aria-label="カテゴリフィルター">
+			<ChipSet class="tags-category-chips" aria-label="カテゴリフィルター">
 				<FilterChip
 					value="all"
 					label={`すべて (${allCategoryTotal})`}
@@ -420,29 +456,19 @@
 				{/snippet}
 			</EmptyState>
 		{:else}
-			<div class="tags-grid">
-				{#each items as tag (tag.id)}
-					<TagCard
-						{tag}
-						selected={selectedSet.has(tag.name)}
-						onToggleSelect={toggleTagSelection}
-						onEditCategory={openEditCategoryDialog}
-					/>
-				{/each}
-			</div>
+			<TagList
+				{items}
+				{selectedSet}
+				hasMore={hasMore && !resetting}
+				{loadingMore}
+				onLoadMore={() => void loadTags(false)}
+				onToggleSelect={toggleTagSelection}
+				onEditCategory={openEditCategoryDialog}
+			/>
 
-			{#if hasMore}
+			{#if loadingMore}
 				<div class="tags-load-more">
-					<Button
-						variant="tonal"
-						type="button"
-						loading={loadingMore}
-						loadingAriaLabel="読み込み中"
-						disabled={loadingMore}
-						onclick={() => void loadTags(false)}
-					>
-						さらに読み込む
-					</Button>
+					<LoadingIndicator aria-label="さらに読み込み中" />
 				</div>
 			{/if}
 		{/if}
@@ -453,30 +479,28 @@
 			<Toolbar
 				variant="floating"
 				placement="bottom"
-				color="vibrant"
-				aria-label="複数タグ検索アクション"
+				aria-label="選択したタグの操作"
 			>
-				<span class="selection-count">
-					{selectedTagNames.length} 件のタグを選択中
-				</span>
 				<IconButton
 					type="button"
-					aria-label="選択をクリア"
-					title="選択をクリア"
+					aria-label="選択を解除"
+					title="選択を解除"
 					onclick={() => {
 						selectedTagNames = [];
 					}}
 				>
 					<Icon>close</Icon>
 				</IconButton>
+				<span class="selection-count">{selectedTagNames.length}件選択中</span>
 				<Button
 					variant="filled"
+					shape="round"
 					href={buildLibrarySearchUrl({ tags: selectedTagNames })}
 				>
 					{#snippet start()}
 						<Icon>search</Icon>
 					{/snippet}
-					選択したタグで検索
+					検索
 				</Button>
 			</Toolbar>
 		</div>
@@ -532,18 +556,58 @@
 		min-height: 100%;
 	}
 
+	:global(.tags-app-bar .np-app-bar-row) {
+		width: 100%;
+		max-width: 1120px;
+		min-height: 3.5rem;
+		margin-inline: auto;
+		padding-inline: 1.5rem;
+	}
+
+	.tags-heading {
+		display: flex;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
+	}
+
+	.tags-title {
+		margin: 0;
+		font-size: 1.375rem;
+		line-height: 1.75rem;
+		font-weight: 400;
+		color: var(--np-color-on-surface);
+		white-space: nowrap;
+	}
+
+	.tags-total {
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		font-weight: 500;
+		color: var(--np-color-on-surface-variant);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
 	.tags-body {
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
+		gap: 1rem;
+		width: 100%;
+		max-width: 1120px;
+		margin-inline: auto;
 		padding: 0.75rem 1.5rem 2.5rem;
 	}
 
 	.tags-body.has-selection-bar {
-		padding-bottom: 6.5rem;
+		padding-bottom: 7rem;
 	}
 
 	@media (width < 600px) {
+		:global(.tags-app-bar .np-app-bar-row) {
+			padding-inline: 0.75rem;
+		}
+
 		.tags-body {
 			padding: 0.5rem 0.75rem 2rem;
 		}
@@ -552,27 +616,104 @@
 	.tags-controls {
 		display: flex;
 		flex-direction: column;
-		gap: 0.875rem;
+		gap: 0.5rem;
 	}
 
 	.tags-search-row {
 		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
+		flex-direction: column;
+		gap: 0.5rem;
 	}
 
-	.tags-search-row :global(.tags-search-field) {
-		flex: 1 1 18rem;
-		max-width: 28rem;
-	}
-
-	.tags-sort-row {
+	.tags-search-bar {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.625rem;
+		gap: 0.25rem;
+		height: 3.5rem;
+		padding-inline: 0.5rem 0.25rem;
+		border: none;
+		border-radius: var(--np-shape-corner-full);
+		background-color: var(--np-color-surface-container-high);
+		color: var(--np-color-on-surface-variant);
+		transition: background-color var(--np-motion-expressive-fast-effects);
+	}
+
+	.tags-search-bar:focus-within {
+		outline: 3px solid var(--np-color-secondary);
+		outline-offset: 2px;
+	}
+
+	.tags-search-leading {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		flex: none;
+		width: 3rem;
+		height: 3rem;
+	}
+
+	.tags-search-input {
+		flex: 1;
+		min-width: 0;
+		height: 100%;
+		padding: 0;
+		border: none;
+		outline: none;
+		background: transparent;
+		font: inherit;
+		font-size: 0.9375rem;
+		line-height: 1.5rem;
+		color: var(--np-color-on-surface);
+	}
+
+	.tags-search-input::placeholder {
+		color: var(--np-color-on-surface-variant);
+		opacity: 1;
+	}
+
+	.tags-filter-row {
+		display: flex;
+		align-items: center;
+		flex-wrap: nowrap;
+		gap: 0.5rem;
+	}
+
+	.sort-menu-wrap {
+		position: relative;
+		flex: none;
+	}
+
+	@media (min-width: 600px) {
+		.tags-search-row {
+			flex-direction: row;
+			align-items: center;
+			gap: 0.75rem;
+		}
+
+		.tags-search-bar {
+			flex: 1 1 auto;
+			max-width: 32rem;
+		}
+
+		.tags-filter-row {
+			margin-inline-start: auto;
+		}
+	}
+
+	:global(.tags-category-chips) {
+		overflow-x: auto;
+		overflow-y: hidden;
+		scrollbar-width: none;
+		-webkit-overflow-scrolling: touch;
+	}
+
+	:global(.tags-category-chips)::-webkit-scrollbar {
+		display: none;
+	}
+
+	:global(.tags-category-chips .np-chip-set) {
+		flex-wrap: nowrap;
+		width: max-content;
 	}
 
 	.tags-loading {
@@ -593,12 +734,6 @@
 
 	.tags-error p {
 		margin: 0;
-	}
-
-	.tags-grid {
-		display: grid;
-		grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-		gap: 1rem;
 	}
 
 	.tags-load-more {
@@ -626,15 +761,17 @@
 
 	.selection-toolbar-anchor > :global(.np-toolbar) {
 		position: static;
+		max-width: calc(100vw - 2rem);
 		pointer-events: auto;
-		padding-inline: 1rem 0.625rem;
-		gap: 0.625rem;
+		gap: 0.5rem;
+		padding: 0.375rem 0.5rem 0.375rem 0.75rem;
 	}
 
 	.selection-count {
 		font-size: 0.875rem;
 		font-weight: 500;
 		white-space: nowrap;
+		padding-inline: 0.25rem;
 	}
 
 	.edit-dialog-body {
