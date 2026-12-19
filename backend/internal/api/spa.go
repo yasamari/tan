@@ -28,8 +28,14 @@ func newSPAHandler(staticDir string) http.Handler {
 		if rel != "" {
 			candidate := filepath.Join(cleanRoot, filepath.FromSlash(rel))
 			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-				if strings.HasPrefix(cleaned, "/_app/immutable/") {
+				switch {
+				case strings.HasPrefix(cleaned, "/_app/immutable/"):
 					w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+				case cleaned == "/service-worker.js":
+					w.Header().Set("Cache-Control", "no-cache")
+				case cleaned == "/manifest.webmanifest":
+					w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+					w.Header().Set("Cache-Control", "no-cache")
 				}
 				http.ServeFile(w, r, candidate)
 				return

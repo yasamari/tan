@@ -17,6 +17,8 @@ import (
 func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	staticDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>tan</title>"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "manifest.webmanifest"), []byte(`{"name":"tan"}`), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "service-worker.js"), []byte("// sw"), 0o644))
 	require.NoError(t, os.MkdirAll(filepath.Join(staticDir, "_app", "immutable"), 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "_app", "immutable", "app.js"), []byte("console.log('tan')"), 0o644))
 
@@ -53,6 +55,16 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	assetRec := doJSON(t, h, http.MethodGet, "/_app/immutable/app.js", nil)
 	assert.Equal(t, http.StatusOK, assetRec.Code)
 	assert.Contains(t, assetRec.Header().Get("Cache-Control"), "immutable")
+
+	// PWA assets disable stale caching and set manifest MIME type
+	manifestRec := doJSON(t, h, http.MethodGet, "/manifest.webmanifest", nil)
+	assert.Equal(t, http.StatusOK, manifestRec.Code)
+	assert.Contains(t, manifestRec.Header().Get("Content-Type"), "application/manifest+json")
+	assert.Equal(t, "no-cache", manifestRec.Header().Get("Cache-Control"))
+
+	swRec := doJSON(t, h, http.MethodGet, "/service-worker.js", nil)
+	assert.Equal(t, http.StatusOK, swRec.Code)
+	assert.Equal(t, "no-cache", swRec.Header().Get("Cache-Control"))
 
 	// Unknown /api/* route returns 404 JSON instead of SPA HTML
 	api404 := doJSON(t, h, http.MethodGet, "/api/v1/does-not-exist", nil)
