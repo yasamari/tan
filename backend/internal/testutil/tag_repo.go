@@ -183,42 +183,6 @@ func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, 
 	return nil
 }
 
-func (m *MemoryTagRepo) RemoveManualImageTag(_ context.Context, imageID uuid.UUID, name, category string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return fmt.Errorf("tag name must not be empty")
-	}
-	if category != "" && !db.IsValidTagCategory(category) {
-		return fmt.Errorf("invalid tag category %q", category)
-	}
-	if m.imageRepo != nil {
-		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
-			return err
-		}
-	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.Err != nil {
-		return m.Err
-	}
-	tag := m.upsertTagLocked(name, category)
-	perImage := m.imageTags[imageID]
-	if perImage == nil {
-		perImage = make(map[int64]db.ImageTag)
-		m.imageTags[imageID] = perImage
-	}
-	now := time.Now().UTC()
-	perImage[tag.ID] = db.ImageTag{
-		ImageID:   imageID,
-		TagID:     tag.ID,
-		Source:    db.TagSourceManualRemoved,
-		CreatedAt: now,
-		UpdatedAt: now,
-	}
-	return nil
-}
-
 func (m *MemoryTagRepo) RemoveManualImageTagByID(_ context.Context, imageID uuid.UUID, tagID int64) error {
 	if m.imageRepo != nil {
 		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {

@@ -35,23 +35,16 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		tagger.Package,
 		jobs.Package,
 		do.Bind[*db.Handle, api.Pinger](),
-		do.Bind[*jobs.Manager, media.VariantJobEnqueuer](),
+		do.Bind[*jobs.JobEnqueuer, media.VariantJobEnqueuer](),
 		auth.Package,
 		media.Package,
 		do.Bind[*auth.Service, api.AuthService](),
-		do.Bind[*media.Service, api.MediaService](),
+		do.Bind[*media.ImageService, api.ImageService](),
+		do.Bind[*media.LibraryService, api.LibraryService](),
+		do.Bind[*media.TagService, api.TagService](),
+		do.Bind[*jobs.AdminService, jobs.AdminJobService](),
 		api.Package,
 	)
-}
-
-// NewOpenAPIContainer creates a DI container configured to generate the OpenAPI schema without DB or storage.
-func NewOpenAPIContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
-	injector := NewContainer(cfg, logger)
-	do.OverrideValue[api.AuthService](injector, nil)
-	do.OverrideValue[api.Pinger](injector, nil)
-	do.OverrideValue[api.MediaService](injector, nil)
-	do.OverrideValue[jobs.AdminService](injector, nil)
-	return injector
 }
 
 // Shutdown gracefully stops all instantiated services in reverse dependency order within timeout.

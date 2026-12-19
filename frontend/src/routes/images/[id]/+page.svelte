@@ -446,18 +446,16 @@
 				>
 					<Icon>download</Icon>
 				</IconButton>
-				{#if detail.can_delete}
-					<IconButton
-						type="button"
-						aria-label="作品を削除"
-						title="作品を削除"
-						onclick={() => {
-							deleteDialogOpen = true;
-						}}
-					>
-						<Icon>delete</Icon>
-					</IconButton>
-				{/if}
+				<IconButton
+					type="button"
+					aria-label="作品を削除"
+					title="作品を削除"
+					onclick={() => {
+						deleteDialogOpen = true;
+					}}
+				>
+					<Icon>delete</Icon>
+				</IconButton>
 			{/if}
 		{/snippet}
 	</AppBar>

@@ -8,7 +8,7 @@ import (
 
 	"github.com/danielgtaylor/huma/v2"
 
-	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/media"
 )
 
 type ListTagsInput struct {
@@ -66,10 +66,7 @@ type UpdateTagOutput struct {
 	Body TagResponse
 }
 
-func registerTagRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Logger) {
-	if logger == nil {
-		logger = slog.Default()
-	}
+func registerTagRoutes(group *huma.Group, tagSvc TagService, logger *slog.Logger) {
 
 	huma.Register(group, huma.Operation{
 		OperationID: "listTags",
@@ -79,11 +76,8 @@ func registerTagRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Lo
 		Description: "Lists tags with search, category filtering, active usage counts, category breakdown, and optional sample image IDs.",
 		Tags:        []string{"Tags"},
 	}, func(ctx context.Context, input *ListTagsInput) (*ListTagsOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 
-		res, err := mediaSvc.ListTags(ctx, db.TagListFilter{
+		res, err := tagSvc.ListTags(ctx, media.TagListFilter{
 			Query:          input.Query,
 			Names:          input.Names,
 			Category:       input.Category,
@@ -138,11 +132,8 @@ func registerTagRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Lo
 		Description: "Changes the category of a canonical tag.",
 		Tags:        []string{"Tags"},
 	}, func(ctx context.Context, input *UpdateTagInput) (*UpdateTagOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 
-		updated, err := mediaSvc.UpdateTagCategory(ctx, input.ID, input.Body.Category)
+		updated, err := tagSvc.UpdateTagCategory(ctx, input.ID, input.Body.Category)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}

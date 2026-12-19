@@ -14,8 +14,6 @@ var Package = do.Package(
 	do.Lazy(provideHandle),
 	do.Lazy(provideTransactor),
 	do.Bind[*BunTransactor, Transactor](),
-	do.Lazy(provideAuthRepository),
-	do.Bind[*BunAuthRepository, AuthRepository](),
 	do.Lazy(provideImageRepository),
 	do.Bind[*BunImageRepository, ImageRepository](),
 	do.Lazy(provideTagRepository),
@@ -34,11 +32,6 @@ func provideHandle(i do.Injector) (*Handle, error) {
 func provideTransactor(i do.Injector) (*BunTransactor, error) {
 	h := do.MustInvoke[*Handle](i)
 	return NewTransactor(h.Bun), nil
-}
-
-func provideAuthRepository(i do.Injector) (*BunAuthRepository, error) {
-	h := do.MustInvoke[*Handle](i)
-	return NewAuthRepository(h.Bun), nil
 }
 
 func provideImageRepository(i do.Injector) (*BunImageRepository, error) {

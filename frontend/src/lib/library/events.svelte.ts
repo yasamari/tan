@@ -16,7 +16,6 @@ export interface LibraryViewCache {
 	search: string;
 	items: ImageSummaryResponse[];
 	nextCursor: string | undefined;
-	totalCount: number;
 	density: LibraryDensity;
 	scrollY: number;
 	containerWidth?: number;

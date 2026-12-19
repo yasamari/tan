@@ -254,13 +254,12 @@ func (f *fakeAdminJobService) DeleteFailedJob(_ context.Context, id int64) error
 	return nil
 }
 
-func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
+func TestAPI_AdminJobsEndpoints(t *testing.T) {
 	fakeJobs := newFakeAdminJobService()
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{EnableAPI: true},
 	}, func(inj do.Injector) {
-		do.OverrideValue[jobs.AdminService](inj, fakeJobs)
+		do.OverrideValue[jobs.AdminJobService](inj, fakeJobs)
 	})
 	h := harness.Router.Handler
 
@@ -268,44 +267,10 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 	rec := doJSON(t, h, http.MethodGet, "/api/v1/admin/jobs/overview", nil)
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 
-	// First user becomes admin
-	adminReg := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", map[string]string{
-		"username": "first_admin",
-		"password": "super-secret-password",
-	})
-	require.Equal(t, http.StatusCreated, adminReg.Code)
-	adminCookie := findCookie(adminReg.Result().Cookies(), "tan_session")
-	require.NotNil(t, adminCookie)
+	cookie := loginTestUser(t, h)
 
-	// Second user becomes regular user
-	userReg := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", map[string]string{
-		"username": "normal_user",
-		"password": "super-secret-password",
-	})
-	require.Equal(t, http.StatusCreated, userReg.Code)
-	userCookie := findCookie(userReg.Result().Cookies(), "tan_session")
-	require.NotNil(t, userCookie)
-
-	// Regular user receives 403 Forbidden on admin endpoints
-	for _, tc := range []struct {
-		method string
-		path   string
-		body   any
-	}{
-		{http.MethodGet, "/api/v1/admin/jobs/overview", nil},
-		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/run", map[string]string{"scope": "missing"}},
-		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_tagging/run", map[string]string{"scope": "missing"}},
-		{http.MethodPost, "/api/v1/admin/jobs/tasks/vector_index_maintenance/run", map[string]string{"scope": "all"}},
-		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/pause", nil},
-		{http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/cancel-waiting", nil},
-		{http.MethodDelete, "/api/v1/admin/jobs/tasks/image_variants/failed", nil},
-	} {
-		rec := doJSON(t, h, tc.method, tc.path, tc.body, userCookie)
-		require.Equal(t, http.StatusForbidden, rec.Code, "%s %s", tc.method, tc.path)
-	}
-
-	// Admin can inspect overview including vector_index status
-	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/jobs/overview", nil, adminCookie)
+	// Overview includes vector_index status
+	rec = doJSON(t, h, http.MethodGet, "/api/v1/admin/jobs/overview", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
 	var overviewBody struct {
@@ -336,7 +301,7 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 	assert.Equal(t, jobs.FailedJobTargetKindImage, byFailedID[10])
 	assert.Equal(t, jobs.FailedJobTargetKindIndexForce, byFailedID[12])
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/unknown/run", map[string]string{"scope": "missing"}, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/unknown/run", map[string]string{"scope": "missing"}, cookie)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
 	for _, runCase := range []struct {
@@ -347,7 +312,7 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 		{"/api/v1/admin/jobs/tasks/image_tagging/run", "all"},
 		{"/api/v1/admin/jobs/tasks/vector_index_maintenance/run", "all"},
 	} {
-		rec = doJSON(t, h, http.MethodPost, runCase.path, map[string]string{"scope": runCase.scope}, adminCookie)
+		rec = doJSON(t, h, http.MethodPost, runCase.path, map[string]string{"scope": runCase.scope}, cookie)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 		var runRes struct {
 			Queued bool `json:"queued"`
@@ -356,27 +321,27 @@ func TestAPI_AdminRBACAndJobsEndpoints(t *testing.T) {
 		assert.True(t, runRes.Queued)
 	}
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/pause", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/pause", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/resume", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/resume", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/cancel-waiting", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/cancel-waiting", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	rec = doJSON(t, h, http.MethodDelete, "/api/v1/admin/jobs/failed/11", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodDelete, "/api/v1/admin/jobs/failed/11", nil, cookie)
 	require.Equal(t, http.StatusConflict, rec.Code)
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/failed/10/retry", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/failed/10/retry", nil, cookie)
 	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/failed/999/retry", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/failed/999/retry", nil, cookie)
 	require.Equal(t, http.StatusNotFound, rec.Code)
 
-	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/retry-failed", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodPost, "/api/v1/admin/jobs/tasks/image_variants/retry-failed", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 
-	rec = doJSON(t, h, http.MethodDelete, "/api/v1/admin/jobs/tasks/image_variants/failed", nil, adminCookie)
+	rec = doJSON(t, h, http.MethodDelete, "/api/v1/admin/jobs/tasks/image_variants/failed", nil, cookie)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }

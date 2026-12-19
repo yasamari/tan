@@ -53,14 +53,14 @@ func releaseORTEnvironment() error {
 func createORTSession(
 	modelPath string,
 	inputNames, outputNames []string,
-	cfg config.Config,
+	cfg config.TaggerConfig,
 	logger *slog.Logger,
 ) (*ort.DynamicAdvancedSession, string, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	mode := strings.ToLower(strings.TrimSpace(cfg.TaggerExecutionProvider))
+	mode := strings.ToLower(strings.TrimSpace(cfg.ExecutionProvider))
 	if mode == "" {
 		mode = config.ExecutionProviderAuto
 	}
@@ -96,7 +96,7 @@ func createORTSession(
 func tryCreateORTSessionForProvider(
 	modelPath string,
 	inputNames, outputNames []string,
-	cfg config.Config,
+	cfg config.TaggerConfig,
 	provider string,
 ) (*ort.DynamicAdvancedSession, error) {
 	opts, err := ort.NewSessionOptions()
@@ -105,13 +105,13 @@ func tryCreateORTSessionForProvider(
 	}
 	defer func() { _ = opts.Destroy() }()
 
-	if cfg.TaggerIntraOpThreads > 0 {
-		if err := opts.SetIntraOpNumThreads(cfg.TaggerIntraOpThreads); err != nil {
+	if cfg.IntraOpThreads > 0 {
+		if err := opts.SetIntraOpNumThreads(cfg.IntraOpThreads); err != nil {
 			return nil, fmt.Errorf("set intra-op threads: %w", err)
 		}
 	}
-	if cfg.TaggerInterOpThreads > 0 {
-		if err := opts.SetInterOpNumThreads(cfg.TaggerInterOpThreads); err != nil {
+	if cfg.InterOpThreads > 0 {
+		if err := opts.SetInterOpNumThreads(cfg.InterOpThreads); err != nil {
 			return nil, fmt.Errorf("set inter-op threads: %w", err)
 		}
 	}
@@ -125,7 +125,7 @@ func tryCreateORTSessionForProvider(
 		defer func() { _ = cudaOpts.Destroy() }()
 
 		if err := cudaOpts.Update(map[string]string{
-			"device_id": strconv.Itoa(cfg.TaggerCUDADeviceID),
+			"device_id": strconv.Itoa(cfg.CUDADeviceID),
 		}); err != nil {
 			return nil, fmt.Errorf("configure cuda provider options: %w", err)
 		}
@@ -135,7 +135,7 @@ func tryCreateORTSessionForProvider(
 
 	case config.ExecutionProviderOpenVINO:
 		ovOpts := map[string]string{}
-		if deviceType := strings.TrimSpace(cfg.TaggerOpenVINODeviceType); deviceType != "" {
+		if deviceType := strings.TrimSpace(cfg.OpenVINODeviceType); deviceType != "" {
 			ovOpts["device_type"] = deviceType
 		}
 		if cacheRoot := strings.TrimSpace(cfg.ModelCacheDir); cacheRoot != "" {

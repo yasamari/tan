@@ -20,10 +20,11 @@ import (
 func TestAPI_UploadImage(t *testing.T) {
 	const maxBytes = 1024
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		StorageDir:        t.TempDir(),
-		MaxUploadBytes:    maxBytes,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{EnableAPI: true},
+		Storage: config.StorageConfig{
+			Dir:            t.TempDir(),
+			MaxUploadBytes: maxBytes,
+		},
 	})
 	h := harness.Router.Handler
 	store, err := do.Invoke[storage.Store](harness.Injector)
@@ -35,14 +36,8 @@ func TestAPI_UploadImage(t *testing.T) {
 	unauthRec := doMultipartUpload(t, h, "sample.png", pngBytes)
 	require.Equal(t, http.StatusUnauthorized, unauthRec.Code)
 
-	// Register and capture session cookie
-	regRec := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", map[string]string{
-		"username": "uploader",
-		"password": "super-secret-password",
-	})
-	require.Equal(t, http.StatusCreated, regRec.Code, regRec.Body.String())
-	cookie := findCookie(regRec.Result().Cookies(), "tan_session")
-	require.NotNil(t, cookie)
+	// Log in and capture session cookie
+	cookie := loginTestUser(t, h)
 
 	// Valid PNG upload succeeds with 201 and writes file on disk
 	okRec := doMultipartUpload(t, h, "sample.png", pngBytes, cookie)

@@ -63,7 +63,6 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 		allIDs = append(allIDs, id)
 		require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 			ID:               id,
-			UserID:           uuid.New(),
 			OriginalFilename: fmt.Sprintf("img-%d.png", i),
 			StoragePath:      fmt.Sprintf("originals/%s.png", id),
 			MimeType:         "image/png",
@@ -99,7 +98,7 @@ func TestBulkEnqueueTaskWorker_VariantsMissingAndAll(t *testing.T) {
 
 	// Scope = missing across pageSize = 2
 	inserterMissing := &fakeBatchJobInserter{}
-	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, logger)
+	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, nil, logger)
 	worker.inserter = inserterMissing
 	worker.pageSize = 2
 
@@ -134,7 +133,6 @@ func TestBulkEnqueueTaskWorker_TaggingMissingAndAll(t *testing.T) {
 		allIDs = append(allIDs, id)
 		require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 			ID:               id,
-			UserID:           uuid.New(),
 			OriginalFilename: fmt.Sprintf("tag-%d.png", i),
 			StoragePath:      fmt.Sprintf("originals/%s.png", id),
 			MimeType:         "image/png",
@@ -159,7 +157,7 @@ func TestBulkEnqueueTaskWorker_TaggingMissingAndAll(t *testing.T) {
 	}))
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, logger)
+	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, nil, logger)
 	worker.pageSize = 2
 
 	inserterMissing := &fakeBatchJobInserter{}
@@ -183,7 +181,7 @@ func TestBulkEnqueueTaskWorker_CancelsInvalidArgs(t *testing.T) {
 	ctx := context.Background()
 	imgRepo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(imgRepo)
-	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, nil)
+	worker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, nil, nil)
 	worker.inserter = &fakeBatchJobInserter{}
 
 	var cancelErr *rivertype.JobCancelError
@@ -211,10 +209,12 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	defer cancel()
 
 	cfg := config.Config{
-		DatabaseURL:                    dsn,
-		EnableImageVariantWorker:       true,
-		ImageVariantWorkerConcurrency:  1,
-		VectorIndexMaintenanceInterval: time.Hour,
+		DB: config.DBConfig{URL: dsn},
+		Worker: config.WorkerConfig{
+			EnableImageVariantWorker:       true,
+			ImageVariantConcurrency:        1,
+			VectorIndexMaintenanceInterval: time.Hour,
+		},
 	}
 
 	handle, err := db.Open(ctx, cfg)
@@ -234,14 +234,6 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	processor := imaging.NewVipsProcessor(logger)
 
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
-	_, err = handle.Pool.Exec(ctx, `
-		INSERT INTO users (id, username, password_hash, role)
-		VALUES ($1, $2, 'hash', 'admin')
-	`, userID, "bulk_tester_"+userID.String())
-	require.NoError(t, err)
-
 	var testImgIDs []uuid.UUID
 	for i := range 2 {
 		imgID, err := uuid.NewV7()
@@ -250,7 +242,6 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		stored := testutil.StoreOriginal(t, store, imgID, pngData)
 		require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 			ID:               imgID,
-			UserID:           userID,
 			OriginalFilename: fmt.Sprintf("bulk-%d.png", i),
 			StoragePath:      stored.StoragePath,
 			MimeType:         stored.MimeType,
@@ -267,31 +258,30 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanCancel()
 		_, _ = handle.Pool.Exec(cleanCtx, `DELETE FROM river_job WHERE kind IN ($1, $2, $3, $4)`, KindBulkEnqueueTask, KindGenerateImageVariants, KindTagImage, KindMaintainVectorIndex)
-		_, _ = handle.Pool.Exec(cleanCtx, `DELETE FROM users WHERE id = $1`, userID)
 	})
 
-	variantWorker := NewGenerateImageVariantsWorker(imgRepo, store, processor, tagRepo, nil, logger)
-	bulkWorker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, logger)
-	bulkWorker.pageSize = 1
-
-	// Use an insert-only manager first to verify RunTask deduplication before workers consume the job.
-	insertMgr, err := NewManager(config.Config{DatabaseURL: dsn}, handle.SQL, handle.Bun, nil, imgRepo, tagRepo, vecRepo, nil, nil, nil, nil, logger)
+	enqueuer, err := NewJobEnqueuer(handle.SQL, logger)
 	require.NoError(t, err)
 
-	queued, err := insertMgr.RunTask(ctx, TaskImageVariants, RunScopeMissing)
+	variantWorker := NewGenerateImageVariantsWorker(imgRepo, store, processor, tagRepo, enqueuer, logger)
+	bulkWorker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, enqueuer, logger)
+	bulkWorker.pageSize = 1
+
+	admin := NewAdminService(enqueuer, handle, imgRepo, vecRepo, logger)
+
+	queued, err := admin.RunTask(ctx, TaskImageVariants, RunScopeMissing)
 	require.NoError(t, err)
 	assert.True(t, queued)
 
 	// Immediately calling RunTask again with same task & scope must deduplicate via River UniqueOpts.
-	queuedAgain, err := insertMgr.RunTask(ctx, TaskImageVariants, RunScopeMissing)
+	queuedAgain, err := admin.RunTask(ctx, TaskImageVariants, RunScopeMissing)
 	require.NoError(t, err)
 	assert.False(t, queuedAgain)
 
-	// Start worker manager to process BulkEnqueueTaskArgs and enqueue/generate missing variants.
-	workerMgr, err := NewManager(cfg, handle.SQL, handle.Bun, handle.Pool, imgRepo, tagRepo, vecRepo, variantWorker, nil, nil, bulkWorker, logger)
+	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, bulkWorker, logger)
 	require.NoError(t, err)
-	require.NoError(t, workerMgr.Start(ctx))
-	defer func() { _ = workerMgr.Stop(context.Background()) }()
+	require.NoError(t, runtime.Start(ctx))
+	defer func() { _ = runtime.Stop(context.Background()) }()
 
 	require.Eventually(t, func() bool {
 		for _, id := range testImgIDs {
@@ -308,11 +298,11 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	}, 20*time.Second, 100*time.Millisecond)
 
 	// Verify failed job target_kind mapping without Japanese strings.
-	bulkRes, err := insertMgr.client.Insert(ctx, BulkEnqueueTaskArgs{TaskID: TaskImageTagging, Scope: RunScopeAll}, &river.InsertOpts{
+	bulkRes, err := enqueuer.client.Insert(ctx, BulkEnqueueTaskArgs{TaskID: TaskImageTagging, Scope: RunScopeAll}, &river.InsertOpts{
 		Queue: QueueImageTagging,
 	})
 	require.NoError(t, err)
-	vecRes, err := insertMgr.client.Insert(ctx, MaintainVectorIndexArgs{Force: true}, nil)
+	vecRes, err := enqueuer.client.Insert(ctx, MaintainVectorIndexArgs{Force: true}, nil)
 	require.NoError(t, err)
 
 	_, err = handle.Pool.Exec(ctx, `
@@ -322,7 +312,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	`, []int64{bulkRes.Job.ID, vecRes.Job.ID})
 	require.NoError(t, err)
 
-	overview, err := insertMgr.GetOverview(ctx)
+	overview, err := admin.GetOverview(ctx)
 	require.NoError(t, err)
 
 	byJobID := make(map[int64]FailedJobItem, len(overview.FailedJobs))
@@ -349,7 +339,6 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	rollbackErr := txManager.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := imgRepo.CreateImage(txCtx, &db.Image{
 			ID:               rollbackID,
-			UserID:           userID,
 			OriginalFilename: "rollback.png",
 			StoragePath:      "originals/rollback.png",
 			MimeType:         "image/png",
@@ -359,7 +348,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		if err := insertMgr.EnqueueImageVariants(txCtx, rollbackID); err != nil {
+		if err := enqueuer.EnqueueImageVariants(txCtx, rollbackID); err != nil {
 			return err
 		}
 		return fmt.Errorf("force rollback")
@@ -377,7 +366,6 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	require.NoError(t, txManager.RunInTx(ctx, func(txCtx context.Context) error {
 		if err := imgRepo.CreateImage(txCtx, &db.Image{
 			ID:               commitID,
-			UserID:           userID,
 			OriginalFilename: "commit.png",
 			StoragePath:      "originals/commit.png",
 			MimeType:         "image/png",
@@ -387,7 +375,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 		}); err != nil {
 			return err
 		}
-		return insertMgr.EnqueueImageVariants(txCtx, commitID)
+		return enqueuer.EnqueueImageVariants(txCtx, commitID)
 	}))
 	committedImg, err := imgRepo.GetImageByID(ctx, commitID)
 	require.NoError(t, err)

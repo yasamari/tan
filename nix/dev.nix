@@ -72,7 +72,8 @@
               TAN_LISTEN_ADDR = "127.0.0.1:8080";
               TAN_DATABASE_URL = "postgres://tan@127.0.0.1:5432/tan?sslmode=disable";
               TAN_COOKIE_SECURE = "false";
-              TAN_ALLOW_REGISTRATION = "true";
+              # Dev password: "tan"
+              TAN_PASSWORD_HASH = "$2b$12$xWMtlDtoidlYAWmSP54CpOQAjrGOqqbnJjPGDOQktrsPItzidlt3C";
               TAN_AUTO_MIGRATE = "true";
               TAN_ENABLE_FRONTEND = "false";
               TAN_ENABLE_API = "true";
@@ -139,6 +140,7 @@
           pnpm
           biome
           watchexec
+          mkpasswd
           onnxruntime
           (postgresql.withPackages (ps: [
             ps.pgvector

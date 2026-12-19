@@ -6,11 +6,9 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { SessionResponse } from './sessionResponse.ts';
-import type { UserResponse } from './userResponse.ts';
 
 export interface MeOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   session: SessionResponse;
-  user: UserResponse;
 }

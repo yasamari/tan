@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -241,14 +240,8 @@ func (w *GenerateImageVariantsWorker) updateThumbHash(ctx context.Context, image
 }
 
 func (w *GenerateImageVariantsWorker) enqueueTagging(ctx context.Context, imageID uuid.UUID) error {
-	if w.tagEnqueuer != nil {
-		return w.tagEnqueuer.EnqueueTagImage(ctx, imageID)
+	if w.tagEnqueuer == nil {
+		return errors.New("tag job enqueuer is not configured")
 	}
-	client, err := river.ClientFromContextSafely[*sql.Tx](ctx)
-	if err != nil {
-		// No River client in context (e.g. direct test invocation without mock enqueuer).
-		return nil
-	}
-	_, err = client.Insert(ctx, TagImageArgs{ImageID: imageID}, nil)
-	return err
+	return w.tagEnqueuer.EnqueueTagImage(ctx, imageID)
 }

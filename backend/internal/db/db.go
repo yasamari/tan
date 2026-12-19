@@ -109,24 +109,24 @@ func buildPoolConfig(cfg config.Config) (*pgxpool.Config, error) {
 	var err error
 
 	switch {
-	case cfg.DatabaseURL != "":
-		poolCfg, err = pgxpool.ParseConfig(cfg.DatabaseURL)
+	case cfg.DB.URL != "":
+		poolCfg, err = pgxpool.ParseConfig(cfg.DB.URL)
 		if err != nil {
 			return nil, fmt.Errorf("parse TAN_DATABASE_URL: %w", err)
 		}
-	case cfg.DatabaseSocket != "":
+	case cfg.DB.Socket != "":
 		poolCfg, err = pgxpool.ParseConfig("")
 		if err != nil {
 			return nil, fmt.Errorf("init pgx config: %w", err)
 		}
-		sockDir := filepath.Clean(cfg.DatabaseSocket)
+		sockDir := filepath.Clean(cfg.DB.Socket)
 		if strings.HasPrefix(filepath.Base(sockDir), ".s.PGSQL.") {
 			sockDir = filepath.Dir(sockDir)
 		}
 		poolCfg.ConnConfig.Host = sockDir
-		poolCfg.ConnConfig.Port = uint16(cfg.DatabasePort)
-		poolCfg.ConnConfig.User = cfg.DatabaseUser
-		poolCfg.ConnConfig.Database = cfg.DatabaseName
+		poolCfg.ConnConfig.Port = uint16(cfg.DB.Port)
+		poolCfg.ConnConfig.User = cfg.DB.User
+		poolCfg.ConnConfig.Database = cfg.DB.Name
 		poolCfg.ConnConfig.Fallbacks = nil
 		poolCfg.ConnConfig.TLSConfig = nil
 	default:

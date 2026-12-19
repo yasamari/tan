@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 
 	"github.com/samber/do/v2"
 	"github.com/stretchr/testify/assert"
@@ -22,10 +21,11 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "_app", "immutable", "app.js"), []byte("console.log('tan')"), 0o644))
 
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		StaticDir:         staticDir,
-		EnableAPI:         true,
-		EnableFrontend:    true,
+		HTTP: config.HTTPConfig{
+			StaticDir:      staticDir,
+			EnableAPI:      true,
+			EnableFrontend: true,
+		},
 	}, func(inj do.Injector) {
 		do.OverrideValue(inj, api.NewRateLimiter(0.01, 2))
 	})
@@ -34,13 +34,11 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	// First two login attempts allowed (401 invalid credentials), third hits 429
 	for i := range 2 {
 		rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
-			"username": "nobody",
 			"password": "wrong-password",
 		})
 		require.Equal(t, http.StatusUnauthorized, rec.Code, "attempt %d", i+1)
 	}
 	rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
-		"username": "nobody",
 		"password": "wrong-password",
 	})
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
@@ -62,17 +60,23 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	assert.Contains(t, api404.Header().Get("Content-Type"), "problem+json")
 }
 
-func TestAPI_OpenAPIDowngradeNoDB(t *testing.T) {
+func TestAPI_OpenAPISchemaWithoutServices(t *testing.T) {
 	cfg := config.Config{
-		ListenAddr:     "127.0.0.1:8080",
-		CookieName:     "tan_session",
-		SessionTTL:     24 * time.Hour,
-		StorageDir:     "./.data/storage",
-		MaxUploadBytes: 50 * 1024 * 1024,
-		EnableAPI:      true,
+		HTTP: config.HTTPConfig{
+			ListenAddr: "127.0.0.1:8080",
+			EnableAPI:  true,
+		},
+		Storage: config.StorageConfig{
+			Dir:            "./.data/storage",
+			MaxUploadBytes: 50 * 1024 * 1024,
+		},
+		Auth: config.AuthConfig{
+			CookieName: "tan_session",
+		},
 	}
-	router, err := api.NewRouter(cfg, api.RouterDeps{})
+	router, err := api.NewSchemaRouter(cfg)
 	require.NoError(t, err)
+	require.NotNil(t, router.API)
 
 	yamlBytes, err := router.API.OpenAPI().DowngradeYAML()
 	require.NoError(t, err)
@@ -85,9 +89,11 @@ func TestAPI_FeatureModes(t *testing.T) {
 
 	t.Run("frontend-only serves SPA and 404s API", func(t *testing.T) {
 		harness := setupTestRouter(t, config.Config{
-			StaticDir:      staticDir,
-			EnableFrontend: true,
-			EnableAPI:      false,
+			HTTP: config.HTTPConfig{
+				StaticDir:      staticDir,
+				EnableFrontend: true,
+				EnableAPI:      false,
+			},
 		})
 		require.Nil(t, harness.Router.API)
 		h := harness.Router.Handler
@@ -102,9 +108,11 @@ func TestAPI_FeatureModes(t *testing.T) {
 
 	t.Run("api-only serves API and omits SPA", func(t *testing.T) {
 		harness := setupTestRouter(t, config.Config{
-			StaticDir:      staticDir,
-			EnableFrontend: false,
-			EnableAPI:      true,
+			HTTP: config.HTTPConfig{
+				StaticDir:      staticDir,
+				EnableFrontend: false,
+				EnableAPI:      true,
+			},
 		})
 		require.NotNil(t, harness.Router.API)
 		h := harness.Router.Handler

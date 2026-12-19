@@ -22,23 +22,10 @@ import (
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
 
-func registerTestUser(t *testing.T, h http.Handler, username string) *http.Cookie {
-	t.Helper()
-	rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/register", map[string]string{
-		"username": username,
-		"password": "super-secret-password",
-	})
-	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
-	cookie := findCookie(rec.Result().Cookies(), "tan_session")
-	require.NotNil(t, cookie)
-	return cookie
-}
-
 func seedTestImage(
 	t *testing.T,
 	harness *testHarness,
 	store storage.Store,
-	userID uuid.UUID,
 	filename string,
 	width, height int,
 	createdAt time.Time,
@@ -54,7 +41,6 @@ func seedTestImage(
 
 	img := &db.Image{
 		ID:               id,
-		UserID:           userID,
 		OriginalFilename: filename,
 		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,
@@ -90,8 +76,7 @@ func seedTestImage(
 
 func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{EnableAPI: true},
 	})
 	h := harness.Router.Handler
 	store, err := do.Invoke[storage.Store](harness.Injector)
@@ -100,14 +85,12 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	// Unauthenticated returns 401
 	require.Equal(t, http.StatusUnauthorized, doJSON(t, h, http.MethodGet, "/api/v1/images", nil).Code)
 
-	cookie := registerTestUser(t, h, "alice")
-	alice, err := harness.AuthRepo.GetUserByUsername(context.Background(), "alice")
-	require.NoError(t, err)
+	cookie := loginTestUser(t, h)
 
 	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	img1 := seedTestImage(t, harness, store, alice.ID, "b_miku.png", 4, 4, base.Add(1*time.Minute), true)
-	img2 := seedTestImage(t, harness, store, alice.ID, "a_reimu.png", 8, 8, base.Add(2*time.Minute), false)
-	img3 := seedTestImage(t, harness, store, alice.ID, "c_landscape.png", 12, 12, base.Add(3*time.Minute), false)
+	img1 := seedTestImage(t, harness, store, "b_miku.png", 4, 4, base.Add(1*time.Minute), true)
+	img2 := seedTestImage(t, harness, store, "a_reimu.png", 8, 8, base.Add(2*time.Minute), false)
+	img3 := seedTestImage(t, harness, store, "c_landscape.png", 12, 12, base.Add(3*time.Minute), false)
 
 	ctx := context.Background()
 	emb1 := make([]float32, 1024)
@@ -138,10 +121,9 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	var page1 struct {
 		Items      []api.ImageSummaryResponse `json:"items"`
 		NextCursor string                     `json:"next_cursor"`
-		TotalCount int64                      `json:"total_count"`
 	}
 	require.NoError(t, json.Unmarshal(page1Rec.Body.Bytes(), &page1))
-	assert.Equal(t, int64(3), page1.TotalCount)
+	assert.NotContains(t, page1Rec.Body.String(), "total_count")
 	require.Len(t, page1.Items, 2)
 	assert.Equal(t, img3.ID.String(), page1.Items[0].ID)
 	assert.Equal(t, img2.ID.String(), page1.Items[1].ID)
@@ -152,7 +134,6 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	var page2 struct {
 		Items      []api.ImageSummaryResponse `json:"items"`
 		NextCursor string                     `json:"next_cursor"`
-		TotalCount int64                      `json:"total_count"`
 	}
 	require.NoError(t, json.Unmarshal(page2Rec.Body.Bytes(), &page2))
 	require.Len(t, page2.Items, 1)
@@ -173,14 +154,12 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 		TotalCount int64                      `json:"total_count"`
 	}
 	require.NoError(t, json.Unmarshal(filterRec.Body.Bytes(), &filtered))
-	assert.Equal(t, int64(1), filtered.TotalCount)
 	require.Len(t, filtered.Items, 1)
 	assert.Equal(t, img1.ID.String(), filtered.Items[0].ID)
 
 	excludeAllRec := doJSON(t, h, http.MethodGet, "/api/v1/images?tags=1girl&exclude_tags=hatsune_miku&exclude_tags=hakurei_reimu", nil, cookie)
 	require.Equal(t, http.StatusOK, excludeAllRec.Code, excludeAllRec.Body.String())
 	require.NoError(t, json.Unmarshal(excludeAllRec.Body.Bytes(), &filtered))
-	assert.Equal(t, int64(0), filtered.TotalCount)
 	assert.Empty(t, filtered.Items)
 
 	// 3. Free-text query matches both tag name (space->underscore) and filename
@@ -215,31 +194,23 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 
 func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{EnableAPI: true},
 	})
 	h := harness.Router.Handler
 	store, err := do.Invoke[storage.Store](harness.Injector)
 	require.NoError(t, err)
 
-	adminCookie := registerTestUser(t, h, "adminuser")
-	userCookie := registerTestUser(t, h, "normaluser")
+	cookie := loginTestUser(t, h)
 
 	ctx := context.Background()
-	adminUser, err := harness.AuthRepo.GetUserByUsername(ctx, "adminuser")
-	require.NoError(t, err)
-	normalUser, err := harness.AuthRepo.GetUserByUsername(ctx, "normaluser")
-	require.NoError(t, err)
-	harness.ImageRepo.SetUsername(adminUser.ID, adminUser.Username)
-	harness.ImageRepo.SetUsername(normalUser.ID, normalUser.Username)
 
 	now := time.Now().UTC()
-	adminImg := seedTestImage(t, harness, store, adminUser.ID, "admin_art.png", 4, 4, now.Add(-2*time.Minute), true)
-	userImg := seedTestImage(t, harness, store, normalUser.ID, "user_art.png", 4, 4, now.Add(-1*time.Minute), false)
-	otherImg := seedTestImage(t, harness, store, adminUser.ID, "other_art.png", 4, 4, now, false)
+	adminImg := seedTestImage(t, harness, store, "admin_art.png", 4, 4, now.Add(-2*time.Minute), true)
+	userImg := seedTestImage(t, harness, store, "user_art.png", 4, 4, now.Add(-1*time.Minute), false)
+	otherImg := seedTestImage(t, harness, store, "other_art.png", 4, 4, now, false)
 
 	// File endpoint: thumbnail returns WebP variant, preview falls back to original with no-cache, download sets attachment, ETag returns 304
-	thumbRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String()+"/file?variant=thumbnail", nil, userCookie)
+	thumbRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String()+"/file?variant=thumbnail", nil, cookie)
 	require.Equal(t, http.StatusOK, thumbRec.Code)
 	assert.Equal(t, "image/webp", thumbRec.Header().Get("Content-Type"))
 	assert.Equal(t, "WEBP-THUMB-BYTES", thumbRec.Body.String())
@@ -248,39 +219,31 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 
 	req304 := httptest.NewRequest(http.MethodGet, "/api/v1/images/"+adminImg.ID.String()+"/file?variant=thumbnail", nil)
 	req304.RemoteAddr = "192.0.2.10:12345"
-	req304.AddCookie(userCookie)
+	req304.AddCookie(cookie)
 	req304.Header.Set("If-None-Match", etag)
 	rec304 := httptest.NewRecorder()
 	h.ServeHTTP(rec304, req304)
 	assert.Equal(t, http.StatusNotModified, rec304.Code)
 
-	fallbackRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/file?variant=preview", nil, userCookie)
+	fallbackRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/file?variant=preview", nil, cookie)
 	require.Equal(t, http.StatusOK, fallbackRec.Code)
 	assert.Equal(t, "image/png", fallbackRec.Header().Get("Content-Type"))
 	assert.Equal(t, "private, no-cache", fallbackRec.Header().Get("Cache-Control"))
 
-	dlRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/file?variant=original&download=true", nil, userCookie)
+	dlRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/file?variant=original&download=true", nil, cookie)
 	require.Equal(t, http.StatusOK, dlRec.Code)
 	assert.Contains(t, dlRec.Header().Get("Content-Disposition"), "attachment")
 	assert.Contains(t, dlRec.Header().Get("Content-Disposition"), "user_art.png")
 
-	// Detail endpoint checks ownership for can_delete
-	detailAsUserRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String(), nil, userCookie)
-	require.Equal(t, http.StatusOK, detailAsUserRec.Code)
+	// Detail endpoint returns metadata, variants, and tags
+	detailRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String(), nil, cookie)
+	require.Equal(t, http.StatusOK, detailRec.Code)
 	var detail api.ImageDetailResponse
-	require.NoError(t, json.Unmarshal(detailAsUserRec.Body.Bytes(), &detail))
-	assert.False(t, detail.CanDelete)
+	require.NoError(t, json.Unmarshal(detailRec.Body.Bytes(), &detail))
 	assert.False(t, detail.HasEmbedding)
-	require.NotNil(t, detail.UploadedBy)
-	assert.Equal(t, "adminuser", *detail.UploadedBy)
 	require.NotNil(t, detail.ThumbHash)
 	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *detail.ThumbHash)
 	require.Len(t, detail.Variants, 1)
-
-	detailAsAdminRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, adminCookie)
-	require.Equal(t, http.StatusOK, detailAsAdminRec.Code)
-	require.NoError(t, json.Unmarshal(detailAsAdminRec.Body.Bytes(), &detail))
-	assert.True(t, detail.CanDelete)
 
 	// Manual tag add preserves existing category when omitted, and remove tombstones by tag_id
 	embAdmin := make([]float32, 1024)
@@ -316,7 +279,7 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	// Add existing character tag "hatsune miku" to userImg WITHOUT specifying category -> should keep "character"!
 	addTagRec := doJSON(t, h, http.MethodPost, "/api/v1/images/"+userImg.ID.String()+"/tags", map[string]string{
 		"name": "Hatsune Miku",
-	}, userCookie)
+	}, cookie)
 	require.Equal(t, http.StatusOK, addTagRec.Code, addTagRec.Body.String())
 	var tagsResp struct {
 		Tags []api.ImageTagResponse `json:"tags"`
@@ -333,7 +296,7 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	require.NotZero(t, mikuTagID)
 
 	// Remove tag by ID
-	remTagRec := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String()+"/tags/"+strconv.FormatInt(mikuTagID, 10), nil, userCookie)
+	remTagRec := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String()+"/tags/"+strconv.FormatInt(mikuTagID, 10), nil, cookie)
 	require.Equal(t, http.StatusOK, remTagRec.Code, remTagRec.Body.String())
 	require.NoError(t, json.Unmarshal(remTagRec.Body.Bytes(), &tagsResp))
 	for _, tg := range tagsResp.Tags {
@@ -341,7 +304,7 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	}
 
 	// Similar images: userImg should rank adminImg before otherImg
-	simRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/similar", nil, userCookie)
+	simRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String()+"/similar", nil, cookie)
 	require.Equal(t, http.StatusOK, simRec.Code, simRec.Body.String())
 	var simResp struct {
 		Items        []api.SimilarImageResponse `json:"items"`
@@ -355,16 +318,12 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *simResp.Items[0].ThumbHash)
 	assert.Greater(t, simResp.Items[0].Similarity, simResp.Items[1].Similarity)
 
-	// Delete permissions: normaluser cannot delete adminImg (403)
-	forbidDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+adminImg.ID.String(), nil, userCookie)
-	assert.Equal(t, http.StatusForbidden, forbidDel.Code)
-
-	// Owner can delete userImg (204) and file disappears from storage
+	// Delete image (204) and file disappears from storage
 	userReader, err := store.Open(userImg.StoragePath)
 	require.NoError(t, err)
 	require.NoError(t, userReader.Close())
 
-	okDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, userCookie)
+	okDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, cookie)
 	assert.Equal(t, http.StatusNoContent, okDel.Code)
 	_, err = store.Open(userImg.StoragePath)
 	assert.ErrorIs(t, err, storage.ErrBlobNotFound)

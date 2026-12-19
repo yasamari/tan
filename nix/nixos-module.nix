@@ -87,12 +87,6 @@ in
       description = "Session lifetime duration (Go time.ParseDuration format).";
     };
 
-    allowRegistration = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Whether to allow new user registration after the initial admin user has been created.";
-    };
-
     autoMigrate = lib.mkOption {
       type = lib.types.bool;
       default = true;
@@ -270,7 +264,7 @@ in
     environmentFile = lib.mkOption {
       type = lib.types.nullOr lib.types.path;
       default = null;
-      description = "Optional environment file containing secrets (e.g. TAN_DATABASE_URL).";
+      description = "Optional environment file containing secrets (e.g. TAN_DATABASE_URL, TAN_PASSWORD_HASH). Do not place TAN_PASSWORD_HASH in the Nix store.";
     };
 
     database = {
@@ -394,7 +388,6 @@ in
           TAN_COOKIE_NAME = cfg.cookieName;
           TAN_COOKIE_SECURE = lib.boolToString cfg.cookieSecure;
           TAN_SESSION_TTL = cfg.sessionTTL;
-          TAN_ALLOW_REGISTRATION = lib.boolToString cfg.allowRegistration;
           TAN_AUTO_MIGRATE = lib.boolToString cfg.autoMigrate;
           TAN_TRUST_PROXY = lib.boolToString cfg.trustProxy;
           TAN_STORAGE_DIR = cfg.storageDir;

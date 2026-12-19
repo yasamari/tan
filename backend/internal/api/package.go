@@ -27,17 +27,16 @@ func provideRouter(i do.Injector) (*Router, error) {
 	cfg := do.MustInvoke[config.Config](i)
 	logger := do.MustInvoke[*slog.Logger](i)
 
-	deps := RouterDeps{
-		Logger: logger,
-	}
-	if cfg.EnableAPI {
+	deps := RouterDeps{Logger: logger}
+	if cfg.HTTP.EnableAPI {
 		deps.AuthRateLimiter = do.MustInvoke[*RateLimiter](i)
 		deps.AuthService = do.MustInvoke[AuthService](i)
 		deps.Pinger = do.MustInvoke[Pinger](i)
-		deps.MediaService = do.MustInvoke[MediaService](i)
-		deps.AdminJobService = do.MustInvoke[jobs.AdminService](i)
+		deps.ImageService = do.MustInvoke[ImageService](i)
+		deps.LibraryService = do.MustInvoke[LibraryService](i)
+		deps.TagService = do.MustInvoke[TagService](i)
+		deps.AdminJobService = do.MustInvoke[jobs.AdminJobService](i)
 	}
-
 	return NewRouter(cfg, deps)
 }
 
@@ -46,7 +45,7 @@ func provideHTTPServer(i do.Injector) (*http.Server, error) {
 	router := do.MustInvoke[*Router](i)
 
 	return &http.Server{
-		Addr:              cfg.ListenAddr,
+		Addr:              cfg.HTTP.ListenAddr,
 		Handler:           router.Handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,

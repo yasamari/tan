@@ -14,7 +14,6 @@ import (
 	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/app"
-	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
@@ -35,14 +34,14 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 
 	logger.Info(
 		"starting tan",
-		"frontend", cfg.EnableFrontend,
-		"api", cfg.EnableAPI,
-		"image_variant_worker", cfg.EnableImageVariantWorker,
-		"worker_concurrency", cfg.ImageVariantWorkerConcurrency,
-		"tagger_worker", cfg.EnableTaggerWorker,
-		"tagger_worker_concurrency", cfg.TaggerWorkerConcurrency,
-		"vector_index_worker", cfg.EnableVectorIndexWorker,
-		"vector_index_maintenance_interval", cfg.VectorIndexMaintenanceInterval.String(),
+		"frontend", cfg.HTTP.EnableFrontend,
+		"api", cfg.HTTP.EnableAPI,
+		"image_variant_worker", cfg.Worker.EnableImageVariantWorker,
+		"worker_concurrency", cfg.Worker.ImageVariantConcurrency,
+		"tagger_worker", cfg.Worker.EnableTaggerWorker,
+		"tagger_worker_concurrency", cfg.Worker.TaggerConcurrency,
+		"vector_index_worker", cfg.Worker.EnableVectorIndexWorker,
+		"vector_index_maintenance_interval", cfg.Worker.VectorIndexMaintenanceInterval.String(),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -70,7 +69,7 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 			return fmt.Errorf("ping database: %w", err)
 		}
 
-		if cfg.AutoMigrate {
+		if cfg.DB.AutoMigrate {
 			group, err := db.Migrate(ctx, database.Bun)
 			if err != nil {
 				return fmt.Errorf("auto-migrate: %w", err)
@@ -94,27 +93,17 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		if _, err := do.Invoke[storage.Store](injector); err != nil {
 			return fmt.Errorf("init storage: %w", err)
 		}
-		storageBase = cfg.StorageDir
+		storageBase = cfg.Storage.Dir
 	}
 
-	if cfg.NeedsDB() {
-		jobMgr, err := do.Invoke[*jobs.Manager](injector)
+	if cfg.HasWorkers() {
+		jobRuntime, err := do.Invoke[*jobs.JobRuntime](injector)
 		if err != nil {
-			return fmt.Errorf("init job manager: %w", err)
+			return fmt.Errorf("init job runtime: %w", err)
 		}
-		if cfg.HasWorkers() {
-			if err := jobMgr.Start(ctx); err != nil {
-				return fmt.Errorf("start river worker: %w", err)
-			}
+		if err := jobRuntime.Start(ctx); err != nil {
+			return fmt.Errorf("start river worker: %w", err)
 		}
-	}
-
-	if cfg.EnableAPI {
-		cleaner, err := do.Invoke[*auth.SessionCleaner](injector)
-		if err != nil {
-			return fmt.Errorf("init session cleaner: %w", err)
-		}
-		cleaner.Start(ctx)
 	}
 
 	if !cfg.NeedsHTTP() {
@@ -131,7 +120,7 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("listening", "addr", cfg.ListenAddr, "static_dir", cfg.StaticDir, "storage_dir", storageBase)
+		logger.Info("listening", "addr", cfg.HTTP.ListenAddr, "static_dir", cfg.HTTP.StaticDir, "storage_dir", storageBase)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 		}

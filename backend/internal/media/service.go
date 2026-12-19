@@ -36,15 +36,14 @@ type VariantJobEnqueuer interface {
 	EnqueueImageVariants(ctx context.Context, imageID uuid.UUID) error
 }
 
-// UploadParams describes an authenticated image upload request.
+// UploadParams describes an image upload request.
 type UploadParams struct {
-	UserID           uuid.UUID
 	OriginalFilename string
 	Reader           io.Reader
 }
 
-// Service coordinates saving uploaded media files, library queries, and tag/metadata management.
-type Service struct {
+// ImageService coordinates image upload, retrieval, deletion, and per-image tag edits.
+type ImageService struct {
 	repo           db.ImageRepository
 	tagRepo        db.TagRepository
 	tx             db.Transactor
@@ -54,8 +53,8 @@ type Service struct {
 	enqueuer       VariantJobEnqueuer
 }
 
-// NewService constructs a media Service.
-func NewService(
+// NewImageService constructs an ImageService.
+func NewImageService(
 	repo db.ImageRepository,
 	tagRepo db.TagRepository,
 	tx db.Transactor,
@@ -63,8 +62,8 @@ func NewService(
 	processor imaging.Processor,
 	maxUploadBytes int64,
 	enqueuer VariantJobEnqueuer,
-) *Service {
-	return &Service{
+) *ImageService {
+	return &ImageService{
 		repo:           repo,
 		tagRepo:        tagRepo,
 		tx:             tx,
@@ -101,7 +100,13 @@ type storedOriginal struct {
 // Upload validates and atomically stores an original image in the blob store,
 // then persists its metadata row and variant generation job in PostgreSQL
 // (cleaning up the stored blob if persistence or job enqueueing fails).
-func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, error) {
+func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image, error) {
+	if s.tx == nil {
+		return nil, errors.New("transactor is unavailable")
+	}
+	if s.enqueuer == nil {
+		return nil, errors.New("variant job enqueuer is unavailable")
+	}
 	id, err := uuid.NewV7()
 	if err != nil {
 		return nil, fmt.Errorf("generate image id: %w", err)
@@ -115,7 +120,6 @@ func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, e
 	filename := sanitizeFilename(params.OriginalFilename, filepath.Ext(stored.key))
 	img := &db.Image{
 		ID:               id,
-		UserID:           params.UserID,
 		OriginalFilename: filename,
 		StoragePath:      stored.key,
 		MimeType:         stored.mimeType,
@@ -126,28 +130,22 @@ func (s *Service) Upload(ctx context.Context, params UploadParams) (*db.Image, e
 		CreatedAt:        time.Now().UTC(),
 	}
 
-	if s.enqueuer != nil && s.tx != nil {
-		err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
-			if err := s.repo.CreateImage(ctx, img); err != nil {
-				return err
-			}
-			return s.enqueuer.EnqueueImageVariants(ctx, img.ID)
-		})
-	} else {
-		err = s.repo.CreateImage(ctx, img)
-		if err == nil && s.enqueuer != nil {
-			err = s.enqueuer.EnqueueImageVariants(ctx, img.ID)
+	err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
+		if err := s.repo.CreateImage(ctx, img); err != nil {
+			return err
 		}
-	}
+		return s.enqueuer.EnqueueImageVariants(ctx, img.ID)
+	})
 	if err != nil {
 		_ = s.store.Delete(stored.key)
 		return nil, fmt.Errorf("persist image metadata: %w", err)
 	}
 
-	return img, nil
+	out := toImage(img)
+	return &out, nil
 }
 
-func (s *Service) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOriginal, error) {
+func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOriginal, error) {
 	if s.maxUploadBytes <= 0 {
 		return nil, errors.New("max upload bytes must be positive")
 	}
@@ -233,5 +231,165 @@ func sanitizeFilename(raw, fallbackExt string) string {
 		ext = ""
 	}
 	stemLimit := maxOriginalFilenameLen - len(ext)
-	return base[:stemLimit] + ext
+	stem := strings.TrimSuffix(base, ext)
+	return truncateUTF8Bytes(stem, stemLimit) + ext
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	prev := 0
+	for i := range s {
+		if i > maxBytes {
+			return s[:prev]
+		}
+		prev = i
+	}
+	return s[:prev]
+}
+
+// GetImageDetail loads complete artwork metadata, variants, and tags.
+func (s *ImageService) GetImageDetail(ctx context.Context, imageID uuid.UUID) (*ImageDetail, error) {
+	rec, err := s.repo.GetImageDetail(ctx, imageID)
+	if err != nil {
+		return nil, mapNotFoundDirect(err)
+	}
+
+	tags, err := s.tagRepo.ListImageTags(ctx, imageID)
+	if err != nil {
+		return nil, fmt.Errorf("list image tags: %w", err)
+	}
+	hasEmbedding, err := s.tagRepo.HasImageEmbedding(ctx, imageID)
+	if err != nil {
+		return nil, fmt.Errorf("check image embedding: %w", err)
+	}
+	if tags == nil {
+		tags = []db.ImageTagWithDetails{}
+	}
+	variants := make([]ImageVariant, 0, len(rec.Variants))
+	for _, v := range rec.Variants {
+		variants = append(variants, ImageVariant{
+			ID:        v.ID,
+			Kind:      v.Kind,
+			MimeType:  v.MimeType,
+			SizeBytes: v.SizeBytes,
+			Width:     v.Width,
+			Height:    v.Height,
+			UpdatedAt: v.UpdatedAt,
+		})
+	}
+	return &ImageDetail{
+		Image:        toImage(&rec.Image),
+		Variants:     variants,
+		Tags:         toImageTags(tags),
+		HasEmbedding: hasEmbedding,
+	}, nil
+}
+
+// OpenImageFile opens the requested variant (thumbnail, preview, or original), falling back to the
+// original image if a requested derivative has not been generated yet.
+func (s *ImageService) OpenImageFile(ctx context.Context, imageID uuid.UUID, variantKind string) (*OpenedImageFile, error) {
+	if variantKind == "" {
+		variantKind = db.VariantKindPreview
+	}
+	switch variantKind {
+	case db.VariantKindThumbnail, db.VariantKindPreview, VariantOriginal:
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrInvalidVariant, variantKind)
+	}
+
+	img, err := s.repo.GetImageByID(ctx, imageID)
+	if err != nil {
+		return nil, mapNotFoundDirect(err)
+	}
+
+	isFallback := false
+	if variantKind != VariantOriginal {
+		variant, err := s.repo.GetImageVariant(ctx, imageID, variantKind)
+		switch {
+		case err == nil:
+			reader, openErr := s.store.Open(variant.StoragePath)
+			if openErr == nil {
+				modTime := variant.UpdatedAt.UTC()
+				if modTime.IsZero() {
+					modTime = img.CreatedAt.UTC()
+				}
+				return &OpenedImageFile{
+					Reader:   reader,
+					MimeType: variant.MimeType,
+					Filename: replaceExtension(img.OriginalFilename, ".webp"),
+					ETag:     fmt.Sprintf(`"%s-%s-%d"`, img.SHA256, variantKind, modTime.UnixNano()),
+					ModTime:  modTime,
+				}, nil
+			}
+			if !errors.Is(openErr, storage.ErrBlobNotFound) {
+				return nil, fmt.Errorf("open %s variant for %s: %w", variantKind, imageID, openErr)
+			}
+		case errors.Is(err, db.ErrNotFound):
+			// The variant has not been generated yet; fall back to the original.
+		default:
+			return nil, err
+		}
+		isFallback = true
+	}
+
+	reader, err := s.store.Open(img.StoragePath)
+	if err != nil {
+		if errors.Is(err, storage.ErrBlobNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("open image file: %w", err)
+	}
+
+	modTime := img.CreatedAt.UTC()
+	etag := fmt.Sprintf(`"%s-original"`, img.SHA256)
+	if isFallback {
+		etag = fmt.Sprintf(`"%s-fallback-%s"`, img.SHA256, variantKind)
+	}
+
+	return &OpenedImageFile{
+		Reader:     reader,
+		MimeType:   img.MimeType,
+		Filename:   img.OriginalFilename,
+		ETag:       etag,
+		ModTime:    modTime,
+		IsFallback: isFallback,
+		IsOriginal: variantKind == VariantOriginal,
+	}, nil
+}
+
+// DeleteImage deletes DB records and best-effort deletes files on disk.
+func (s *ImageService) DeleteImage(ctx context.Context, imageID uuid.UUID) error {
+	img, err := s.repo.GetImageByID(ctx, imageID)
+	if err != nil {
+		return mapNotFoundDirect(err)
+	}
+
+	variants, err := s.repo.ListImageVariants(ctx, imageID)
+	if err != nil {
+		return fmt.Errorf("list variants before delete: %w", err)
+	}
+
+	if err := s.repo.DeleteImage(ctx, imageID); err != nil {
+		return mapNotFoundDirect(err)
+	}
+
+	_ = s.store.Delete(img.StoragePath)
+	for _, v := range variants {
+		_ = s.store.Delete(v.StoragePath)
+	}
+	return nil
+}
+
+// AddImageTag attaches a manual tag to an image and returns the updated active tag list.
+func replaceExtension(filename, newExt string) string {
+	ext := filepath.Ext(filename)
+	if ext == "" {
+		return filename + newExt
+	}
+	return strings.TrimSuffix(filename, ext) + newExt
 }

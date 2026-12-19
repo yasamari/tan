@@ -11,10 +11,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/jobs"
 )
 
-func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *slog.Logger) {
-	if logger == nil {
-		logger = slog.Default()
-	}
+func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminJobService, logger *slog.Logger) {
 
 	huma.Register(group, huma.Operation{
 		OperationID: "getAdminJobsOverview",
@@ -24,9 +21,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Returns aggregated status per domain background task and recent failed jobs.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, _ *struct{}) (*AdminJobsOverviewOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		overview, err := adminSvc.GetOverview(ctx)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -74,9 +68,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Enqueues background jobs for missing targets or all targets.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *RunAdminTaskInput) (*RunAdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		queued, err := adminSvc.RunTask(ctx, input.TaskID, input.Body.Scope)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -94,9 +85,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Pauses processing of queued jobs for the specified task.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *AdminTaskPathInput) (*AdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		task, err := adminSvc.PauseTask(ctx, input.TaskID)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -112,9 +100,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Resumes processing of queued jobs for the specified task.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *AdminTaskPathInput) (*AdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		task, err := adminSvc.ResumeTask(ctx, input.TaskID)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -130,9 +115,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Cancels all waiting jobs belonging to the specified task.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *AdminTaskPathInput) (*CancelWaitingAdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		count, err := adminSvc.CancelWaitingTask(ctx, input.TaskID)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -150,9 +132,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Re-queues all failed jobs belonging to the specified task.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *AdminTaskPathInput) (*RetryFailedAdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		count, err := adminSvc.RetryFailedTask(ctx, input.TaskID)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -170,9 +149,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Description: "Removes all failed jobs belonging to the specified task.",
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, input *AdminTaskPathInput) (*ClearFailedAdminTaskOutput, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		count, err := adminSvc.ClearFailedTask(ctx, input.TaskID)
 		if err != nil {
 			return nil, mapAdminJobError(logger, err)
@@ -191,9 +167,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Tags:          []string{"Admin"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, input *AdminFailedJobIDInput) (*struct{}, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		if err := adminSvc.RetryFailedJob(ctx, input.ID); err != nil {
 			return nil, mapAdminJobError(logger, err)
 		}
@@ -209,9 +182,6 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminService, logger *
 		Tags:          []string{"Admin"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, input *AdminFailedJobIDInput) (*struct{}, error) {
-		if adminSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Admin job service unavailable")
-		}
 		if err := adminSvc.DeleteFailedJob(ctx, input.ID); err != nil {
 			return nil, mapAdminJobError(logger, err)
 		}

@@ -9,7 +9,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 )
 
-func (m *Manager) RunTask(ctx context.Context, taskID, scope string) (bool, error) {
+func (m *AdminService) RunTask(ctx context.Context, taskID, scope string) (bool, error) {
 	def, ok := findTask(taskID)
 	if !ok {
 		return false, ErrUnknownTask
@@ -36,7 +36,7 @@ func (m *Manager) RunTask(ctx context.Context, taskID, scope string) (bool, erro
 	}
 }
 
-func (m *Manager) runVectorIndexTask(ctx context.Context, scope string) (bool, error) {
+func (m *AdminService) runVectorIndexTask(ctx context.Context, scope string) (bool, error) {
 	force := scope == RunScopeAll
 	res, err := m.client.Insert(ctx, MaintainVectorIndexArgs{Force: force}, nil)
 	if err != nil {
@@ -45,19 +45,14 @@ func (m *Manager) runVectorIndexTask(ctx context.Context, scope string) (bool, e
 	return !res.UniqueSkippedAsDuplicate, nil
 }
 
-func (m *Manager) PauseTask(ctx context.Context, taskID string) (*TaskSummary, error) {
+func (m *AdminService) PauseTask(ctx context.Context, taskID string) (*TaskSummary, error) {
 	def, ok := findTask(taskID)
 	if !ok {
 		return nil, ErrUnknownTask
 	}
 
-	// Ensure queue row exists so pausing succeeds even before any worker process starts.
-	if _, err := m.bunDB.ExecContext(ctx, `
-		INSERT INTO river_queue (name, created_at, metadata, paused_at, updated_at)
-		VALUES (?, NOW(), '{}'::jsonb, NULL, NOW())
-		ON CONFLICT (name) DO NOTHING
-	`, def.queueName); err != nil {
-		return nil, fmt.Errorf("ensure river queue row: %w", err)
+	if err := ensureRiverQueueRow(ctx, m.bunDB, def.queueName); err != nil {
+		return nil, err
 	}
 
 	if err := m.client.QueuePause(ctx, def.queueName, nil); err != nil {
@@ -66,7 +61,7 @@ func (m *Manager) PauseTask(ctx context.Context, taskID string) (*TaskSummary, e
 	return m.loadTaskSummary(ctx, taskID)
 }
 
-func (m *Manager) ResumeTask(ctx context.Context, taskID string) (*TaskSummary, error) {
+func (m *AdminService) ResumeTask(ctx context.Context, taskID string) (*TaskSummary, error) {
 	def, ok := findTask(taskID)
 	if !ok {
 		return nil, ErrUnknownTask
@@ -85,7 +80,7 @@ func (m *Manager) ResumeTask(ctx context.Context, taskID string) (*TaskSummary, 
 	return m.loadTaskSummary(ctx, taskID)
 }
 
-func (m *Manager) CancelWaitingTask(ctx context.Context, taskID string) (int, error) {
+func (m *AdminService) CancelWaitingTask(ctx context.Context, taskID string) (int, error) {
 	return m.processTaskJobs(ctx, taskID, []rivertype.JobState{
 		rivertype.JobStateAvailable,
 		rivertype.JobStatePending,
@@ -97,7 +92,7 @@ func (m *Manager) CancelWaitingTask(ctx context.Context, taskID string) (int, er
 	})
 }
 
-func (m *Manager) RetryFailedTask(ctx context.Context, taskID string) (int, error) {
+func (m *AdminService) RetryFailedTask(ctx context.Context, taskID string) (int, error) {
 	return m.processTaskJobs(ctx, taskID, []rivertype.JobState{
 		rivertype.JobStateDiscarded,
 	}, "retry", func(ctx context.Context, id int64) error {
@@ -106,7 +101,7 @@ func (m *Manager) RetryFailedTask(ctx context.Context, taskID string) (int, erro
 	})
 }
 
-func (m *Manager) processTaskJobs(
+func (m *AdminService) processTaskJobs(
 	ctx context.Context,
 	taskID string,
 	states []rivertype.JobState,
@@ -154,7 +149,7 @@ func (m *Manager) processTaskJobs(
 	return processed, nil
 }
 
-func (m *Manager) ClearFailedTask(ctx context.Context, taskID string) (int, error) {
+func (m *AdminService) ClearFailedTask(ctx context.Context, taskID string) (int, error) {
 	def, ok := findTask(taskID)
 	if !ok {
 		return 0, ErrUnknownTask
@@ -180,12 +175,12 @@ func (m *Manager) ClearFailedTask(ctx context.Context, taskID string) (int, erro
 	return deleted, nil
 }
 
-func (m *Manager) RetryFailedJob(ctx context.Context, id int64) error {
+func (m *AdminService) RetryFailedJob(ctx context.Context, id int64) error {
 	_, err := m.client.JobRetry(ctx, id)
 	return mapRiverErr(err)
 }
 
-func (m *Manager) DeleteFailedJob(ctx context.Context, id int64) error {
+func (m *AdminService) DeleteFailedJob(ctx context.Context, id int64) error {
 	_, err := m.client.JobDelete(ctx, id)
 	return mapRiverErr(err)
 }

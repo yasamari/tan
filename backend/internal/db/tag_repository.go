@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -33,7 +34,6 @@ type SaveAutoTaggingParams struct {
 type TagRepository interface {
 	SaveAutoTaggingResult(ctx context.Context, params SaveAutoTaggingParams) error
 	AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
-	RemoveManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
 	RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error
 	ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error)
 	HasImageEmbedding(ctx context.Context, imageID uuid.UUID) (bool, error)
@@ -149,7 +149,6 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 			if err := tx.NewInsert().
 				Model(&tagModels).
 				On("CONFLICT (name) DO UPDATE").
-				Set("category = EXCLUDED.category").
 				Set("updated_at = EXCLUDED.updated_at").
 				Returning("id, name").
 				Scan(ctx, &upserted); err != nil {
@@ -260,66 +259,7 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 	})
 }
 
-// RemoveManualImageTag records a manual_removed tombstone so automatic re-tagging never re-adds the tag.
-func (r *BunTagRepository) RemoveManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return errors.New("tag name must not be empty")
-	}
-	if category != "" && !IsValidTagCategory(category) {
-		return fmt.Errorf("invalid tag category %q", category)
-	}
-
-	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
-		exists, err := tx.NewSelect().
-			Model((*Image)(nil)).
-			Where("id = ?", imageID).
-			Exists(ctx)
-		if err != nil {
-			return fmt.Errorf("check image existence: %w", err)
-		}
-		if !exists {
-			return ErrNotFound
-		}
-
-		now := time.Now().UTC()
-		var tagID int64
-		err = tx.NewSelect().
-			Model((*Tag)(nil)).
-			Column("id").
-			Where("name = ?", name).
-			Limit(1).
-			Scan(ctx, &tagID)
-		if err != nil {
-			if !errors.Is(err, sql.ErrNoRows) {
-				return fmt.Errorf("lookup tag %q: %w", name, err)
-			}
-			if category == "" {
-				category = TagCategoryGeneral
-			}
-			if err := tx.NewInsert().
-				Model(&Tag{
-					Name:      name,
-					Category:  category,
-					CreatedAt: now,
-					UpdatedAt: now,
-				}).
-				On("CONFLICT (name) DO UPDATE").
-				Set("updated_at = EXCLUDED.updated_at").
-				Returning("id").
-				Scan(ctx, &tagID); err != nil {
-				return fmt.Errorf("insert tombstone tag: %w", err)
-			}
-		}
-
-		if err := upsertManualImageTag(ctx, tx, imageID, tagID, TagSourceManualRemoved, now); err != nil {
-			return fmt.Errorf("upsert manual_removed image_tag: %w", err)
-		}
-		return nil
-	})
-}
-
-// ListImageTags returns all active tags (excluding manual_removed tombstones) for an image.
+// ListImageTags returns// ListImageTags returns all active tags (excluding manual_removed tombstones) for an image.
 func (r *BunTagRepository) ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error) {
 	var result []ImageTagWithDetails
 	err := r.conn(ctx).NewSelect().
@@ -457,21 +397,11 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 		return nil, fmt.Errorf("invalid tag category %q", filter.Category)
 	}
 
-	conn := r.conn(ctx)
-	statsCTE := conn.NewSelect().
-		Model((*Tag)(nil)).
-		ColumnExpr("t.id").
-		ColumnExpr("t.name").
-		ColumnExpr("t.category").
-		ColumnExpr("t.created_at").
-		ColumnExpr("t.updated_at").
-		ColumnExpr("COUNT(it.image_id)::bigint AS image_count").
-		Join("LEFT JOIN image_tags AS it ON it.tag_id = t.id AND it.source <> ?", TagSourceManualRemoved).
-		Group("t.id")
-
 	qTrimmed := strings.TrimSpace(filter.Query)
 	qLower := strings.ToLower(qTrimmed)
 	qNorm := NormalizeTagName(qTrimmed)
+	normPattern := "%" + EscapeLikePattern(qNorm) + "%"
+	rawPattern := "%" + EscapeLikePattern(qLower) + "%"
 	var normNames []string
 	for _, raw := range filter.Names {
 		if norm := NormalizeTagName(raw); norm != "" {
@@ -479,149 +409,179 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 		}
 	}
 
-	applyBaseFilters := func(q *bun.SelectQuery) *bun.SelectQuery {
-		if filter.OnlyUsed {
-			q = q.Where("image_count > 0")
-		}
+	var sql strings.Builder
+	args := make([]any, 0, 16)
+	sql.WriteString(`WITH tag_stats AS MATERIALIZED (
+  SELECT t.id, t.name, t.category, t.created_at, t.updated_at,
+         COUNT(it.image_id)::bigint AS image_count
+  FROM tags AS t
+  LEFT JOIN image_tags AS it ON it.tag_id = t.id AND it.source <> ?
+  GROUP BY t.id
+),
+base AS MATERIALIZED (
+  SELECT * FROM tag_stats
+  WHERE TRUE`)
+	args = append(args, TagSourceManualRemoved)
+	if filter.OnlyUsed {
+		sql.WriteString(` AND image_count > 0`)
+	}
+	if qNorm != "" {
+		sql.WriteString(` AND (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\')`)
+		args = append(args, normPattern, rawPattern)
+	}
+	if len(normNames) > 0 {
+		sql.WriteString(` AND LOWER(name) IN (?)`)
+		args = append(args, bun.In(normNames))
+	}
+	sql.WriteString(`
+),
+filtered AS MATERIALIZED (
+  SELECT * FROM base`)
+	if filter.Category != "" {
+		sql.WriteString(` WHERE category = ?`)
+		args = append(args, filter.Category)
+	}
+	sql.WriteString(`
+)
+`)
+
+	orderSQL := "LOWER(name) ASC, id ASC"
+	if sortMode == TagSortRecent {
+		orderSQL = "updated_at DESC, id DESC"
+	} else if sortMode != TagSortName {
 		if qNorm != "" {
-			normPattern := "%" + EscapeLikePattern(qNorm) + "%"
-			rawPattern := "%" + EscapeLikePattern(qLower) + "%"
-			q = q.Where(
-				`(LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\')`,
-				normPattern, rawPattern,
-			)
+			prefixNorm := EscapeLikePattern(qNorm) + "%"
+			prefixRaw := EscapeLikePattern(qLower) + "%"
+			orderSQL = `(LOWER(name) = ?) DESC, (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\') DESC, image_count DESC, LOWER(name) ASC, id ASC`
+			args = append(args, qNorm, prefixNorm, prefixRaw)
+		} else {
+			orderSQL = "image_count DESC, LOWER(name) ASC, id ASC"
 		}
-		if len(normNames) > 0 {
-			q = q.Where("LOWER(name) IN (?)", bun.In(normNames))
-		}
-		return q
+	}
+	// The ORDER BY clause is used both for row numbering and for materialized row order.
+	sql.WriteString(`,
+ordered AS MATERIALIZED (
+  SELECT f.*, ROW_NUMBER() OVER (ORDER BY `)
+	sql.WriteString(orderSQL)
+	sql.WriteString(`) AS ord
+  FROM filtered AS f
+  ORDER BY `)
+	sql.WriteString(orderSQL)
+	sql.WriteString(` LIMIT ? OFFSET ?
+)`)
+	if sortMode != TagSortRecent && sortMode != TagSortName && qNorm != "" {
+		args = append(args, args[len(args)-3], args[len(args)-2], args[len(args)-1])
+	}
+	args = append(args, limit+1, offset)
+
+	sql.WriteString(`
+SELECT
+  COALESCE((
+    SELECT jsonb_object_agg(category, cnt)
+    FROM (SELECT category, COUNT(*)::bigint AS cnt FROM base GROUP BY category) AS cc
+  ), '{}'::jsonb) AS category_counts,
+  (SELECT COUNT(*)::bigint FROM filtered) AS total_count,
+  COALESCE((
+    SELECT jsonb_agg(
+      jsonb_build_object(
+        'id', o.id,
+        'name', o.name,
+        'category', o.category,
+        'image_count', o.image_count,
+        'created_at', o.created_at,
+        'updated_at', o.updated_at,
+        'sample_images', `)
+	if filter.IncludeSamples {
+		sql.WriteString(`COALESCE((
+          SELECT jsonb_agg(jsonb_build_object('id', s.image_id, 'thumbhash', s.thumbhash) ORDER BY s.rn)
+          FROM (
+            SELECT it.image_id, i.thumbhash,
+                   ROW_NUMBER() OVER (ORDER BY i.created_at DESC, i.id DESC) AS rn
+            FROM image_tags AS it
+            JOIN images AS i ON i.id = it.image_id
+            WHERE it.tag_id = o.id AND it.source <> ?
+            ORDER BY i.created_at DESC, i.id DESC
+            LIMIT 4
+          ) AS s
+        ), '[]'::jsonb)`)
+		args = append(args, TagSourceManualRemoved)
+	} else {
+		sql.WriteString(`'[]'::jsonb`)
+	}
+	sql.WriteString(`
+      ) ORDER BY o.ord
+    )
+    FROM ordered AS o
+  ), '[]'::jsonb) AS items`)
+
+	var row struct {
+		CategoryCounts []byte `bun:"category_counts"`
+		TotalCount     int64  `bun:"total_count"`
+		Items          []byte `bun:"items"`
+	}
+	if err := r.conn(ctx).NewRaw(sql.String(), args...).Scan(ctx, &row); err != nil {
+		return nil, fmt.Errorf("query tags: %w", err)
 	}
 
 	categoryCounts := make(map[string]int64, len(AllTagCategories))
 	for _, cat := range AllTagCategories {
 		categoryCounts[cat] = 0
 	}
-
-	var catRows []struct {
-		Category string `bun:"category"`
-		Count    int64  `bun:"count"`
-	}
-	catQ := applyBaseFilters(
-		conn.NewSelect().
-			With("tag_stats", statsCTE).
-			Table("tag_stats").
-			ColumnExpr("category").
-			ColumnExpr("COUNT(*)::bigint AS count").
-			Group("category"),
-	)
-	if err := catQ.Scan(ctx, &catRows); err != nil {
-		return nil, fmt.Errorf("count tag categories: %w", err)
-	}
-	for _, row := range catRows {
-		categoryCounts[row.Category] = row.Count
-	}
-
-	applyFiltered := func(q *bun.SelectQuery) *bun.SelectQuery {
-		q = applyBaseFilters(q)
-		if filter.Category != "" {
-			q = q.Where("category = ?", filter.Category)
+	if len(row.CategoryCounts) > 0 {
+		var counts map[string]int64
+		if err := json.Unmarshal(row.CategoryCounts, &counts); err != nil {
+			return nil, fmt.Errorf("decode tag category counts: %w", err)
 		}
-		return q
-	}
-
-	totalCount, err := applyFiltered(
-		conn.NewSelect().
-			With("tag_stats", statsCTE).
-			Table("tag_stats"),
-	).Count(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("count filtered tags: %w", err)
-	}
-
-	pageQ := applyFiltered(
-		conn.NewSelect().
-			With("tag_stats", statsCTE).
-			Table("tag_stats").
-			Column("id", "name", "category", "image_count", "created_at", "updated_at"),
-	)
-	switch sortMode {
-	case TagSortName:
-		pageQ = pageQ.OrderExpr("LOWER(name) ASC, id ASC")
-	case TagSortRecent:
-		pageQ = pageQ.OrderExpr("updated_at DESC, id DESC")
-	default:
-		if qNorm != "" {
-			prefixNorm := EscapeLikePattern(qNorm) + "%"
-			prefixRaw := EscapeLikePattern(qLower) + "%"
-			pageQ = pageQ.OrderExpr(
-				`(LOWER(name) = ?) DESC, (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\') DESC, image_count DESC, LOWER(name) ASC, id ASC`,
-				qNorm, prefixNorm, prefixRaw,
-			)
-		} else {
-			pageQ = pageQ.OrderExpr("image_count DESC, LOWER(name) ASC, id ASC")
+		for cat, cnt := range counts {
+			categoryCounts[cat] = cnt
 		}
 	}
-	pageQ = pageQ.Limit(int64(limit + 1)).Offset(int64(offset))
 
-	items := make([]TagWithStats, 0, min(limit, 32))
-	if err := pageQ.Scan(ctx, &items); err != nil {
-		return nil, fmt.Errorf("query tags: %w", err)
+	var rawItems []struct {
+		ID           int64     `json:"id"`
+		Name         string    `json:"name"`
+		Category     string    `json:"category"`
+		ImageCount   int64     `json:"image_count"`
+		CreatedAt    time.Time `json:"created_at"`
+		UpdatedAt    time.Time `json:"updated_at"`
+		SampleImages []struct {
+			ID        uuid.UUID `json:"id"`
+			ThumbHash *string   `json:"thumbhash"`
+		} `json:"sample_images"`
 	}
-	for i := range items {
-		items[i].SampleImageIDs = []uuid.UUID{}
-		items[i].SampleImages = []TagSampleImage{}
+	if len(row.Items) > 0 {
+		if err := json.Unmarshal(row.Items, &rawItems); err != nil {
+			return nil, fmt.Errorf("decode tags: %w", err)
+		}
 	}
 
-	hasMore := false
-	if len(items) > limit {
-		hasMore = true
-		items = items[:limit]
+	hasMore := len(rawItems) > limit
+	if hasMore {
+		rawItems = rawItems[:limit]
 	}
-
-	if filter.IncludeSamples && len(items) > 0 {
-		tagIDs := make([]int64, len(items))
-		idxByTagID := make(map[int64]int, len(items))
-		for i, item := range items {
-			tagIDs[i] = item.ID
-			idxByTagID[item.ID] = i
+	items := make([]TagWithStats, 0, len(rawItems))
+	for _, it := range rawItems {
+		sampleIDs := make([]uuid.UUID, 0, len(it.SampleImages))
+		sampleImages := make([]TagSampleImage, 0, len(it.SampleImages))
+		for _, s := range it.SampleImages {
+			sampleIDs = append(sampleIDs, s.ID)
+			sampleImages = append(sampleImages, TagSampleImage{ID: s.ID, ThumbHash: s.ThumbHash})
 		}
-
-		ranked := conn.NewSelect().
-			TableExpr("image_tags AS it").
-			ColumnExpr("it.tag_id").
-			ColumnExpr("it.image_id").
-			ColumnExpr("i.thumbhash").
-			ColumnExpr("ROW_NUMBER() OVER (PARTITION BY it.tag_id ORDER BY i.created_at DESC, i.id DESC) AS rn").
-			Join("JOIN images AS i ON i.id = it.image_id").
-			Where("it.tag_id IN (?) AND it.source <> ?", bun.In(tagIDs), TagSourceManualRemoved)
-
-		var sampleRows []struct {
-			TagID     int64     `bun:"tag_id"`
-			ImageID   uuid.UUID `bun:"image_id"`
-			ThumbHash *string   `bun:"thumbhash"`
-		}
-		if err := conn.NewSelect().
-			TableExpr("(?) AS s", ranked).
-			Column("tag_id", "image_id", "thumbhash").
-			Where("rn <= 4").
-			OrderExpr("tag_id ASC, rn ASC").
-			Scan(ctx, &sampleRows); err != nil {
-			return nil, fmt.Errorf("query tag samples: %w", err)
-		}
-		for _, sr := range sampleRows {
-			if idx, ok := idxByTagID[sr.TagID]; ok {
-				items[idx].SampleImageIDs = append(items[idx].SampleImageIDs, sr.ImageID)
-				items[idx].SampleImages = append(items[idx].SampleImages, TagSampleImage{
-					ID:        sr.ImageID,
-					ThumbHash: sr.ThumbHash,
-				})
-			}
-		}
+		items = append(items, TagWithStats{
+			ID:             it.ID,
+			Name:           it.Name,
+			Category:       it.Category,
+			ImageCount:     it.ImageCount,
+			SampleImageIDs: sampleIDs,
+			SampleImages:   sampleImages,
+			CreatedAt:      it.CreatedAt,
+			UpdatedAt:      it.UpdatedAt,
+		})
 	}
 
 	return &TagListResult{
 		Items:          items,
-		TotalCount:     int64(totalCount),
+		TotalCount:     row.TotalCount,
 		CategoryCounts: categoryCounts,
 		HasMore:        hasMore,
 	}, nil
@@ -675,7 +635,7 @@ func deduplicatePredictedTags(tags []PredictedTagInput) []PredictedTagInput {
 	seen := make(map[string]int, len(tags))
 	out := make([]PredictedTagInput, 0, len(tags))
 	for _, t := range tags {
-		name := strings.TrimSpace(t.Name)
+		name := NormalizeTagName(t.Name)
 		if name == "" {
 			continue
 		}

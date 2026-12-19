@@ -12,9 +12,9 @@ import (
 
 func TestBuildPoolConfig(t *testing.T) {
 	t.Run("database url", func(t *testing.T) {
-		cfg := config.Config{
-			DatabaseURL: "postgres://tan:secret@127.0.0.1:5432/tan?sslmode=disable",
-		}
+		cfg := config.Config{DB: config.DBConfig{
+			URL: "postgres://tan:secret@127.0.0.1:5432/tan?sslmode=disable",
+		}}
 		poolCfg, err := buildPoolConfig(cfg)
 		require.NoError(t, err)
 		assert.Equal(t, "127.0.0.1", poolCfg.ConnConfig.Host)
@@ -22,12 +22,12 @@ func TestBuildPoolConfig(t *testing.T) {
 	})
 
 	t.Run("database socket directory", func(t *testing.T) {
-		cfg := config.Config{
-			DatabaseSocket: "/run/postgresql",
-			DatabasePort:   5432,
-			DatabaseUser:   "tan",
-			DatabaseName:   "tan",
-		}
+		cfg := config.Config{DB: config.DBConfig{
+			Socket: "/run/postgresql",
+			Port:   5432,
+			User:   "tan",
+			Name:   "tan",
+		}}
 		poolCfg, err := buildPoolConfig(cfg)
 		require.NoError(t, err)
 		assert.Equal(t, "/run/postgresql", poolCfg.ConnConfig.Host)
@@ -35,12 +35,12 @@ func TestBuildPoolConfig(t *testing.T) {
 	})
 
 	t.Run("database socket file path trims .s.PGSQL suffix", func(t *testing.T) {
-		cfg := config.Config{
-			DatabaseSocket: "/tmp/pgsock/.s.PGSQL.15432",
-			DatabasePort:   15432,
-			DatabaseUser:   "tan",
-			DatabaseName:   "tan",
-		}
+		cfg := config.Config{DB: config.DBConfig{
+			Socket: "/tmp/pgsock/.s.PGSQL.15432",
+			Port:   15432,
+			User:   "tan",
+			Name:   "tan",
+		}}
 		poolCfg, err := buildPoolConfig(cfg)
 		require.NoError(t, err)
 		assert.Equal(t, "/tmp/pgsock", poolCfg.ConnConfig.Host)

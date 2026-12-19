@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/samber/do/v2"
 	"github.com/stretchr/testify/require"
 
@@ -25,35 +27,54 @@ import (
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
 
+const (
+	testPassword     = "test-password"
+	testPasswordHash = "$2b$12$JVZ7LQcY8/gSh0sKWFPr5.441z7oqMkmTUOC72T3r0..y8LWe1.Si"
+)
+
 type testHarness struct {
 	Injector  *do.RootScope
 	Router    *api.Router
-	AuthRepo  *testutil.MemoryAuthRepo
 	ImageRepo *testutil.MemoryImageRepo
 	TagRepo   *testutil.MemoryTagRepo
+}
+
+type fakePinger struct{}
+
+func (fakePinger) Ping(context.Context) error { return nil }
+
+type fakeVariantEnqueuer struct {
+	ids []uuid.UUID
+}
+
+func (f *fakeVariantEnqueuer) EnqueueImageVariants(_ context.Context, imageID uuid.UUID) error {
+	f.ids = append(f.ids, imageID)
+	return nil
 }
 
 func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injector)) *testHarness {
 	t.Helper()
 
-	if cfg.ListenAddr == "" {
-		cfg.ListenAddr = "127.0.0.1:8080"
+	if cfg.HTTP.ListenAddr == "" {
+		cfg.HTTP.ListenAddr = "127.0.0.1:8080"
 	}
-	if cfg.CookieName == "" {
-		cfg.CookieName = "tan_session"
+	if cfg.Auth.CookieName == "" {
+		cfg.Auth.CookieName = "tan_session"
 	}
-	if cfg.SessionTTL == 0 {
-		cfg.SessionTTL = 24 * time.Hour
+	if cfg.Auth.SessionTTL == 0 {
+		cfg.Auth.SessionTTL = 24 * time.Hour
 	}
-	if cfg.StorageDir == "" {
-		cfg.StorageDir = t.TempDir()
+	if cfg.Auth.PasswordHash == "" {
+		cfg.Auth.PasswordHash = testPasswordHash
 	}
-	if cfg.MaxUploadBytes == 0 {
-		cfg.MaxUploadBytes = 50 * 1024 * 1024
+	if cfg.Storage.Dir == "" {
+		cfg.Storage.Dir = t.TempDir()
+	}
+	if cfg.Storage.MaxUploadBytes == 0 {
+		cfg.Storage.MaxUploadBytes = 50 * 1024 * 1024
 	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	authRepo := testutil.NewMemoryAuthRepo()
 	imageRepo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
 
@@ -66,16 +87,17 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 		media.Package,
 		api.Package,
 	)
-	do.OverrideValue[db.AuthRepository](inj, authRepo)
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
 	do.OverrideValue[db.Transactor](inj, imageRepo)
-	do.OverrideValue[api.Pinger](inj, authRepo)
-	do.OverrideValue[media.VariantJobEnqueuer](inj, nil)
-	do.OverrideValue[jobs.AdminService](inj, nil)
+	do.OverrideValue[api.Pinger](inj, fakePinger{})
+	do.OverrideValue[media.VariantJobEnqueuer](inj, &fakeVariantEnqueuer{})
+	do.OverrideValue[jobs.AdminJobService](inj, newFakeAdminJobService())
 	do.OverrideValue(inj, api.NewRateLimiter(10, 50))
 	do.Bind[*auth.Service, api.AuthService]()(inj)
-	do.Bind[*media.Service, api.MediaService]()(inj)
+	do.Bind[*media.ImageService, api.ImageService]()(inj)
+	do.Bind[*media.LibraryService, api.LibraryService]()(inj)
+	do.Bind[*media.TagService, api.TagService]()(inj)
 
 	for _, fn := range overrides {
 		if fn != nil {
@@ -93,10 +115,20 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	return &testHarness{
 		Injector:  inj,
 		Router:    router,
-		AuthRepo:  authRepo,
 		ImageRepo: imageRepo,
 		TagRepo:   tagRepo,
 	}
+}
+
+func loginTestUser(t *testing.T, h http.Handler) *http.Cookie {
+	t.Helper()
+	rec := doJSON(t, h, http.MethodPost, "/api/v1/auth/login", map[string]string{
+		"password": testPassword,
+	})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	cookie := findCookie(rec.Result().Cookies(), "tan_session")
+	require.NotNil(t, cookie)
+	return cookie
 }
 
 func doJSON(t *testing.T, h http.Handler, method, path string, body any, cookies ...*http.Cookie) *httptest.ResponseRecorder {

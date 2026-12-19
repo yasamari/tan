@@ -74,7 +74,7 @@
 		};
 	});
 
-	const publicPaths = new Set(['/login', '/register']);
+	const publicPaths = new Set(['/login']);
 	let currentPath = $derived(page.url.pathname);
 	let isPublicRoute = $derived(publicPaths.has(currentPath));
 
@@ -82,9 +82,7 @@
 		if (!auth.initialized) return;
 
 		if (!auth.isAuthenticated && !isPublicRoute) {
-			const target =
-				auth.config && !auth.config.has_users ? '/register' : '/login';
-			void goto(target, { replaceState: true });
+			void goto('/login', { replaceState: true });
 			return;
 		}
 

@@ -80,7 +80,7 @@ type Overview struct {
 }
 
 // AdminService exposes task-centric administrative operations for background jobs.
-type AdminService interface {
+type AdminJobService interface {
 	GetOverview(ctx context.Context) (*Overview, error)
 	RunTask(ctx context.Context, taskID, scope string) (bool, error)
 	PauseTask(ctx context.Context, taskID string) (*TaskSummary, error)
@@ -92,7 +92,7 @@ type AdminService interface {
 	DeleteFailedJob(ctx context.Context, id int64) error
 }
 
-var _ AdminService = (*Manager)(nil)
+var _ AdminJobService = (*AdminService)(nil)
 
 func findTask(taskID string) (taskDefinition, bool) {
 	for _, t := range registeredTasks {

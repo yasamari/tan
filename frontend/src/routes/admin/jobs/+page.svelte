@@ -69,11 +69,6 @@
 				void goto('/login', { replaceState: true });
 				return true;
 			}
-			if (err.status === 403) {
-				toast.show('管理者権限が必要です');
-				void goto('/', { replaceState: true });
-				return true;
-			}
 			toast.show(err.detail || fallbackMessage);
 			return false;
 		}
@@ -94,11 +89,6 @@
 				if (err.status === 401) {
 					auth.clearSession();
 					await goto('/login', { replaceState: true });
-					return;
-				}
-				if (err.status === 403) {
-					toast.show('管理者権限が必要です');
-					await goto('/', { replaceState: true });
 					return;
 				}
 				if (!silent) {

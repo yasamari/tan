@@ -14,5 +14,5 @@ var Package = do.Package(
 
 func provideLocalStorage(i do.Injector) (*LocalStorage, error) {
 	cfg := do.MustInvoke[config.Config](i)
-	return NewLocalStorage(cfg.StorageDir)
+	return NewLocalStorage(cfg.Storage.Dir)
 }

@@ -9,10 +9,6 @@
 	let logoutDialogOpen = $state(false);
 	let signingOut = $state(false);
 
-	let userInitial = $derived(
-		auth.user?.username ? auth.user.username.slice(0, 1).toUpperCase() : '?',
-	);
-
 	let currentThemeLabel = $derived.by(() => {
 		const modeLabel =
 			theme.mode === 'light'
@@ -43,57 +39,11 @@
 	<section aria-labelledby="settings-general-heading">
 		<h2 id="settings-general-heading" class="section-subheader">一般</h2>
 		<List>
-			<ListItem
-				href="/settings/account"
-				avatar={userInitial}
-				supportingText="プロフィールとアカウント権限"
-			>
-				{auth.user?.username ?? 'アカウント'}
-				{#snippet end()}
-					<Icon>chevron_right</Icon>
-				{/snippet}
-			</ListItem>
-
 			<ListItem href="/settings/appearance" supportingText={currentThemeLabel}>
 				{#snippet start()}
 					<Icon>palette</Icon>
 				{/snippet}
 				外観
-				{#snippet end()}
-					<Icon>chevron_right</Icon>
-				{/snippet}
-			</ListItem>
-		</List>
-	</section>
-
-	<Divider />
-
-	<section aria-labelledby="settings-security-heading">
-		<h2 id="settings-security-heading" class="section-subheader">
-			セキュリティ
-		</h2>
-		<List>
-			<ListItem
-				href="/settings/password"
-				supportingText="パスワードの更新とセッション保護"
-			>
-				{#snippet start()}
-					<Icon>key</Icon>
-				{/snippet}
-				パスワード変更
-				{#snippet end()}
-					<Icon>chevron_right</Icon>
-				{/snippet}
-			</ListItem>
-
-			<ListItem
-				href="/settings/sessions"
-				supportingText="ログイン中のデバイスとブラウザを管理"
-			>
-				{#snippet start()}
-					<Icon>devices</Icon>
-				{/snippet}
-				セッション管理
 				{#snippet end()}
 					<Icon>chevron_right</Icon>
 				{/snippet}

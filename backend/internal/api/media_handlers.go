@@ -11,7 +11,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/config"
-	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/media"
 )
 
@@ -78,8 +77,6 @@ type ImageDetailResponse struct {
 	Height           *int                   `json:"height,omitempty" doc:"Image height in pixels if known"`
 	ThumbHash        *string                `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
 	CreatedAt        time.Time              `json:"created_at" doc:"Upload timestamp"`
-	UploadedBy       *string                `json:"uploaded_by,omitempty" doc:"Uploader username if available"`
-	CanDelete        bool                   `json:"can_delete" doc:"Whether the current user can delete this artwork"`
 	HasEmbedding     bool                   `json:"has_embedding" doc:"Whether a visual similarity embedding is stored"`
 	Variants         []ImageVariantResponse `json:"variants" nullable:"false" doc:"Available generated image variants"`
 	Tags             []ImageTagResponse     `json:"tags" nullable:"false" doc:"Active tags attached to this artwork"`
@@ -95,16 +92,8 @@ type UploadImageOutput struct {
 	Body ImageResponse
 }
 
-func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc MediaService, logger *slog.Logger) {
-	if logger == nil {
-		logger = slog.Default()
-	}
-
-	maxBodyBytes := cfg.MaxUploadBytes
-	if maxBodyBytes <= 0 {
-		maxBodyBytes = 50 * 1024 * 1024
-	}
-	maxBodyBytes += 1 << 20
+func registerMediaRoutes(cfg config.Config, group *huma.Group, imageSvc ImageService, logger *slog.Logger) {
+	maxBodyBytes := cfg.Storage.MaxUploadBytes + 1<<20
 
 	huma.Register(group, huma.Operation{
 		OperationID:     "uploadImage",
@@ -117,14 +106,6 @@ func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc MediaSer
 		MaxBodyBytes:    maxBodyBytes,
 		BodyReadTimeout: 60 * time.Second,
 	}, func(ctx context.Context, input *UploadImageInput) (*UploadImageOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
-
 		data := input.RawBody.Data()
 		if !data.File.IsSet || data.File.File == nil {
 			return nil, huma.Error422UnprocessableEntity(
@@ -134,8 +115,7 @@ func registerMediaRoutes(cfg config.Config, group *huma.Group, mediaSvc MediaSer
 		}
 		defer func() { _ = data.File.Close() }()
 
-		img, err := mediaSvc.Upload(ctx, media.UploadParams{
-			UserID:           authCtx.User.ID,
+		img, err := imageSvc.Upload(ctx, media.UploadParams{
 			OriginalFilename: data.File.Filename,
 			Reader:           data.File,
 		})
@@ -169,7 +149,7 @@ func parseUUIDPathParam(raw, location string) (uuid.UUID, error) {
 	return id, nil
 }
 
-func toImageSummaryResponse(item db.LibraryImageItem) ImageSummaryResponse {
+func toImageSummaryResponse(item media.ImageSummary) ImageSummaryResponse {
 	return ImageSummaryResponse{
 		ID:               item.ID.String(),
 		OriginalFilename: item.OriginalFilename,
@@ -188,7 +168,7 @@ func toImageSummaryResponse(item db.LibraryImageItem) ImageSummaryResponse {
 	}
 }
 
-func toImageTagResponses(tags []db.ImageTagWithDetails) []ImageTagResponse {
+func toImageTagResponses(tags []media.ImageTag) []ImageTagResponse {
 	out := make([]ImageTagResponse, 0, len(tags))
 	for _, t := range tags {
 		out = append(out, ImageTagResponse{
@@ -228,8 +208,6 @@ func mapMediaError(logger *slog.Logger, err error) error {
 		)
 	case errors.Is(err, media.ErrNotFound):
 		return huma.Error404NotFound("Resource not found")
-	case errors.Is(err, media.ErrForbidden):
-		return huma.Error403Forbidden("You do not have permission to perform this action")
 	case errors.Is(err, media.ErrInvalidCursor):
 		return huma.Error422UnprocessableEntity(
 			"Invalid pagination cursor",

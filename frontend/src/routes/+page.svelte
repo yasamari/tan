@@ -114,7 +114,6 @@
 	let nextCursor = $state<string | undefined>(
 		initialCachedView ? initialCachedView.nextCursor : undefined,
 	);
-	let totalCount = $state(initialCachedView ? initialCachedView.totalCount : 0);
 	let initialLoading = $state(!initialCachedView);
 	let loadingMore = $state(false);
 	let errorMessage = $state('');
@@ -176,7 +175,6 @@
 			search: page.url.search,
 			items,
 			nextCursor,
-			totalCount,
 			density,
 			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
 			containerWidth: lastGridWidth > 0 ? lastGridWidth : undefined,
@@ -225,7 +223,6 @@
 			density = cached.density;
 			items = [...cached.items];
 			nextCursor = cached.nextCursor;
-			totalCount = cached.totalCount;
 			initialLoading = false;
 			libraryEvents.setNavContext(
 				items.map((item) => item.id),
@@ -289,7 +286,6 @@
 			if (seq !== activeFetchSeq) return;
 			items = res.items;
 			nextCursor = res.next_cursor;
-			totalCount = res.total_count;
 			libraryEvents.setNavContext(
 				res.items.map((item) => item.id),
 				currentTargetUrl,
@@ -325,7 +321,6 @@
 			const appended = res.items.filter((item) => !existingIds.has(item.id));
 			items = [...items, ...appended];
 			nextCursor = res.next_cursor;
-			totalCount = res.total_count;
 			libraryEvents.setNavContext(
 				items.map((item) => item.id),
 				currentTargetUrl,
@@ -393,7 +388,9 @@
 	<div class="library-body">
 		<div class="library-toolbar">
 			<div class="toolbar-summary">
-				<span class="result-count"> {totalCount.toLocaleString()} 件 </span>
+				<span class="result-count">
+					{items.length.toLocaleString()}{nextCursor ? '+' : ''} 件
+				</span>
 
 				{#if query}
 					<InputChip

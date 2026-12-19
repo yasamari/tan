@@ -36,7 +36,7 @@ var (
 // PixAIV1Tagger downloads PixAI Tagger v1.0 ONNX assets via go-huggingface and executes
 // hardware-accelerated inference via onnxruntime_go.
 type PixAIV1Tagger struct {
-	cfg    config.Config
+	cfg    config.TaggerConfig
 	logger *slog.Logger
 
 	initMu     sync.Mutex
@@ -47,7 +47,7 @@ type PixAIV1Tagger struct {
 }
 
 // NewPixAIV1Tagger constructs a lazily-initialized PixAIV1Tagger.
-func NewPixAIV1Tagger(cfg config.Config, logger *slog.Logger) *PixAIV1Tagger {
+func NewPixAIV1Tagger(cfg config.TaggerConfig, logger *slog.Logger) *PixAIV1Tagger {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -59,11 +59,11 @@ func NewPixAIV1Tagger(cfg config.Config, logger *slog.Logger) *PixAIV1Tagger {
 
 // ModelID returns the configured Hugging Face model ID (or local directory path).
 func (t *PixAIV1Tagger) ModelID() string {
-	if strings.TrimSpace(t.cfg.TaggerModelID) != "" {
-		return t.cfg.TaggerModelID
+	if strings.TrimSpace(t.cfg.ModelID) != "" {
+		return t.cfg.ModelID
 	}
-	if strings.TrimSpace(t.cfg.TaggerModelDir) != "" {
-		return filepath.Base(t.cfg.TaggerModelDir)
+	if strings.TrimSpace(t.cfg.ModelDir) != "" {
+		return filepath.Base(t.cfg.ModelDir)
 	}
 	return config.DefaultTaggerModelID
 }
@@ -174,12 +174,12 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 	}
 
 	thresholds, err := meta.BuildThresholds(ThresholdOverrides{
-		General:   t.cfg.TaggerThresholdGeneral,
-		Character: t.cfg.TaggerThresholdCharacter,
-		Copyright: t.cfg.TaggerThresholdCopyright,
-		Style:     t.cfg.TaggerThresholdStyle,
-		Meta:      t.cfg.TaggerThresholdMeta,
-		Rating:    t.cfg.TaggerThresholdRating,
+		General:   t.cfg.ThresholdGeneral,
+		Character: t.cfg.ThresholdCharacter,
+		Copyright: t.cfg.ThresholdCopyright,
+		Style:     t.cfg.ThresholdStyle,
+		Meta:      t.cfg.ThresholdMeta,
+		Rating:    t.cfg.ThresholdRating,
 	})
 	if err != nil {
 		return fmt.Errorf("build thresholds: %w", err)
@@ -218,12 +218,12 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 
 func (t *PixAIV1Tagger) resolveModelFiles(ctx context.Context) (configPath, preprocessorPath, modelPath string, err error) {
 	var repo *hub.Repo
-	if localDir := strings.TrimSpace(t.cfg.TaggerModelDir); localDir != "" {
+	if localDir := strings.TrimSpace(t.cfg.ModelDir); localDir != "" {
 		repo = hub.NewLocal(localDir)
 	} else {
-		repo = hub.New(t.cfg.TaggerModelID).
+		repo = hub.New(t.cfg.ModelID).
 			WithProgressBar(false)
-		if rev := strings.TrimSpace(t.cfg.TaggerModelRevision); rev != "" {
+		if rev := strings.TrimSpace(t.cfg.ModelRevision); rev != "" {
 			repo = repo.WithRevision(rev)
 		}
 		if cacheDir := strings.TrimSpace(t.cfg.ModelCacheDir); cacheDir != "" {

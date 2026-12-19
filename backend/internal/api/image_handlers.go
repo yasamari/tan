@@ -26,7 +26,6 @@ type ListImagesOutput struct {
 	Body struct {
 		Items      []ImageSummaryResponse `json:"items" nullable:"false" doc:"Matching library images"`
 		NextCursor string                 `json:"next_cursor,omitempty" doc:"Opaque cursor for fetching the next page"`
-		TotalCount int64                  `json:"total_count" doc:"Total count of matching images"`
 	}
 }
 
@@ -80,11 +79,13 @@ type ImageTagsOutput struct {
 	}
 }
 
-func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.Logger) {
-	if logger == nil {
-		logger = slog.Default()
-	}
-
+func registerImageRoutes(
+	group *huma.Group,
+	imageSvc ImageService,
+	librarySvc LibraryService,
+	tagSvc TagService,
+	logger *slog.Logger,
+) {
 	huma.Register(group, huma.Operation{
 		OperationID: "listImages",
 		Method:      http.MethodGet,
@@ -93,10 +94,7 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Description: "Lists library images with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ListImagesInput) (*ListImagesOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
-		page, nextCursor, err := mediaSvc.ListImages(ctx, media.ListImagesParams{
+		page, nextCursor, err := librarySvc.ListImages(ctx, media.ListImagesParams{
 			Tags:        input.Tags,
 			ExcludeTags: input.ExcludeTags,
 			Query:       input.Query,
@@ -117,7 +115,6 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		out := &ListImagesOutput{}
 		out.Body.Items = items
 		out.Body.NextCursor = nextCursor
-		out.Body.TotalCount = page.TotalCount
 		return out, nil
 	})
 
@@ -126,22 +123,15 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Method:      http.MethodGet,
 		Path:        "/images/{id}",
 		Summary:     "Get artwork detail",
-		Description: "Returns full metadata, variants, active tags, embedding presence, and delete permission for an artwork.",
+		Description: "Returns full metadata, variants, active tags, and embedding presence for an artwork.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ImageIDInput) (*GetImageOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		detail, err := mediaSvc.GetImageDetail(ctx, imageID, authCtx.User.ID, authCtx.User.Role)
+		detail, err := imageSvc.GetImageDetail(ctx, imageID)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}
@@ -170,8 +160,6 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 				Height:           detail.Image.Height,
 				ThumbHash:        detail.Image.ThumbHash,
 				CreatedAt:        detail.Image.CreatedAt,
-				UploadedBy:       detail.UploaderUsername,
-				CanDelete:        detail.CanDelete,
 				HasEmbedding:     detail.HasEmbedding,
 				Variants:         variants,
 				Tags:             toImageTagResponses(detail.Tags),
@@ -187,15 +175,12 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Description: "Streams a thumbnail, preview, or original image file with ETag caching and range support.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *GetImageFileInput) (*huma.StreamResponse, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		opened, err := mediaSvc.OpenImageFile(ctx, imageID, input.Variant)
+		opened, err := imageSvc.OpenImageFile(ctx, imageID, input.Variant)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}
@@ -232,23 +217,16 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Method:        http.MethodDelete,
 		Path:          "/images/{id}",
 		Summary:       "Delete artwork",
-		Description:   "Deletes an image owned by the authenticated user (or any image for administrators).",
+		Description:   "Deletes an image and its generated variants.",
 		Tags:          []string{"Images"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, input *ImageIDInput) (*struct{}, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
-		authCtx, ok := GetAuthenticatedSession(ctx)
-		if !ok {
-			return nil, huma.Error401Unauthorized("Authentication required")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		if err := mediaSvc.DeleteImage(ctx, imageID, authCtx.User.ID, authCtx.User.Role); err != nil {
+		if err := imageSvc.DeleteImage(ctx, imageID); err != nil {
 			return nil, mapMediaError(logger, err)
 		}
 		return nil, nil
@@ -262,30 +240,27 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Description: "Finds visually similar images using stored embedding vectors.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ListSimilarImagesInput) (*ListSimilarImagesOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		items, hasEmbedding, err := mediaSvc.ListSimilarImages(ctx, imageID, input.Limit)
+		result, err := librarySvc.ListSimilarImages(ctx, imageID, input.Limit)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}
 
-		outItems := make([]SimilarImageResponse, 0, len(items))
-		for _, item := range items {
+		outItems := make([]SimilarImageResponse, 0, len(result.Items))
+		for _, item := range result.Items {
 			outItems = append(outItems, SimilarImageResponse{
-				ImageSummaryResponse: toImageSummaryResponse(item.LibraryImageItem),
+				ImageSummaryResponse: toImageSummaryResponse(item.ImageSummary),
 				Similarity:           item.Similarity,
 			})
 		}
 
 		out := &ListSimilarImagesOutput{}
 		out.Body.Items = outItems
-		out.Body.HasEmbedding = hasEmbedding
+		out.Body.HasEmbedding = result.HasEmbedding
 		return out, nil
 	})
 
@@ -297,15 +272,12 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Description: "Manually attaches a tag to an artwork and returns the updated active tags.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *AddImageTagInput) (*ImageTagsOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		tags, err := mediaSvc.AddImageTag(ctx, imageID, input.Body.Name, input.Body.Category)
+		tags, err := tagSvc.AddImageTag(ctx, imageID, input.Body.Name, input.Body.Category)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}
@@ -323,15 +295,12 @@ func registerImageRoutes(group *huma.Group, mediaSvc MediaService, logger *slog.
 		Description: "Suppresses a tag on an artwork (recording a manual tombstone) and returns the updated active tags.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *RemoveImageTagInput) (*ImageTagsOutput, error) {
-		if mediaSvc == nil {
-			return nil, huma.Error503ServiceUnavailable("Media storage service unavailable")
-		}
 		imageID, err := parseUUIDPathParam(input.ID, "path.id")
 		if err != nil {
 			return nil, err
 		}
 
-		tags, err := mediaSvc.RemoveImageTag(ctx, imageID, input.TagID)
+		tags, err := tagSvc.RemoveImageTag(ctx, imageID, input.TagID)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}

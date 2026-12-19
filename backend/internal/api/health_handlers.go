@@ -23,12 +23,10 @@ func registerHealthRoutes(group *huma.Group, pinger Pinger) {
 		Description: "Checks server and PostgreSQL readiness.",
 		Tags:        []string{"System"},
 	}, func(ctx context.Context, _ *struct{}) (*HealthOutput, error) {
-		if pinger != nil {
-			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			defer cancel()
-			if err := pinger.Ping(pingCtx); err != nil {
-				return nil, huma.Error503ServiceUnavailable("Database unavailable")
-			}
+		pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		if err := pinger.Ping(pingCtx); err != nil {
+			return nil, huma.Error503ServiceUnavailable("Database unavailable")
 		}
 		out := &HealthOutput{}
 		out.Body.Status = "ok"

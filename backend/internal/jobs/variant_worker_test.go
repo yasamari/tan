@@ -45,15 +45,12 @@ func TestGenerateImageVariantsWorker_Work(t *testing.T) {
 
 	imageID, err := uuid.NewV7()
 	require.NoError(t, err)
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
 	pngData := testutil.EncodePNG(t, 2000, 1000)
 
 	stored := testutil.StoreOriginal(t, store, imageID, pngData)
 
 	require.NoError(t, repo.CreateImage(ctx, &db.Image{
 		ID:               imageID,
-		UserID:           userID,
 		OriginalFilename: "poster.png",
 		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,

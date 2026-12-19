@@ -11,7 +11,6 @@
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { type Snippet, untrack } from 'svelte';
-	import { auth } from '#lib/auth/auth.svelte.ts';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
 	import { page } from '$app/state';
 
@@ -44,37 +43,23 @@
 		},
 	];
 
-	let navItems = $derived<NavItem[]>(
-		auth.isAdmin
-			? [
-					...baseNavItems,
-					{
-						href: '/admin',
-						label: '管理',
-						icon: 'admin_panel_settings',
-					},
-					{
-						href: '/settings',
-						label: '設定',
-						icon: 'settings',
-					},
-				]
-			: [
-					...baseNavItems,
-					{
-						href: '/settings',
-						label: '設定',
-						icon: 'settings',
-					},
-				],
-	);
+	const navItems: NavItem[] = [
+		...baseNavItems,
+		{
+			href: '/admin',
+			label: '管理',
+			icon: 'admin_panel_settings',
+		},
+		{
+			href: '/settings',
+			label: '設定',
+			icon: 'settings',
+		},
+	];
 
 	const subRouteMeta: Record<string, RouteMeta> = {
 		'/admin/jobs': { title: 'ジョブ管理', backHref: '/admin' },
-		'/settings/account': { title: 'アカウント', backHref: '/settings' },
 		'/settings/appearance': { title: '外観', backHref: '/settings' },
-		'/settings/password': { title: 'パスワード変更', backHref: '/settings' },
-		'/settings/sessions': { title: 'セッション管理', backHref: '/settings' },
 	};
 
 	type Breakpoint = 'compact' | 'medium' | 'expanded';

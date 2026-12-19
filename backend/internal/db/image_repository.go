@@ -2,8 +2,6 @@ package db
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
@@ -49,19 +47,10 @@ func (r *BunImageRepository) CreateImage(ctx context.Context, img *Image) error 
 }
 
 func (r *BunImageRepository) GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error) {
-	img := new(Image)
-	err := r.conn(ctx).NewSelect().
-		Model(img).
+	return scanOne[Image](ctx, r.conn(ctx).NewSelect().
+		Model((*Image)(nil)).
 		Where("id = ?", id).
-		Limit(1).
-		Scan(ctx)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	return img, nil
+		Limit(1))
 }
 
 func (r *BunImageRepository) UpdateImageThumbHash(ctx context.Context, imageID uuid.UUID, thumbHash string) error {
@@ -98,19 +87,10 @@ func (r *BunImageRepository) UpsertImageVariant(ctx context.Context, variant *Im
 }
 
 func (r *BunImageRepository) GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error) {
-	variant := new(ImageVariant)
-	err := r.conn(ctx).NewSelect().
-		Model(variant).
+	return scanOne[ImageVariant](ctx, r.conn(ctx).NewSelect().
+		Model((*ImageVariant)(nil)).
 		Where("image_id = ? AND kind = ?", imageID, kind).
-		Limit(1).
-		Scan(ctx)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	return variant, nil
+		Limit(1))
 }
 
 func (r *BunImageRepository) ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error) {

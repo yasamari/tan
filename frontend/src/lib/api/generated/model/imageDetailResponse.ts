@@ -11,8 +11,6 @@ import type { ImageVariantResponse } from './imageVariantResponse.ts';
 export interface ImageDetailResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Whether the current user can delete this artwork */
-  can_delete: boolean;
   /** Upload timestamp */
   created_at: string;
   /** Whether a visual similarity embedding is stored */
@@ -33,8 +31,6 @@ export interface ImageDetailResponse {
   tags: ImageTagResponse[];
   /** Base64-encoded ThumbHash placeholder if generated */
   thumbhash?: string;
-  /** Uploader username if available */
-  uploaded_by?: string;
   /** Available generated image variants */
   variants: ImageVariantResponse[];
   /** Image width in pixels if known */

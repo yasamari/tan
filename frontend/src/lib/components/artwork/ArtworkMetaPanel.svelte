@@ -61,13 +61,6 @@
 				<dd>{formatDateTime(detail.created_at)}</dd>
 			</div>
 
-			{#if detail.uploaded_by}
-				<div class="meta-row">
-					<dt>投稿者</dt>
-					<dd>{detail.uploaded_by}</dd>
-				</div>
-			{/if}
-
 			<div class="meta-row">
 				<dt>SHA-256</dt>
 				<dd class="sha-cell">

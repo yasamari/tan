@@ -20,21 +20,18 @@ import (
 
 func TestAPI_ListAndUpdateTags(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
-		AllowRegistration: true,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{EnableAPI: true},
 	})
 	h := harness.Router.Handler
 	store, err := do.Invoke[storage.Store](harness.Injector)
 	require.NoError(t, err)
 
-	cookie := registerTestUser(t, h, "tagger")
+	cookie := loginTestUser(t, h)
 	ctx := context.Background()
-	user, err := harness.AuthRepo.GetUserByUsername(ctx, "tagger")
-	require.NoError(t, err)
 
 	now := time.Now().UTC()
-	img1 := seedTestImage(t, harness, store, user.ID, "one.png", 4, 4, now.Add(-2*time.Minute), true)
-	img2 := seedTestImage(t, harness, store, user.ID, "two.png", 4, 4, now.Add(-1*time.Minute), false)
+	img1 := seedTestImage(t, harness, store, "one.png", 4, 4, now.Add(-2*time.Minute), true)
+	img2 := seedTestImage(t, harness, store, "two.png", 4, 4, now.Add(-1*time.Minute), false)
 
 	emb := make([]float32, 1024)
 	emb[0] = 1.0
@@ -57,7 +54,16 @@ func TestAPI_ListAndUpdateTags(t *testing.T) {
 		},
 		Embedding: emb,
 	}))
-	require.NoError(t, harness.TagRepo.RemoveManualImageTag(ctx, img2.ID, "unused_later", db.TagCategoryGeneral))
+	tagsBeforeRemove, err := harness.TagRepo.ListImageTags(ctx, img2.ID)
+	require.NoError(t, err)
+	var unusedTagID int64
+	for _, tag := range tagsBeforeRemove {
+		if tag.Name == "unused_later" {
+			unusedTagID = tag.TagID
+		}
+	}
+	require.NotZero(t, unusedTagID)
+	require.NoError(t, harness.TagRepo.RemoveManualImageTagByID(ctx, img2.ID, unusedTagID))
 
 	// List used tags with samples
 	listRec := doJSON(t, h, http.MethodGet, "/api/v1/tags?only_used=true&include_samples=true", nil, cookie)

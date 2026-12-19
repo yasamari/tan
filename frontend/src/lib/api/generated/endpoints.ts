@@ -9,11 +9,7 @@ import type {
   AddImageTagInputBody,
   AdminJobTaskResponse,
   AdminJobsOverviewOutputBody,
-  AuthConfigOutputBody,
-  AuthSessionOutputBody,
   CancelWaitingAdminTaskOutputBody,
-  ChangePasswordInputBody,
-  ChangePasswordOutputBody,
   ClearFailedAdminTaskOutputBody,
   GetImageFileParams,
   HealthOutputBody,
@@ -22,16 +18,14 @@ import type {
   ImageTagsOutputBody,
   ListImagesOutputBody,
   ListImagesParams,
-  ListSessionsOutputBody,
   ListSimilarImagesOutputBody,
   ListSimilarImagesParams,
   ListTagsOutputBody,
   ListTagsParams,
   LoginInputBody,
+  LoginOutputBody,
   MeOutputBody,
-  RegisterInputBody,
   RetryFailedAdminTaskOutputBody,
-  RevokeOtherSessionsOutputBody,
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
   TagResponse,
@@ -334,31 +328,6 @@ export const runAdminJobTask = async (taskId: string,
 
 
 
-export const getGetAuthConfigUrl = () => {
-
-
-
-
-  return `/api/v1/auth/config`
-}
-
-/**
- * Returns public registration availability and initial setup status.
- * @summary Authentication configuration
- */
-export const getAuthConfig = async ( options?: Parameters<typeof customFetch>[1]): Promise<AuthConfigOutputBody> => {
-
-  return customFetch<AuthConfigOutputBody>(getGetAuthConfigUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
 export const getLoginUrl = () => {
 
 
@@ -368,12 +337,12 @@ export const getLoginUrl = () => {
 }
 
 /**
- * Authenticates with username and password and issues an HttpOnly session cookie.
+ * Authenticates with the shared library password and issues a signed HttpOnly session cookie.
  * @summary Log in
  */
-export const login = async (loginInputBody: NonReadonly<LoginInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AuthSessionOutputBody> => {
+export const login = async (loginInputBody: NonReadonly<LoginInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<LoginOutputBody> => {
 
-  return customFetch<AuthSessionOutputBody>(getLoginUrl(),
+  return customFetch<LoginOutputBody>(getLoginUrl(),
   {
     ...options,
     ...jsonRequestOptions('POST', loginInputBody, options?.headers)
@@ -391,7 +360,7 @@ export const getLogoutUrl = () => {
 }
 
 /**
- * Revokes the current session and clears the session cookie.
+ * Clears the session cookie.
  * @summary Log out
  */
 export const logout = async ( options?: Parameters<typeof customFetch>[1]): Promise<void> => {
@@ -416,8 +385,8 @@ export const getGetMeUrl = () => {
 }
 
 /**
- * Returns the authenticated user and current session metadata.
- * @summary Get current user and session
+ * Returns the expiration of the authenticated session cookie.
+ * @summary Get session status
  */
 export const getMe = async ( options?: Parameters<typeof customFetch>[1]): Promise<MeOutputBody> => {
 
@@ -425,127 +394,6 @@ export const getMe = async ( options?: Parameters<typeof customFetch>[1]): Promi
   {
     ...options,
     method: 'GET'
-
-
-  }
-);}
-
-
-
-export const getChangePasswordUrl = () => {
-
-
-
-
-  return `/api/v1/auth/password`
-}
-
-/**
- * Verifies the current password, updates the password hash, rotates the current session token, and optionally revokes other sessions.
- * @summary Change password
- */
-export const changePassword = async (changePasswordInputBody: NonReadonly<ChangePasswordInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ChangePasswordOutputBody> => {
-
-  return customFetch<ChangePasswordOutputBody>(getChangePasswordUrl(),
-  {
-    ...options,
-    ...jsonRequestOptions('PUT', changePasswordInputBody, options?.headers)
-  }
-);}
-
-
-
-export const getRegisterUrl = () => {
-
-
-
-
-  return `/api/v1/auth/register`
-}
-
-/**
- * Creates a new account (the first user is granted admin role) and starts an HttpOnly session.
- * @summary Register user
- */
-export const register = async (registerInputBody: NonReadonly<RegisterInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AuthSessionOutputBody> => {
-
-  return customFetch<AuthSessionOutputBody>(getRegisterUrl(),
-  {
-    ...options,
-    ...jsonRequestOptions('POST', registerInputBody, options?.headers)
-  }
-);}
-
-
-
-export const getRevokeOtherSessionsUrl = () => {
-
-
-
-
-  return `/api/v1/auth/sessions`
-}
-
-/**
- * Revokes all active sessions for the current user except the current session.
- * @summary Revoke other sessions
- */
-export const revokeOtherSessions = async ( options?: Parameters<typeof customFetch>[1]): Promise<RevokeOtherSessionsOutputBody> => {
-
-  return customFetch<RevokeOtherSessionsOutputBody>(getRevokeOtherSessionsUrl(),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-export const getListSessionsUrl = () => {
-
-
-
-
-  return `/api/v1/auth/sessions`
-}
-
-/**
- * Lists all non-expired sessions belonging to the authenticated user.
- * @summary List active sessions
- */
-export const listSessions = async ( options?: Parameters<typeof customFetch>[1]): Promise<ListSessionsOutputBody> => {
-
-  return customFetch<ListSessionsOutputBody>(getListSessionsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-export const getRevokeSessionUrl = (id: string,) => {
-
-
-
-
-  return `/api/v1/auth/sessions/${id}`
-}
-
-/**
- * Revokes a specific active session owned by the authenticated user.
- * @summary Revoke session
- */
-export const revokeSession = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
-
-  return customFetch<void>(getRevokeSessionUrl(id),
-  {
-    ...options,
-    method: 'DELETE'
 
 
   }
@@ -665,7 +513,7 @@ export const getDeleteImageUrl = (id: string,) => {
 }
 
 /**
- * Deletes an image owned by the authenticated user (or any image for administrators).
+ * Deletes an image and its generated variants.
  * @summary Delete artwork
  */
 export const deleteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
@@ -690,7 +538,7 @@ export const getGetImageUrl = (id: string,) => {
 }
 
 /**
- * Returns full metadata, variants, active tags, embedding presence, and delete permission for an artwork.
+ * Returns full metadata, variants, active tags, and embedding presence for an artwork.
  * @summary Get artwork detail
  */
 export const getImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImageDetailResponse> => {

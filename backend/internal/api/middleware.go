@@ -13,7 +13,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/yasamari/tan/backend/internal/auth"
-	"github.com/yasamari/tan/backend/internal/db"
 )
 
 type contextKey int
@@ -26,17 +25,13 @@ const (
 // RequestMeta holds client network metadata extracted before Huma routing.
 type RequestMeta struct {
 	IPAddress string
-	UserAgent string
 }
 
-// WithRequestMeta injects sanitized client IP and User-Agent into the request context.
+// WithRequestMeta injects the sanitized client IP into the request context.
 func WithRequestMeta(trustProxy bool) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			meta := RequestMeta{
-				IPAddress: extractClientIP(r, trustProxy),
-				UserAgent: r.UserAgent(),
-			}
+			meta := RequestMeta{IPAddress: extractClientIP(r, trustProxy)}
 			ctx := context.WithValue(r.Context(), requestMetaContextKey, meta)
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})
@@ -51,23 +46,14 @@ func GetRequestMeta(ctx context.Context) RequestMeta {
 
 // RequireAuth validates the session cookie and injects the authenticated session into ctx.
 func RequireAuth(api huma.API, authSvc AuthService, cookieName string, logger *slog.Logger) func(huma.Context, func(huma.Context)) {
-	if logger == nil {
-		logger = slog.Default()
-	}
 	return func(ctx huma.Context, next func(huma.Context)) {
-		if authSvc == nil {
-			_ = huma.WriteErr(api, ctx, http.StatusServiceUnavailable, "Authentication service unavailable")
-			return
-		}
-
 		cookie, err := huma.ReadCookie(ctx, cookieName)
 		if err != nil || cookie.Value == "" {
 			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
 			return
 		}
-		rawToken := cookie.Value
 
-		authenticated, err := authSvc.Authenticate(ctx.Context(), rawToken)
+		authenticated, err := authSvc.Authenticate(ctx.Context(), cookie.Value)
 		if err != nil {
 			if errors.Is(err, auth.ErrUnauthorized) {
 				_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
@@ -86,22 +72,6 @@ func RequireAuth(api huma.API, authSvc AuthService, cookieName string, logger *s
 func GetAuthenticatedSession(ctx context.Context) (*auth.AuthenticatedSession, bool) {
 	sess, ok := ctx.Value(authSessionContextKey).(*auth.AuthenticatedSession)
 	return sess, ok && sess != nil
-}
-
-// RequireAdmin verifies that the authenticated user has the admin role.
-func RequireAdmin(api huma.API) func(huma.Context, func(huma.Context)) {
-	return func(ctx huma.Context, next func(huma.Context)) {
-		authCtx, ok := GetAuthenticatedSession(ctx.Context())
-		if !ok {
-			_ = huma.WriteErr(api, ctx, http.StatusUnauthorized, "Authentication required")
-			return
-		}
-		if authCtx.User.Role != db.RoleAdmin {
-			_ = huma.WriteErr(api, ctx, http.StatusForbidden, "Administrator privileges required")
-			return
-		}
-		next(ctx)
-	}
 }
 
 func extractClientIP(r *http.Request, trustProxy bool) string {
@@ -142,21 +112,51 @@ type statusRecorder struct {
 }
 
 func (sr *statusRecorder) WriteHeader(status int) {
+	if sr.status != 0 {
+		return
+	}
 	sr.status = status
 	sr.ResponseWriter.WriteHeader(status)
+}
+
+func (sr *statusRecorder) Write(b []byte) (int, error) {
+	if sr.status == 0 {
+		sr.WriteHeader(http.StatusOK)
+	}
+	return sr.ResponseWriter.Write(b)
+}
+
+// Unwrap returns the underlying ResponseWriter for http.ResponseController.
+func (sr *statusRecorder) Unwrap() http.ResponseWriter {
+	return sr.ResponseWriter
+}
+
+// Flush forwards streaming flushes to the underlying ResponseWriter when supported.
+func (sr *statusRecorder) Flush() {
+	if flusher, ok := sr.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
 }
 
 func withRequestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasPrefix(r.URL.Path, "/api/") {
+				next.ServeHTTP(w, r)
+				return
+			}
 			start := time.Now()
-			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			rec := &statusRecorder{ResponseWriter: w}
 			next.ServeHTTP(rec, r)
+			status := rec.status
+			if status == 0 {
+				status = http.StatusOK
+			}
 			logger.Info(
 				"http request",
 				"method", r.Method,
 				"path", r.URL.Path,
-				"status", rec.status,
+				"status", status,
 				"duration_ms", time.Since(start).Milliseconds(),
 			)
 		})
@@ -166,13 +166,17 @@ func withRequestLogging(logger *slog.Logger) func(http.Handler) http.Handler {
 func withRecovery(logger *slog.Logger) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rec := &statusRecorder{ResponseWriter: w}
 			defer func() {
-				if rec := recover(); rec != nil {
-					logger.Error("panic recovered", "panic", rec, "stack", string(debug.Stack()))
-					http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
+				if recovered := recover(); recovered != nil {
+					logger.Error("panic recovered", "panic", recovered, "stack", string(debug.Stack()))
+					if rec.status != 0 {
+						return
+					}
+					http.Error(rec, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 				}
 			}()
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(rec, r)
 		})
 	}
 }

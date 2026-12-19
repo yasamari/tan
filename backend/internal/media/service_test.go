@@ -42,13 +42,10 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	repo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(repo)
 	enqueuer := &fakeEnqueuer{}
-	svc := NewService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
+	svc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
 
 	pngBytes := testutil.EncodePNG(t, 2, 2)
 	img, err := svc.Upload(ctx, UploadParams{
-		UserID:           userID,
 		OriginalFilename: `C:\fakepath\anime girl.png`,
 		Reader:           bytes.NewReader(pngBytes),
 	})
@@ -73,9 +70,8 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	// Simulate DB failure: stored file must be deleted cleanly
 	failingRepo := testutil.NewMemoryImageRepo()
 	failingRepo.Err = errors.New("db failure")
-	failingSvc := NewService(failingRepo, testutil.NewMemoryTagRepo(failingRepo), failingRepo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
+	failingSvc := NewImageService(failingRepo, testutil.NewMemoryTagRepo(failingRepo), failingRepo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
 	_, err = failingSvc.Upload(ctx, UploadParams{
-		UserID:           userID,
 		OriginalFilename: "rollback.png",
 		Reader:           bytes.NewReader(pngBytes),
 	})
@@ -83,9 +79,8 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 
 	// Simulate River enqueue failure: stored file must be deleted cleanly and repo rolled back
 	failingEnq := &fakeEnqueuer{err: errors.New("river insert failed")}
-	failingEnqSvc := NewService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, failingEnq)
+	failingEnqSvc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, failingEnq)
 	_, err = failingEnqSvc.Upload(ctx, UploadParams{
-		UserID:           userID,
 		OriginalFilename: "enqueue-fail.png",
 		Reader:           bytes.NewReader(pngBytes),
 	})
@@ -105,9 +100,7 @@ func TestService_UploadFormats(t *testing.T) {
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
 	repo := testutil.NewMemoryImageRepo()
-	svc := NewService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024*1024, nil)
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
+	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024*1024, &fakeEnqueuer{})
 
 	cases := []struct {
 		name     string
@@ -128,8 +121,7 @@ func TestService_UploadFormats(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			img, err := svc.Upload(ctx, UploadParams{
-				UserID:           userID,
-				OriginalFilename: "upload" + tc.wantExt,
+						OriginalFilename: "upload" + tc.wantExt,
 				Reader:           bytes.NewReader(tc.data),
 			})
 			require.NoError(t, err)
@@ -160,26 +152,24 @@ func TestService_UploadRejections(t *testing.T) {
 	store, err := storage.NewLocalStorage(baseDir)
 	require.NoError(t, err)
 	repo := testutil.NewMemoryImageRepo()
-	svc := NewService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024, nil)
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
+	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024, &fakeEnqueuer{})
 
-	_, err = svc.Upload(ctx, UploadParams{UserID: userID, OriginalFilename: "empty.png", Reader: bytes.NewReader(nil)})
+	_, err = svc.Upload(ctx, UploadParams{OriginalFilename: "empty.png", Reader: bytes.NewReader(nil)})
 	require.ErrorIs(t, err, ErrEmptyFile)
 
-	_, err = svc.Upload(ctx, UploadParams{UserID: userID, OriginalFilename: "fake.png", Reader: strings.NewReader("<html><body>not an image</body></html>")})
+	_, err = svc.Upload(ctx, UploadParams{OriginalFilename: "fake.png", Reader: strings.NewReader("<html><body>not an image</body></html>")})
 	require.ErrorIs(t, err, ErrUnsupportedMediaType)
 
-	_, err = svc.Upload(ctx, UploadParams{UserID: userID, OriginalFilename: "vector.svg", Reader: strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)})
+	_, err = svc.Upload(ctx, UploadParams{OriginalFilename: "vector.svg", Reader: strings.NewReader(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`)})
 	require.ErrorIs(t, err, ErrUnsupportedMediaType)
 
 	corruptPNG := []byte("\x89PNG\r\n\x1a\ncorrupted-png-payload")
-	_, err = svc.Upload(ctx, UploadParams{UserID: userID, OriginalFilename: "corrupt.png", Reader: bytes.NewReader(corruptPNG)})
+	_, err = svc.Upload(ctx, UploadParams{OriginalFilename: "corrupt.png", Reader: bytes.NewReader(corruptPNG)})
 	require.ErrorIs(t, err, ErrInvalidImage)
 
 	pngBytes := testutil.EncodePNG(t, 2, 2)
-	tooLargeSvc := NewService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), int64(len(pngBytes)-1), nil)
-	_, err = tooLargeSvc.Upload(ctx, UploadParams{UserID: userID, OriginalFilename: "large.png", Reader: bytes.NewReader(pngBytes)})
+	tooLargeSvc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), int64(len(pngBytes)-1), &fakeEnqueuer{})
+	_, err = tooLargeSvc.Upload(ctx, UploadParams{OriginalFilename: "large.png", Reader: bytes.NewReader(pngBytes)})
 	require.ErrorIs(t, err, ErrFileTooLarge)
 
 	assert.Empty(t, repo.Images())

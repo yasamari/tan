@@ -14,6 +14,4 @@ export interface ListImagesOutputBody {
   items: ImageSummaryResponse[];
   /** Opaque cursor for fetching the next page */
   next_cursor?: string;
-  /** Total count of matching images */
-  total_count: number;
 }

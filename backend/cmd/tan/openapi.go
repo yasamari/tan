@@ -8,10 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/samber/do/v2"
-
 	"github.com/yasamari/tan/backend/internal/api"
-	"github.com/yasamari/tan/backend/internal/app"
 	"github.com/yasamari/tan/backend/internal/config"
 )
 
@@ -23,18 +20,27 @@ func runOpenAPI(args []string, logger *slog.Logger) error {
 	}
 
 	cfg := config.Config{
-		ListenAddr:     "127.0.0.1:8080",
-		CookieName:     "tan_session",
-		SessionTTL:     720 * time.Hour,
-		StorageDir:     "./.data/storage",
-		MaxUploadBytes: 50 * 1024 * 1024,
-		EnableAPI:      true,
+		HTTP: config.HTTPConfig{
+			ListenAddr: "127.0.0.1:8080",
+			EnableAPI:  true,
+		},
+		Storage: config.StorageConfig{
+			Dir:            "./.data/storage",
+			MaxUploadBytes: 50 * 1024 * 1024,
+		},
+		Auth: config.AuthConfig{
+			CookieName:   "tan_session",
+			CookieSecure: true,
+			SessionTTL:   720 * time.Hour,
+		},
 	}
 
-	injector := app.NewOpenAPIContainer(cfg, logger)
-	router, err := do.Invoke[*api.Router](injector)
+	router, err := api.NewSchemaRouter(cfg)
 	if err != nil {
 		return fmt.Errorf("build router for openapi: %w", err)
+	}
+	if router.API == nil {
+		return fmt.Errorf("openapi router has no API instance")
 	}
 
 	specBytes, err := router.API.OpenAPI().DowngradeYAML()

@@ -10,15 +10,9 @@ export interface LoginInputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   /**
-     * Account password
+     * Shared library password
      * @minLength 1
-     * @maxLength 128
+     * @maxLength 1024
      */
   password: string;
-  /**
-     * Account username
-     * @minLength 1
-     * @maxLength 64
-     */
-  username: string;
 }

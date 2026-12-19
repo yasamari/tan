@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -17,20 +18,47 @@ type Router struct {
 }
 
 // NewRouter constructs the HTTP handler and Huma v2 API instance.
-// Service fields in deps may be nil when building the router strictly to export the OpenAPI schema.
 func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 	if deps.Logger == nil {
-		deps.Logger = slog.Default()
+		return nil, errors.New("logger must not be nil")
 	}
-	if deps.AuthRateLimiter == nil {
-		// 15 burst attempts, replenishing 1 every 4 seconds per client IP.
-		deps.AuthRateLimiter = NewRateLimiter(0.25, 15)
+	if cfg.HTTP.EnableAPI {
+		if deps.AuthRateLimiter == nil {
+			return nil, errors.New("auth rate limiter must not be nil")
+		}
+		if deps.AuthService == nil {
+			return nil, errors.New("auth service must not be nil")
+		}
+		if deps.Pinger == nil {
+			return nil, errors.New("pinger must not be nil")
+		}
+		if deps.ImageService == nil {
+			return nil, errors.New("image service must not be nil")
+		}
+		if deps.LibraryService == nil {
+			return nil, errors.New("library service must not be nil")
+		}
+		if deps.TagService == nil {
+			return nil, errors.New("tag service must not be nil")
+		}
+		if deps.AdminJobService == nil {
+			return nil, errors.New("admin job service must not be nil")
+		}
 	}
+	return buildRouter(cfg, deps)
+}
 
+// NewSchemaRouter constructs a router strictly to export the OpenAPI schema without runtime services.
+func NewSchemaRouter(cfg config.Config) (*Router, error) {
+	cfg.HTTP.EnableAPI = true
+	return buildRouter(cfg, RouterDeps{Logger: slog.Default()})
+}
+
+func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 	mux := http.NewServeMux()
 	var humaAPI huma.API
 
-	if cfg.EnableAPI {
+	if cfg.HTTP.EnableAPI {
 		humaCfg := huma.DefaultConfig("tan API", "0.1.0")
 		humaCfg.Info.Description = "Self-hosted anime image library API"
 		humaCfg.OpenAPIPath = "/api/openapi"
@@ -40,7 +68,7 @@ func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 			"sessionCookie": {
 				Type: "apiKey",
 				In:   "cookie",
-				Name: cfg.CookieName,
+				Name: cfg.Auth.CookieName,
 			},
 		}
 
@@ -51,27 +79,25 @@ func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		authed.UseSimpleModifier(func(op *huma.Operation) {
 			op.Security = []map[string][]string{{"sessionCookie": {}}}
 		})
-		authed.UseMiddleware(RequireAuth(humaAPI, deps.AuthService, cfg.CookieName, deps.Logger))
+		authed.UseMiddleware(RequireAuth(humaAPI, deps.AuthService, cfg.Auth.CookieName, deps.Logger))
 
 		admin := huma.NewGroup(humaAPI, "/api/v1/admin")
 		admin.UseSimpleModifier(func(op *huma.Operation) {
 			op.Security = []map[string][]string{{"sessionCookie": {}}}
 		})
-		admin.UseMiddleware(RequireAuth(humaAPI, deps.AuthService, cfg.CookieName, deps.Logger))
-		admin.UseMiddleware(RequireAdmin(humaAPI))
+		admin.UseMiddleware(RequireAuth(humaAPI, deps.AuthService, cfg.Auth.CookieName, deps.Logger))
 
 		registerHealthRoutes(public, deps.Pinger)
 		registerPublicAuthRoutes(cfg, public, deps.AuthService)
-		registerProtectedAuthRoutes(cfg, authed, deps.AuthService)
-		registerSessionRoutes(cfg, authed, deps.AuthService)
-		registerMediaRoutes(cfg, authed, deps.MediaService, deps.Logger)
-		registerImageRoutes(authed, deps.MediaService, deps.Logger)
-		registerTagRoutes(authed, deps.MediaService, deps.Logger)
+		registerProtectedAuthRoutes(cfg, authed)
+		registerMediaRoutes(cfg, authed, deps.ImageService, deps.Logger)
+		registerImageRoutes(authed, deps.ImageService, deps.LibraryService, deps.TagService, deps.Logger)
+		registerTagRoutes(authed, deps.TagService, deps.Logger)
 		registerAdminRoutes(admin, deps.AdminJobService, deps.Logger)
 	}
 
-	if cfg.EnableFrontend && cfg.StaticDir != "" {
-		mux.Handle("/", newSPAHandler(cfg.StaticDir))
+	if cfg.HTTP.EnableFrontend && cfg.HTTP.StaticDir != "" {
+		mux.Handle("/", newSPAHandler(cfg.HTTP.StaticDir))
 	} else {
 		mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
 			writeProblemNotFound(w)
@@ -79,23 +105,20 @@ func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 	}
 
 	cop := http.NewCrossOriginProtection()
-	for _, origin := range cfg.TrustedOrigins {
+	for _, origin := range cfg.HTTP.TrustedOrigins {
 		if err := cop.AddTrustedOrigin(origin); err != nil {
 			return nil, err
 		}
 	}
 
 	rateLimitMiddleware := deps.AuthRateLimiter.Middleware(func(r *http.Request) bool {
-		if r.Method != http.MethodPost {
-			return false
-		}
-		return r.URL.Path == "/api/v1/auth/login" || r.URL.Path == "/api/v1/auth/register"
+		return r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login"
 	})
 
 	handler := withRecovery(deps.Logger)(
 		withRequestLogging(deps.Logger)(
 			withSecurityHeaders(
-				WithRequestMeta(cfg.TrustProxy)(
+				WithRequestMeta(cfg.HTTP.TrustProxy)(
 					cop.Handler(
 						rateLimitMiddleware(mux),
 					),

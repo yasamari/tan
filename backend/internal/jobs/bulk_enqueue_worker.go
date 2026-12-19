@@ -2,7 +2,6 @@ package jobs
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -68,6 +67,7 @@ type BulkEnqueueTaskWorker struct {
 func NewBulkEnqueueTaskWorker(
 	imageRepo db.ImageRepository,
 	tagRepo db.TagRepository,
+	inserter batchJobInserter,
 	logger *slog.Logger,
 ) *BulkEnqueueTaskWorker {
 	if logger == nil {
@@ -76,6 +76,7 @@ func NewBulkEnqueueTaskWorker(
 	return &BulkEnqueueTaskWorker{
 		imageRepo: imageRepo,
 		tagRepo:   tagRepo,
+		inserter:  inserter,
 		pageSize:  defaultBulkEnqueuePageSize,
 		logger:    logger,
 	}
@@ -94,11 +95,7 @@ func (w *BulkEnqueueTaskWorker) Work(ctx context.Context, job *river.Job[BulkEnq
 
 	inserter := w.inserter
 	if inserter == nil {
-		client, err := river.ClientFromContextSafely[*sql.Tx](ctx)
-		if err != nil {
-			return fmt.Errorf("resolve river client from context: %w", err)
-		}
-		inserter = client
+		return errors.New("job inserter is not configured")
 	}
 
 	var (

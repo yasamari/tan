@@ -159,42 +159,6 @@ components:
         - last_rebuilt_at
         - needs_rebuild
       type: object
-    AuthConfigOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/AuthConfigOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        has_users:
-          description: Whether at least one user exists
-          type: boolean
-        registration_enabled:
-          description: Whether new user registration is currently enabled
-          type: boolean
-      required:
-        - registration_enabled
-        - has_users
-      type: object
-    AuthSessionOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/AuthSessionOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        session:
-          $ref: "#/components/schemas/SessionResponse"
-        user:
-          $ref: "#/components/schemas/UserResponse"
-      required:
-        - user
-        - session
-      type: object
     CancelWaitingAdminTaskOutputBody:
       additionalProperties: false
       properties:
@@ -210,51 +174,6 @@ components:
           type: integer
       required:
         - cancelled_count
-      type: object
-    ChangePasswordInputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/ChangePasswordInputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        current_password:
-          description: Current password
-          maxLength: 128
-          minLength: 1
-          type: string
-        new_password:
-          description: New password
-          maxLength: 128
-          minLength: 8
-          type: string
-        revoke_other_sessions:
-          description: Revoke all other active sessions (defaults to true)
-          type: boolean
-      required:
-        - current_password
-        - new_password
-      type: object
-    ChangePasswordOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/ChangePasswordOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        revoked_sessions:
-          description: Number of other sessions revoked
-          format: int64
-          type: integer
-        session:
-          $ref: "#/components/schemas/SessionResponse"
-      required:
-        - session
-        - revoked_sessions
       type: object
     ClearFailedAdminTaskOutputBody:
       additionalProperties: false
@@ -349,9 +268,6 @@ components:
           format: uri
           readOnly: true
           type: string
-        can_delete:
-          description: Whether the current user can delete this artwork
-          type: boolean
         created_at:
           description: Upload timestamp
           format: date-time
@@ -388,9 +304,6 @@ components:
         thumbhash:
           description: Base64-encoded ThumbHash placeholder if generated
           type: string
-        uploaded_by:
-          description: Uploader username if available
-          type: string
         variants:
           description: Available generated image variants
           items:
@@ -407,7 +320,6 @@ components:
         - size_bytes
         - sha256
         - created_at
-        - can_delete
         - has_embedding
         - variants
         - tags
@@ -629,30 +541,8 @@ components:
         next_cursor:
           description: Opaque cursor for fetching the next page
           type: string
-        total_count:
-          description: Total count of matching images
-          format: int64
-          type: integer
       required:
         - items
-        - total_count
-      type: object
-    ListSessionsOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/ListSessionsOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        sessions:
-          items:
-            $ref: "#/components/schemas/SessionResponse"
-          nullable: true
-          type: array
-      required:
-        - sessions
       type: object
     ListSimilarImagesOutputBody:
       additionalProperties: false
@@ -718,18 +608,26 @@ components:
           readOnly: true
           type: string
         password:
-          description: Account password
-          maxLength: 128
-          minLength: 1
-          type: string
-        username:
-          description: Account username
-          maxLength: 64
+          description: Shared library password
+          maxLength: 1024
           minLength: 1
           type: string
       required:
-        - username
         - password
+      type: object
+    LoginOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/LoginOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        session:
+          $ref: "#/components/schemas/SessionResponse"
+      required:
+        - session
       type: object
     MeOutputBody:
       additionalProperties: false
@@ -742,34 +640,8 @@ components:
           type: string
         session:
           $ref: "#/components/schemas/SessionResponse"
-        user:
-          $ref: "#/components/schemas/UserResponse"
       required:
-        - user
         - session
-      type: object
-    RegisterInputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/RegisterInputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        password:
-          description: Account password
-          maxLength: 128
-          minLength: 8
-          type: string
-        username:
-          description: Desired username
-          maxLength: 32
-          minLength: 3
-          type: string
-      required:
-        - username
-        - password
       type: object
     RetryFailedAdminTaskOutputBody:
       additionalProperties: false
@@ -786,22 +658,6 @@ components:
           type: integer
       required:
         - retried_count
-      type: object
-    RevokeOtherSessionsOutputBody:
-      additionalProperties: false
-      properties:
-        $schema:
-          description: A URL to the JSON Schema for this object.
-          example: https://example.com/api/schemas/RevokeOtherSessionsOutputBody.json
-          format: uri
-          readOnly: true
-          type: string
-        revoked_count:
-          description: Number of other sessions revoked
-          format: int64
-          type: integer
-      required:
-        - revoked_count
       type: object
     RunAdminTaskInputBody:
       additionalProperties: false
@@ -839,39 +695,12 @@ components:
     SessionResponse:
       additionalProperties: false
       properties:
-        created_at:
-          description: Session creation timestamp
-          format: date-time
-          type: string
-        current:
-          description: Whether this session is the caller's current session
-          type: boolean
         expires_at:
           description: Session expiration timestamp
           format: date-time
           type: string
-        id:
-          description: Session ID
-          format: uuid
-          type: string
-        ip_address:
-          description: Client IP recorded when the session was created
-          type: string
-        last_used_at:
-          description: Last activity timestamp
-          format: date-time
-          type: string
-        user_agent:
-          description: User-Agent recorded when the session was created
-          type: string
       required:
-        - id
-        - user_agent
-        - ip_address
-        - created_at
-        - last_used_at
         - expires_at
-        - current
       type: object
     SimilarImageResponse:
       additionalProperties: false
@@ -1055,32 +884,6 @@ components:
           type: string
       required:
         - category
-      type: object
-    UserResponse:
-      additionalProperties: false
-      properties:
-        created_at:
-          description: Account creation timestamp
-          format: date-time
-          type: string
-        id:
-          description: User ID
-          format: uuid
-          type: string
-        role:
-          description: User role
-          enum:
-            - admin
-            - user
-          type: string
-        username:
-          description: Username
-          type: string
-      required:
-        - id
-        - username
-        - role
-        - created_at
       type: object
   securitySchemes:
     sessionCookie:
@@ -1369,29 +1172,9 @@ paths:
       summary: Run background task
       tags:
         - Admin
-  /api/v1/auth/config:
-    get:
-      description: Returns public registration availability and initial setup status.
-      operationId: getAuthConfig
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthConfigOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      summary: Authentication configuration
-      tags:
-        - Auth
   /api/v1/auth/login:
     post:
-      description: Authenticates with username and password and issues an HttpOnly session cookie.
+      description: Authenticates with the shared library password and issues a signed HttpOnly session cookie.
       operationId: login
       requestBody:
         content:
@@ -1404,7 +1187,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/AuthSessionOutputBody"
+                $ref: "#/components/schemas/LoginOutputBody"
           description: OK
           headers:
             Set-Cookie:
@@ -1422,7 +1205,7 @@ paths:
         - Auth
   /api/v1/auth/logout:
     post:
-      description: Revokes the current session and clears the session cookie.
+      description: Clears the session cookie.
       operationId: logout
       responses:
         "204":
@@ -1445,7 +1228,7 @@ paths:
         - Auth
   /api/v1/auth/me:
     get:
-      description: Returns the authenticated user and current session metadata.
+      description: Returns the expiration of the authenticated session cookie.
       operationId: getMe
       responses:
         "200":
@@ -1462,148 +1245,9 @@ paths:
           description: Error
       security:
         - sessionCookie: []
-      summary: Get current user and session
+      summary: Get session status
       tags:
         - Auth
-  /api/v1/auth/password:
-    put:
-      description: Verifies the current password, updates the password hash, rotates the current session token, and optionally revokes other sessions.
-      operationId: changePassword
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/ChangePasswordInputBody"
-        required: true
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ChangePasswordOutputBody"
-          description: OK
-          headers:
-            Set-Cookie:
-              schema:
-                description: Rotated session cookie header
-                type: string
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      security:
-        - sessionCookie: []
-      summary: Change password
-      tags:
-        - Auth
-  /api/v1/auth/register:
-    post:
-      description: Creates a new account (the first user is granted admin role) and starts an HttpOnly session.
-      operationId: register
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/RegisterInputBody"
-        required: true
-      responses:
-        "201":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AuthSessionOutputBody"
-          description: Created
-          headers:
-            Set-Cookie:
-              schema:
-                description: Session cookie header
-                type: string
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      summary: Register user
-      tags:
-        - Auth
-  /api/v1/auth/sessions:
-    delete:
-      description: Revokes all active sessions for the current user except the current session.
-      operationId: revokeOtherSessions
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/RevokeOtherSessionsOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      security:
-        - sessionCookie: []
-      summary: Revoke other sessions
-      tags:
-        - Sessions
-    get:
-      description: Lists all non-expired sessions belonging to the authenticated user.
-      operationId: listSessions
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ListSessionsOutputBody"
-          description: OK
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      security:
-        - sessionCookie: []
-      summary: List active sessions
-      tags:
-        - Sessions
-  /api/v1/auth/sessions/{id}:
-    delete:
-      description: Revokes a specific active session owned by the authenticated user.
-      operationId: revokeSession
-      parameters:
-        - description: Target session ID
-          in: path
-          name: id
-          required: true
-          schema:
-            description: Target session ID
-            format: uuid
-            type: string
-      responses:
-        "204":
-          description: No Content
-          headers:
-            Set-Cookie:
-              schema:
-                description: Cleared session cookie when revoking the current session
-                type: string
-        default:
-          content:
-            application/problem+json:
-              schema:
-                $ref: "#/components/schemas/ErrorModel"
-          description: Error
-      security:
-        - sessionCookie: []
-      summary: Revoke session
-      tags:
-        - Sessions
   /api/v1/health:
     get:
       description: Checks server and PostgreSQL readiness.
@@ -1756,7 +1400,7 @@ paths:
         - Images
   /api/v1/images/{id}:
     delete:
-      description: Deletes an image owned by the authenticated user (or any image for administrators).
+      description: Deletes an image and its generated variants.
       operationId: deleteImage
       parameters:
         - description: Image ID
@@ -1782,7 +1426,7 @@ paths:
       tags:
         - Images
     get:
-      description: Returns full metadata, variants, active tags, embedding presence, and delete permission for an artwork.
+      description: Returns full metadata, variants, active tags, and embedding presence for an artwork.
       operationId: getImage
       parameters:
         - description: Image ID

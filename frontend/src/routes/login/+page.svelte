@@ -7,12 +7,10 @@
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 
-	let username = $state('');
 	let password = $state('');
 	let showPassword = $state(false);
 	let submitting = $state(false);
 	let formError = $state('');
-	let usernameIssues = $state<TextFieldIssue[] | undefined>(undefined);
 	let passwordIssues = $state<TextFieldIssue[] | undefined>(undefined);
 
 	async function handleSubmit(event: SubmitEvent) {
@@ -20,28 +18,23 @@
 		if (submitting) return;
 
 		formError = '';
-		usernameIssues = undefined;
 		passwordIssues = undefined;
 
-		if (!username.trim()) {
-			usernameIssues = [{ message: 'ユーザー名を入力してください' }];
-		}
 		if (!password) {
 			passwordIssues = [{ message: 'パスワードを入力してください' }];
 		}
-		if (usernameIssues || passwordIssues) return;
+		if (passwordIssues) return;
 
 		submitting = true;
 		try {
-			await auth.login(username.trim(), password);
+			await auth.login(password);
 			toast.show('ログインしました');
 			await goto('/', { replaceState: true });
 		} catch (err: unknown) {
 			if (err instanceof ApiError) {
-				usernameIssues = err.issuesFor('username');
 				passwordIssues = err.issuesFor('password');
 				if (err.status === 401) {
-					formError = 'ユーザー名またはパスワードが正しくありません。';
+					formError = 'パスワードが正しくありません。';
 				} else if (err.status === 429) {
 					formError =
 						'試行回数が上限に達しました。しばらく待ってから再試行してください。';
@@ -59,7 +52,7 @@
 
 <AuthLayout
 	title="ログイン"
-	subtitle="続行するにはアカウントにログインしてください。"
+	subtitle="続行するにはパスワードを入力してください。"
 >
 	<form class="auth-form" onsubmit={handleSubmit} novalidate>
 		{#if formError}
@@ -68,17 +61,6 @@
 				<span>{formError}</span>
 			</div>
 		{/if}
-
-		<TextField
-			label="ユーザー名"
-			name="username"
-			variant="outlined"
-			autocomplete="username"
-			bind:value={username}
-			issues={usernameIssues}
-			required
-			disabled={submitting}
-		/>
 
 		<TextField
 			label="パスワード"
@@ -116,12 +98,6 @@
 				ログイン
 			</Button>
 		</div>
-
-		{#if auth.config?.registration_enabled}
-			<div class="auth-footer">
-				<Button variant="text" href="/register">アカウントを作成</Button>
-			</div>
-		{/if}
 	</form>
 </AuthLayout>
 
@@ -151,11 +127,5 @@
 
 	:global(.submit-btn) {
 		width: 100%;
-	}
-
-	.auth-footer {
-		display: flex;
-		justify-content: center;
-		margin-top: 0.25rem;
 	}
 </style>

@@ -8,12 +8,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/riverqueue/river"
 	"github.com/riverqueue/river/rivertype"
-	"github.com/uptrace/bun"
 
 	"github.com/yasamari/tan/backend/internal/db"
 )
 
-func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
+func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 	tasks, err := m.loadTaskSummaries(ctx)
 	if err != nil {
 		return nil, err
@@ -133,7 +132,7 @@ func (m *Manager) GetOverview(ctx context.Context) (*Overview, error) {
 	}, nil
 }
 
-func (m *Manager) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) {
+func (m *AdminService) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) {
 	queueNames := make([]string, 0, len(registeredTasks))
 	byQueue := make(map[string]*TaskSummary, len(registeredTasks))
 	summaries := make([]TaskSummary, len(registeredTasks))
@@ -143,18 +142,9 @@ func (m *Manager) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) 
 		queueNames = append(queueNames, def.queueName)
 	}
 
-	var counts []struct {
-		QueueName string `bun:"queue"`
-		State     string `bun:"state"`
-		Count     int64  `bun:"count"`
-	}
-	if err := m.bunDB.NewSelect().
-		Table("river_job").
-		ColumnExpr("queue, state::text AS state, COUNT(*) AS count").
-		Where("queue IN (?)", bun.In(queueNames)).
-		Group("queue", "state").
-		Scan(ctx, &counts); err != nil {
-		return nil, fmt.Errorf("count river jobs by task: %w", err)
+	counts, err := loadRiverJobCounts(ctx, m.bunDB, queueNames)
+	if err != nil {
+		return nil, err
 	}
 
 	for _, row := range counts {
@@ -188,7 +178,7 @@ func (m *Manager) loadTaskSummaries(ctx context.Context) ([]TaskSummary, error) 
 	return summaries, nil
 }
 
-func (m *Manager) loadTaskSummary(ctx context.Context, taskID string) (*TaskSummary, error) {
+func (m *AdminService) loadTaskSummary(ctx context.Context, taskID string) (*TaskSummary, error) {
 	summaries, err := m.loadTaskSummaries(ctx)
 	if err != nil {
 		return nil, err

@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/samber/do/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -27,6 +29,8 @@ import (
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
 
+const testPasswordHash = "$2b$12$JVZ7LQcY8/gSh0sKWFPr5.441z7oqMkmTUOC72T3r0..y8LWe1.Si"
+
 type failingShutdowner struct {
 	err error
 }
@@ -35,15 +39,45 @@ func (f *failingShutdowner) Shutdown(_ context.Context) error {
 	return f.err
 }
 
+type stubPinger struct{}
+
+func (stubPinger) Ping(context.Context) error { return nil }
+
+// Stubs embed their interfaces so only the non-nil router dependency checks are exercised.
+type stubImageService struct{ api.ImageService }
+type stubLibraryService struct{ api.LibraryService }
+type stubTagService struct{ api.TagService }
+type stubAdminJobService struct{ jobs.AdminJobService }
+
+func syntheticDBHandle(t *testing.T) *db.Handle {
+	t.Helper()
+	dsn := "postgres://tan:tan@127.0.0.1:1/tan?sslmode=disable"
+	sqlDB, err := sql.Open("pgx", dsn)
+	require.NoError(t, err)
+	pool, err := pgxpool.New(context.Background(), dsn)
+	require.NoError(t, err)
+	return &db.Handle{SQL: sqlDB, Pool: pool}
+}
+
+func invokedNames(inj *do.RootScope) map[string]struct{} {
+	out := make(map[string]struct{})
+	for _, desc := range inj.ListInvokedServices() {
+		out[desc.Service] = struct{}{}
+	}
+	return out
+}
+
 func TestNewContainer_FrontendOnlySkipsDBAndStorage(t *testing.T) {
 	staticDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "index.html"), []byte("<!doctype html><title>tan</title>"), 0o644))
 
 	cfg := config.Config{
-		ListenAddr:     "127.0.0.1:8080",
-		StaticDir:      staticDir,
-		EnableFrontend: true,
-		EnableAPI:      false,
+		HTTP: config.HTTPConfig{
+			ListenAddr:     "127.0.0.1:8080",
+			StaticDir:      staticDir,
+			EnableFrontend: true,
+			EnableAPI:      false,
+		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
@@ -52,16 +86,19 @@ func TestNewContainer_FrontendOnlySkipsDBAndStorage(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, srv)
 
-	invoked := make(map[string]struct{})
-	for _, desc := range inj.ListInvokedServices() {
-		invoked[desc.Service] = struct{}{}
+	invoked := invokedNames(inj)
+	for _, name := range []string{
+		do.NameOf[*db.Handle](),
+		do.NameOf[*storage.LocalStorage](),
+		do.NameOf[*jobs.JobRuntime](),
+		do.NameOf[*jobs.JobEnqueuer](),
+		do.NameOf[*auth.Service](),
+		do.NameOf[*media.ImageService](),
+		do.NameOf[*media.LibraryService](),
+		do.NameOf[*media.TagService](),
+	} {
+		assert.NotContains(t, invoked, name)
 	}
-
-	assert.NotContains(t, invoked, do.NameOf[*db.Handle]())
-	assert.NotContains(t, invoked, do.NameOf[*storage.LocalStorage]())
-	assert.NotContains(t, invoked, do.NameOf[*jobs.Manager]())
-	assert.NotContains(t, invoked, do.NameOf[*auth.Service]())
-	assert.NotContains(t, invoked, do.NameOf[*media.Service]())
 
 	req := httptest.NewRequest(http.MethodGet, "/", nil)
 	rec := httptest.NewRecorder()
@@ -71,71 +108,157 @@ func TestNewContainer_FrontendOnlySkipsDBAndStorage(t *testing.T) {
 	require.NoError(t, app.Shutdown(inj, 5*time.Second))
 }
 
-func TestNewContainer_CloneWithOverrides(t *testing.T) {
+func TestNewContainer_APIOnlyCreatesNoWorkerClient(t *testing.T) {
 	cfg := config.Config{
-		ListenAddr:        "127.0.0.1:8080",
-		CookieName:        "tan_session",
-		SessionTTL:        24 * time.Hour,
-		AllowRegistration: true,
-		StorageDir:        t.TempDir(),
-		MaxUploadBytes:    10 * 1024 * 1024,
-		EnableAPI:         true,
+		HTTP: config.HTTPConfig{
+			ListenAddr: "127.0.0.1:8080",
+			EnableAPI:  true,
+		},
+		Auth: config.AuthConfig{
+			PasswordHash: testPasswordHash,
+			CookieName:   "tan_session",
+			SessionTTL:   24 * time.Hour,
+		},
+		Worker: config.WorkerConfig{
+			EnableImageVariantWorker: false,
+			EnableTaggerWorker:       false,
+			EnableVectorIndexWorker:  false,
+		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	inj := app.NewContainer(cfg, logger)
 
-	base := app.NewContainer(cfg, logger)
-	testInj := base.Clone()
+	do.OverrideValue[api.Pinger](inj, stubPinger{})
+	do.OverrideValue[api.ImageService](inj, stubImageService{})
+	do.OverrideValue[api.LibraryService](inj, stubLibraryService{})
+	do.OverrideValue[api.TagService](inj, stubTagService{})
+	do.OverrideValue[jobs.AdminJobService](inj, stubAdminJobService{})
 
-	authRepo := testutil.NewMemoryAuthRepo()
-	imageRepo := testutil.NewMemoryImageRepo()
-	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
-	do.OverrideValue[db.AuthRepository](testInj, authRepo)
-	do.OverrideValue[db.ImageRepository](testInj, imageRepo)
-	do.OverrideValue[db.TagRepository](testInj, tagRepo)
-	do.OverrideValue[db.Transactor](testInj, imageRepo)
-	do.OverrideValue[api.Pinger](testInj, authRepo)
-	do.OverrideValue[media.VariantJobEnqueuer](testInj, nil)
-	do.OverrideValue[jobs.AdminService](testInj, nil)
-
-	srv, err := do.Invoke[*http.Server](testInj)
+	srv, err := do.Invoke[*http.Server](inj)
 	require.NoError(t, err)
 	require.NotNil(t, srv)
+
+	invoked := invokedNames(inj)
+	assert.Contains(t, invoked, do.NameOf[*auth.Service]())
+	assert.NotContains(t, invoked, do.NameOf[*jobs.JobRuntime]())
+	assert.NotContains(t, invoked, do.NameOf[*jobs.JobEnqueuer]())
+	assert.NotContains(t, invoked, do.NameOf[*db.Handle]())
+	assert.NotContains(t, invoked, do.NameOf[*media.ImageService]())
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
 	rec := httptest.NewRecorder()
 	srv.Handler.ServeHTTP(rec, req)
 	assert.Equal(t, http.StatusOK, rec.Code)
 
-	require.NoError(t, app.Shutdown(testInj, 5*time.Second))
+	require.NoError(t, app.Shutdown(inj, 5*time.Second))
 }
 
-func TestNewOpenAPIContainer(t *testing.T) {
+func TestNewContainer_WorkerOnlySkipsHTTPAndAuth(t *testing.T) {
+	storageDir := t.TempDir()
 	cfg := config.Config{
-		ListenAddr:     "127.0.0.1:8080",
-		CookieName:     "tan_session",
-		SessionTTL:     720 * time.Hour,
-		StorageDir:     "./.data/storage",
-		MaxUploadBytes: 50 * 1024 * 1024,
-		EnableAPI:      true,
+		HTTP: config.HTTPConfig{
+			EnableFrontend: false,
+			EnableAPI:      false,
+		},
+		Storage: config.StorageConfig{
+			Dir:            storageDir,
+			MaxUploadBytes: 10 * 1024 * 1024,
+		},
+		Worker: config.WorkerConfig{
+			EnableImageVariantWorker: true,
+			ImageVariantConcurrency:  1,
+		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	inj := app.NewContainer(cfg, logger)
 
-	inj := app.NewOpenAPIContainer(cfg, logger)
-	router, err := do.Invoke[*api.Router](inj)
+	imageRepo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
+	do.OverrideValue[*db.Handle](inj, syntheticDBHandle(t))
+	do.OverrideValue[db.ImageRepository](inj, imageRepo)
+	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[db.Transactor](inj, imageRepo)
+
+	runtime, err := do.Invoke[*jobs.JobRuntime](inj)
 	require.NoError(t, err)
-	require.NotNil(t, router)
-	require.NotNil(t, router.API)
+	require.NotNil(t, runtime)
 
-	yamlBytes, err := router.API.OpenAPI().DowngradeYAML()
+	enqueuer, err := do.Invoke[*jobs.JobEnqueuer](inj)
 	require.NoError(t, err)
-	assert.Contains(t, string(yamlBytes), "openapi: 3.0.3")
+	require.NotNil(t, enqueuer)
 
-	invoked := make(map[string]struct{})
-	for _, desc := range inj.ListInvokedServices() {
-		invoked[desc.Service] = struct{}{}
+	store, err := do.Invoke[storage.Store](inj)
+	require.NoError(t, err)
+	require.NotNil(t, store)
+	_, err = os.Stat(storageDir)
+	require.NoError(t, err)
+
+	invoked := invokedNames(inj)
+	assert.NotContains(t, invoked, do.NameOf[*http.Server]())
+	assert.NotContains(t, invoked, do.NameOf[*api.Router]())
+	assert.NotContains(t, invoked, do.NameOf[*auth.Service]())
+	assert.NotContains(t, invoked, do.NameOf[*media.ImageService]())
+	assert.NotContains(t, invoked, do.NameOf[*jobs.AdminService]())
+
+	require.NoError(t, runtime.Stop(context.Background()))
+	require.NoError(t, app.Shutdown(inj, 5*time.Second))
+}
+
+func TestNewContainer_APIAndWorkerCoLocated(t *testing.T) {
+	cfg := config.Config{
+		HTTP: config.HTTPConfig{
+			ListenAddr: "127.0.0.1:8080",
+			EnableAPI:  true,
+		},
+		Storage: config.StorageConfig{
+			Dir:            t.TempDir(),
+			MaxUploadBytes: 10 * 1024 * 1024,
+		},
+		Auth: config.AuthConfig{
+			PasswordHash: testPasswordHash,
+			CookieName:   "tan_session",
+			SessionTTL:   24 * time.Hour,
+		},
+		Worker: config.WorkerConfig{
+			EnableImageVariantWorker: true,
+			ImageVariantConcurrency:  1,
+		},
 	}
-	assert.NotContains(t, invoked, do.NameOf[*db.Handle]())
-	assert.NotContains(t, invoked, do.NameOf[*storage.LocalStorage]())
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	inj := app.NewContainer(cfg, logger)
+
+	imageRepo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
+	do.OverrideValue[*db.Handle](inj, syntheticDBHandle(t))
+	do.OverrideValue[db.ImageRepository](inj, imageRepo)
+	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[db.Transactor](inj, imageRepo)
+	do.OverrideValue[api.Pinger](inj, stubPinger{})
+
+	srv, err := do.Invoke[*http.Server](inj)
+	require.NoError(t, err)
+	require.NotNil(t, srv)
+
+	runtime, err := do.Invoke[*jobs.JobRuntime](inj)
+	require.NoError(t, err)
+	require.NotNil(t, runtime)
+
+	enqueuer, err := do.Invoke[*jobs.JobEnqueuer](inj)
+	require.NoError(t, err)
+	require.NotNil(t, enqueuer)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/health", nil)
+	rec := httptest.NewRecorder()
+	srv.Handler.ServeHTTP(rec, req)
+	assert.Equal(t, http.StatusOK, rec.Code)
+
+	invoked := invokedNames(inj)
+	assert.Contains(t, invoked, do.NameOf[*auth.Service]())
+	assert.Contains(t, invoked, do.NameOf[*media.ImageService]())
+	assert.Contains(t, invoked, do.NameOf[*jobs.JobRuntime]())
+
+	require.NoError(t, runtime.Stop(context.Background()))
+	require.NoError(t, app.Shutdown(inj, 5*time.Second))
 }
 
 func TestShutdown_JoinsErrors(t *testing.T) {

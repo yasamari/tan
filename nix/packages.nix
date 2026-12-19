@@ -78,11 +78,28 @@
         '';
         meta = tan-backend.meta;
       };
+
+      hash-password = pkgs.writeShellApplication {
+        name = "tan-hash-password";
+        runtimeInputs = [ pkgs.mkpasswd ];
+        text = ''
+          if [ -t 0 ] || [ $# -gt 0 ]; then
+            exec mkpasswd -m bcrypt -R 12 "$@"
+          else
+            exec mkpasswd -m bcrypt -R 12 -s
+          fi
+        '';
+      };
     in
     {
       packages = {
         inherit tan-backend tan-frontend tan vchord;
         default = tan;
+      };
+
+      apps.hash-password = {
+        type = "app";
+        program = lib.getExe hash-password;
       };
     };
 }

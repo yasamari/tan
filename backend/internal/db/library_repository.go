@@ -95,7 +95,6 @@ type LibraryFilter struct {
 // LibraryImageItem represents a summary image item returned for library and similarity grids.
 type LibraryImageItem struct {
 	ID               uuid.UUID `bun:"id"`
-	UserID           uuid.UUID `bun:"user_id"`
 	OriginalFilename string    `bun:"original_filename"`
 	MimeType         string    `bun:"mime_type"`
 	SizeBytes        int64     `bun:"size_bytes"`
@@ -111,18 +110,16 @@ type LibraryImageItem struct {
 	Rating           *string   `bun:"rating"`
 }
 
-// LibraryPage holds a page of library images plus cursor and total match count.
+// LibraryPage holds a page of library images plus its next cursor.
 type LibraryPage struct {
 	Items      []LibraryImageItem
 	NextCursor *LibraryCursor
-	TotalCount int64
 }
 
-// ImageDetailRecord bundles an image, optional uploader username, and generated variants.
+// ImageDetailRecord bundles an image and its generated variants.
 type ImageDetailRecord struct {
-	Image            Image
-	UploaderUsername *string
-	Variants         []ImageVariant
+	Image    Image
+	Variants []ImageVariant
 }
 
 // SimilarImageItem pairs a library image item with its cosine similarity score.
@@ -190,18 +187,6 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	}
 
 	conn := r.conn(ctx)
-	countQ := applyLibraryWhereClauses(
-		conn.NewSelect().Model((*Image)(nil)),
-		filter.Tags,
-		filter.ExcludeTags,
-		filter.Query,
-		taggedMode,
-	)
-	totalCount, err := countQ.Count(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("count library images: %w", err)
-	}
-
 	pageQ := applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
 	pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
@@ -229,29 +214,14 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	return &LibraryPage{
 		Items:      items,
 		NextCursor: nextCursor,
-		TotalCount: int64(totalCount),
 	}, nil
 }
 
-// GetImageDetail fetches image metadata, optional uploader username, and variants.
+// GetImageDetail fetches image metadata and variants.
 func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error) {
-	var row struct {
-		Image            `bun:",extend"`
-		UploaderUsername *string `bun:"uploader_username"`
-	}
-	err := r.conn(ctx).NewSelect().
-		Model((*Image)(nil)).
-		ColumnExpr("i.*").
-		ColumnExpr("u.username AS uploader_username").
-		Join("LEFT JOIN users AS u ON u.id = i.user_id").
-		Where("i.id = ?", id).
-		Limit(1).
-		Scan(ctx, &row)
+	img, err := r.GetImageByID(ctx, id)
 	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("query image detail: %w", err)
+		return nil, err
 	}
 
 	variants, err := r.ListImageVariants(ctx, id)
@@ -260,9 +230,8 @@ func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (
 	}
 
 	return &ImageDetailRecord{
-		Image:            row.Image,
-		UploaderUsername: row.UploaderUsername,
-		Variants:         variants,
+		Image:    *img,
+		Variants: variants,
 	}, nil
 }
 
@@ -295,30 +264,28 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 	}
 
 	conn := r.conn(ctx)
-	exists, err := conn.NewSelect().
-		Model((*Image)(nil)).
-		Where("id = ?", imageID).
-		Exists(ctx)
-	if err != nil {
-		return nil, false, fmt.Errorf("check image existence: %w", err)
+	var probe struct {
+		ID        uuid.UUID `bun:"id"`
+		Embedding *string   `bun:"embedding"`
 	}
-	if !exists {
-		return nil, false, ErrNotFound
-	}
-
-	var embeddingLiteral string
-	err = conn.NewSelect().
-		Model((*ImageEmbedding)(nil)).
-		ColumnExpr("embedding::text").
-		Where("image_id = ?", imageID).
+	err := conn.NewSelect().
+		TableExpr("images AS i").
+		ColumnExpr("i.id").
+		ColumnExpr("ie.embedding::text AS embedding").
+		Join("LEFT JOIN image_embeddings AS ie ON ie.image_id = i.id").
+		Where("i.id = ?", imageID).
 		Limit(1).
-		Scan(ctx, &embeddingLiteral)
+		Scan(ctx, &probe)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
-			return []SimilarImageItem{}, false, nil
+			return nil, false, ErrNotFound
 		}
 		return nil, false, fmt.Errorf("load image embedding: %w", err)
 	}
+	if probe.Embedding == nil || *probe.Embedding == "" {
+		return []SimilarImageItem{}, false, nil
+	}
+	embeddingLiteral := *probe.Embedding
 
 	q := applyLibrarySummarySelect(
 		conn.NewSelect().
@@ -341,7 +308,6 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
 	return q.
 		ColumnExpr("i.id").
-		ColumnExpr("i.user_id").
 		ColumnExpr("i.original_filename").
 		ColumnExpr("i.mime_type").
 		ColumnExpr("i.size_bytes").

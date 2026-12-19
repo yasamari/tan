@@ -22,9 +22,7 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	handle, err := Open(ctx, config.Config{
-		DatabaseURL: dsn,
-	})
+	handle, err := Open(ctx, config.Config{DB: config.DBConfig{URL: dsn}})
 	require.NoError(t, err)
 	defer func() { _ = handle.Close() }()
 
@@ -34,14 +32,6 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 	var extVersion string
 	require.NoError(t, handle.Pool.QueryRow(ctx, `SELECT extversion FROM pg_extension WHERE extname = 'vchord'`).Scan(&extVersion))
 	assert.Equal(t, "1.5.0", extVersion)
-
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
-	_, err = handle.Pool.Exec(ctx, `
-		INSERT INTO users (id, username, password_hash, role)
-		VALUES ($1, $2, 'hash', 'admin')
-	`, userID, "pg_tester_"+userID.String()[:8])
-	require.NoError(t, err)
 
 	imgRepo := NewImageRepository(handle.Bun)
 	tagRepo := NewTagRepository(handle.Bun)
@@ -55,7 +45,6 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 	for _, id := range []uuid.UUID{img1ID, img2ID} {
 		require.NoError(t, imgRepo.CreateImage(ctx, &Image{
 			ID:               id,
-			UserID:           userID,
 			OriginalFilename: id.String() + ".png",
 			StoragePath:      "originals/" + id.String() + ".png",
 			MimeType:         "image/png",
@@ -91,7 +80,16 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 	}))
 
 	// 2. Manual deletion of "solo" and manual addition of "custom_manual_tag"
-	require.NoError(t, tagRepo.RemoveManualImageTag(ctx, img1ID, "solo", TagCategoryGeneral))
+	tagsBeforeRemove, err := tagRepo.ListImageTags(ctx, img1ID)
+	require.NoError(t, err)
+	var soloTagID int64
+	for _, tg := range tagsBeforeRemove {
+		if tg.Name == "solo" {
+			soloTagID = tg.TagID
+		}
+	}
+	require.NotZero(t, soloTagID)
+	require.NoError(t, tagRepo.RemoveManualImageTagByID(ctx, img1ID, soloTagID))
 	require.NoError(t, tagRepo.AddManualImageTag(ctx, img1ID, "custom_manual_tag", TagCategoryArtist))
 
 	// 3. Re-generate tags: "solo" must stay deleted, "custom_manual_tag" stays manual_added,
@@ -157,14 +155,12 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 		Limit:       10,
 	})
 	require.NoError(t, err)
-	assert.Equal(t, int64(1), page.TotalCount)
 	require.Len(t, page.Items, 1)
 	assert.Equal(t, img1ID, page.Items[0].ID)
 
 	detail, err := imgRepo.GetImageDetail(ctx, img1ID)
 	require.NoError(t, err)
 	assert.Equal(t, img1ID, detail.Image.ID)
-	require.NotNil(t, detail.UploaderUsername)
 
 	similar, hasEmb, err := imgRepo.ListSimilarImages(ctx, img1ID, 10)
 	require.NoError(t, err)

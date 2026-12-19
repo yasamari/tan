@@ -17,5 +17,5 @@ var Package = do.Package(
 func providePixAIV1Tagger(i do.Injector) (*PixAIV1Tagger, error) {
 	cfg := do.MustInvoke[config.Config](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewPixAIV1Tagger(cfg, logger), nil
+	return NewPixAIV1Tagger(cfg.Tagger, logger), nil
 }

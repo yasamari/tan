@@ -12,14 +12,15 @@ import (
 	"github.com/yasamari/tan/backend/internal/tagger"
 )
 
-// Package provides the River job workers, job manager, and admin job service.
+// Package provides the River job workers, runtime, enqueuer, and admin job service.
 var Package = do.Package(
 	do.Lazy(provideGenerateImageVariantsWorker),
 	do.Lazy(provideTagImageWorker),
 	do.Lazy(provideMaintainVectorIndexWorker),
 	do.Lazy(provideBulkEnqueueTaskWorker),
-	do.Lazy(provideManager),
-	do.Bind[*Manager, AdminService](),
+	do.Lazy(provideJobEnqueuer),
+	do.Lazy(provideJobRuntime),
+	do.Lazy(provideAdminService),
 )
 
 func provideGenerateImageVariantsWorker(i do.Injector) (*GenerateImageVariantsWorker, error) {
@@ -27,8 +28,9 @@ func provideGenerateImageVariantsWorker(i do.Injector) (*GenerateImageVariantsWo
 	tagRepo := do.MustInvoke[db.TagRepository](i)
 	store := do.MustInvoke[storage.Store](i)
 	processor := do.MustInvoke[imaging.Processor](i)
+	enqueuer := do.MustInvoke[*JobEnqueuer](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewGenerateImageVariantsWorker(repo, store, processor, tagRepo, nil, logger), nil
+	return NewGenerateImageVariantsWorker(repo, store, processor, tagRepo, enqueuer, logger), nil
 }
 
 func provideTagImageWorker(i do.Injector) (*TagImageWorker, error) {
@@ -49,33 +51,70 @@ func provideMaintainVectorIndexWorker(i do.Injector) (*MaintainVectorIndexWorker
 func provideBulkEnqueueTaskWorker(i do.Injector) (*BulkEnqueueTaskWorker, error) {
 	repo := do.MustInvoke[db.ImageRepository](i)
 	tagRepo := do.MustInvoke[db.TagRepository](i)
+	enqueuer := do.MustInvoke[*JobEnqueuer](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewBulkEnqueueTaskWorker(repo, tagRepo, logger), nil
+	return NewBulkEnqueueTaskWorker(repo, tagRepo, enqueuer, logger), nil
 }
 
-func provideManager(i do.Injector) (*Manager, error) {
+func provideJobEnqueuer(i do.Injector) (*JobEnqueuer, error) {
+	handle := do.MustInvoke[*db.Handle](i)
+	logger := do.MustInvoke[*slog.Logger](i)
+	return NewJobEnqueuer(handle.SQL, logger)
+}
+
+func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 	cfg := do.MustInvoke[config.Config](i)
 	handle := do.MustInvoke[*db.Handle](i)
-	repo := do.MustInvoke[db.ImageRepository](i)
-	tagRepo := do.MustInvoke[db.TagRepository](i)
-	vectorIndexRepo := do.MustInvoke[db.VectorIndexRepository](i)
-	variantWorker := do.MustInvoke[*GenerateImageVariantsWorker](i)
-	tagWorker := do.MustInvoke[*TagImageWorker](i)
-	vectorIndexWorker := do.MustInvoke[*MaintainVectorIndexWorker](i)
-	bulkEnqueueWorker := do.MustInvoke[*BulkEnqueueTaskWorker](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewManager(
-		cfg,
+
+	var (
+		variantWorker     *GenerateImageVariantsWorker
+		tagWorker         *TagImageWorker
+		vectorIndexWorker *MaintainVectorIndexWorker
+		bulkEnqueueWorker *BulkEnqueueTaskWorker
+		err               error
+	)
+	if cfg.Worker.EnableImageVariantWorker {
+		variantWorker, err = do.Invoke[*GenerateImageVariantsWorker](i)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Worker.EnableTaggerWorker {
+		tagWorker, err = do.Invoke[*TagImageWorker](i)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Worker.EnableVectorIndexWorker {
+		vectorIndexWorker, err = do.Invoke[*MaintainVectorIndexWorker](i)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if cfg.Worker.EnableImageVariantWorker || cfg.Worker.EnableTaggerWorker {
+		bulkEnqueueWorker, err = do.Invoke[*BulkEnqueueTaskWorker](i)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return NewJobRuntime(
+		cfg.Worker,
 		handle.SQL,
-		handle.Bun,
 		handle.Pool,
-		repo,
-		tagRepo,
-		vectorIndexRepo,
 		variantWorker,
 		tagWorker,
 		vectorIndexWorker,
 		bulkEnqueueWorker,
 		logger,
 	)
+}
+
+func provideAdminService(i do.Injector) (*AdminService, error) {
+	enqueuer := do.MustInvoke[*JobEnqueuer](i)
+	handle := do.MustInvoke[*db.Handle](i)
+	repo := do.MustInvoke[db.ImageRepository](i)
+	vectorIndexRepo := do.MustInvoke[db.VectorIndexRepository](i)
+	logger := do.MustInvoke[*slog.Logger](i)
+	return NewAdminService(enqueuer, handle, repo, vectorIndexRepo, logger), nil
 }

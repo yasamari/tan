@@ -7,9 +7,8 @@
  */
 import type { SessionResponse } from './sessionResponse.ts';
 
-export interface ListSessionsOutputBody {
+export interface LoginOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** @nullable */
-  sessions: SessionResponse[] | null;
+  session: SessionResponse;
 }

@@ -59,15 +59,12 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 
 	imageID, err := uuid.NewV7()
 	require.NoError(t, err)
-	userID, err := uuid.NewV7()
-	require.NoError(t, err)
 	pngData := testutil.EncodePNG(t, 1200, 800)
 
 	stored := testutil.StoreOriginal(t, store, imageID, pngData)
 
 	require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 		ID:               imageID,
-		UserID:           userID,
 		OriginalFilename: "art.png",
 		StoragePath:      stored.StoragePath,
 		MimeType:         stored.MimeType,
@@ -78,7 +75,7 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 		CreatedAt:        time.Now().UTC(),
 	}))
 
-	variantWorker := NewGenerateImageVariantsWorker(imgRepo, store, processor, tagRepo, nil, logger)
+	variantWorker := NewGenerateImageVariantsWorker(imgRepo, store, processor, tagRepo, &recordingTagEnqueuer{}, logger)
 	require.NoError(t, variantWorker.Work(ctx, &river.Job[GenerateImageVariantsArgs]{
 		JobRow: &rivertype.JobRow{ID: 1},
 		Args:   GenerateImageVariantsArgs{ImageID: imageID},
@@ -112,7 +109,16 @@ func TestTagImageWorker_Work_PreservesManualTagEdits(t *testing.T) {
 	assert.Equal(t, expectedPreview, fakeTaggerSvc.lastImage)
 
 	// User manually deletes "solo" and manually adds "custom_manual_tag" (and promotes "1girl" or keeps it).
-	require.NoError(t, tagRepo.RemoveManualImageTag(ctx, imageID, "solo", db.TagCategoryGeneral))
+	tags, err := tagRepo.ListImageTags(ctx, imageID)
+	require.NoError(t, err)
+	var soloTagID int64
+	for _, tag := range tags {
+		if tag.Name == "solo" {
+			soloTagID = tag.TagID
+		}
+	}
+	require.NotZero(t, soloTagID)
+	require.NoError(t, tagRepo.RemoveManualImageTagByID(ctx, imageID, soloTagID))
 	require.NoError(t, tagRepo.AddManualImageTag(ctx, imageID, "custom_manual_tag", db.TagCategoryArtist))
 
 	// Re-run tagger with updated predictions: "solo" still predicted, "old_auto_tag" gone, "new_auto_tag" added.
@@ -174,7 +180,6 @@ func TestTagImageWorker_MissingPreviewIsRetryable(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 		ID:               imageID,
-		UserID:           uuid.New(),
 		OriginalFilename: "pending.png",
 		StoragePath:      "originals/pending.png",
 		MimeType:         "image/png",

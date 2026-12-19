@@ -24,7 +24,6 @@ type MemoryImageRepo struct {
 	images    map[uuid.UUID]*db.Image
 	order     []uuid.UUID
 	variants  map[uuid.UUID]map[string]db.ImageVariant
-	usernames map[uuid.UUID]string
 	tagRepo   *MemoryTagRepo
 	Err       error
 }
@@ -34,7 +33,6 @@ func NewMemoryImageRepo() *MemoryImageRepo {
 	return &MemoryImageRepo{
 		images:    make(map[uuid.UUID]*db.Image),
 		variants:  make(map[uuid.UUID]map[string]db.ImageVariant),
-		usernames: make(map[uuid.UUID]string),
 	}
 }
 
@@ -43,13 +41,6 @@ func (m *MemoryImageRepo) AttachTagRepo(tagRepo *MemoryTagRepo) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.tagRepo = tagRepo
-}
-
-// SetUsername registers a username for a user ID so GetImageDetail can return uploaded_by.
-func (m *MemoryImageRepo) SetUsername(userID uuid.UUID, username string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.usernames[userID] = username
 }
 
 // Images returns copies of all stored image records in insertion order.
@@ -371,8 +362,6 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	}
 
 	sortLibraryItems(matched, sortMode)
-	totalCount := int64(len(matched))
-
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
 		filtered := matched[:0]
 		for _, item := range matched {
@@ -401,7 +390,6 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	return &db.LibraryPage{
 		Items:      matched,
 		NextCursor: nextCursor,
-		TotalCount: totalCount,
 	}, nil
 }
 
@@ -415,14 +403,8 @@ func (m *MemoryImageRepo) GetImageDetail(_ context.Context, id uuid.UUID) (*db.I
 	if !ok {
 		return nil, db.ErrNotFound
 	}
-	var uploader *string
-	if name, ok := m.usernames[img.UserID]; ok && name != "" {
-		cpName := name
-		uploader = &cpName
-	}
 	return &db.ImageDetailRecord{
-		Image:            *img,
-		UploaderUsername: uploader,
+		Image:    *img,
 		Variants:         m.listImageVariantsLocked(id),
 	}, nil
 }
@@ -546,7 +528,6 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 	}
 	item := db.LibraryImageItem{
 		ID:               img.ID,
-		UserID:           img.UserID,
 		OriginalFilename: img.OriginalFilename,
 		MimeType:         img.MimeType,
 		SizeBytes:        img.SizeBytes,
