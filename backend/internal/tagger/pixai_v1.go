@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -33,8 +34,19 @@ var (
 	_ do.ShutdownerWithError = (*PixAIV1Tagger)(nil)
 )
 
+type inferRequest struct {
+	inputs  []ort.Value
+	outputs []ort.Value
+	done    chan error
+}
+
+type sessionInitResult struct {
+	provider string
+	err      error
+}
+
 // PixAIV1Tagger downloads PixAI Tagger v1.0 ONNX assets via go-huggingface and executes
-// hardware-accelerated inference via onnxruntime_go.
+// hardware-accelerated inference via onnxruntime_go on a dedicated OS-thread-locked worker.
 type PixAIV1Tagger struct {
 	cfg    config.TaggerConfig
 	logger *slog.Logger
@@ -43,7 +55,12 @@ type PixAIV1Tagger struct {
 	loaded     bool
 	metadata   *PixAIV1Metadata
 	thresholds []float32
-	session    *ort.DynamicAdvancedSession
+	workerDone chan struct{}
+	destroyErr error
+
+	// inferMu guards sending on inferCh against concurrent Shutdown closing it.
+	inferMu sync.RWMutex
+	inferCh chan inferRequest
 }
 
 // NewPixAIV1Tagger constructs a lazily-initialized PixAIV1Tagger.
@@ -80,10 +97,10 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	t.initMu.Lock()
 	meta := t.metadata
 	thresholds := t.thresholds
-	session := t.session
+	loaded := t.loaded
 	t.initMu.Unlock()
 
-	if meta == nil || session == nil {
+	if !loaded || meta == nil {
 		return nil, errors.New("tagger session is not initialized")
 	}
 
@@ -114,10 +131,11 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	}
 	defer func() { _ = embedTensor.Destroy() }()
 
-	if err := session.Run(
-		[]ort.Value{inputTensor},
-		[]ort.Value{logitsTensor, embedTensor},
-	); err != nil {
+	if err := t.runInference(ctx, inferRequest{
+		inputs:  []ort.Value{inputTensor},
+		outputs: []ort.Value{logitsTensor, embedTensor},
+		done:    make(chan error, 1),
+	}); err != nil {
 		return nil, fmt.Errorf("onnx inference: %w", err)
 	}
 
@@ -133,18 +151,48 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	}, nil
 }
 
+func (t *PixAIV1Tagger) runInference(ctx context.Context, req inferRequest) error {
+	t.inferMu.RLock()
+	if t.inferCh == nil {
+		t.inferMu.RUnlock()
+		return errors.New("tagger session is not initialized")
+	}
+	select {
+	case t.inferCh <- req:
+		t.inferMu.RUnlock()
+	case <-ctx.Done():
+		t.inferMu.RUnlock()
+		return ctx.Err()
+	}
+	return <-req.done
+}
+
 // Shutdown destroys the ONNX Runtime session and releases the runtime environment if initialized by this process.
 func (t *PixAIV1Tagger) Shutdown() error {
 	t.initMu.Lock()
-	var errs []error
-	if t.session != nil {
-		if err := t.session.Destroy(); err != nil {
-			errs = append(errs, err)
-		}
-		t.session = nil
+	t.inferMu.Lock()
+	inferCh := t.inferCh
+	t.inferCh = nil
+	if inferCh != nil {
+		close(inferCh)
 	}
+	t.inferMu.Unlock()
+
+	workerDone := t.workerDone
+	t.workerDone = nil
 	t.loaded = false
 	t.initMu.Unlock()
+
+	var errs []error
+	if workerDone != nil {
+		<-workerDone
+		t.initMu.Lock()
+		if t.destroyErr != nil {
+			errs = append(errs, t.destroyErr)
+			t.destroyErr = nil
+		}
+		t.initMu.Unlock()
+	}
 
 	if err := releaseORTEnvironment(); err != nil {
 		errs = append(errs, err)
@@ -157,7 +205,7 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 	t.initMu.Lock()
 	defer t.initMu.Unlock()
 
-	if t.loaded && t.session != nil {
+	if t.loaded && t.workerDone != nil {
 		return nil
 	}
 
@@ -189,26 +237,57 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 		return fmt.Errorf("initialize onnxruntime: %w", err)
 	}
 
-	session, provider, err := createORTSession(
-		modelPath,
-		[]string{pixaiV1InputName},
-		[]string{pixaiV1OutputLogitsName, pixaiV1OutputEmbedName},
-		t.cfg,
-		t.logger,
-	)
-	if err != nil {
-		return err
+	// ONNX Runtime's CUDA execution provider caches handles (cudaStream, cuDNN, cuBLAS)
+	// and workspace memory per OS thread. Pin session creation, inference, and destruction
+	// to a single OS thread so goroutine scheduling cannot multiply VRAM allocations.
+	inferCh := make(chan inferRequest)
+	workerDone := make(chan struct{})
+	initCh := make(chan sessionInitResult, 1)
+
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		defer close(workerDone)
+
+		session, provider, err := createORTSession(
+			modelPath,
+			[]string{pixaiV1InputName},
+			[]string{pixaiV1OutputLogitsName, pixaiV1OutputEmbedName},
+			t.cfg,
+			t.logger,
+		)
+		initCh <- sessionInitResult{provider: provider, err: err}
+		if err != nil {
+			return
+		}
+
+		for req := range inferCh {
+			req.done <- session.Run(req.inputs, req.outputs)
+		}
+		if err := session.Destroy(); err != nil {
+			t.destroyErr = err
+		}
+	}()
+
+	initRes := <-initCh
+	if initRes.err != nil {
+		<-workerDone
+		return initRes.err
 	}
 
 	t.metadata = meta
 	t.thresholds = thresholds
-	t.session = session
+	t.destroyErr = nil
+	t.workerDone = workerDone
+	t.inferMu.Lock()
+	t.inferCh = inferCh
+	t.inferMu.Unlock()
 	t.loaded = true
 
 	t.logger.Info(
 		"loaded PixAI v1 tagger session",
 		"model_id", t.ModelID(),
-		"provider", provider,
+		"provider", initRes.provider,
 		"image_size", meta.ImageSize,
 		"num_tags", len(meta.Tags),
 		"embed_dim", meta.EmbedDim,

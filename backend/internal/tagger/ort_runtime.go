@@ -125,7 +125,8 @@ func tryCreateORTSessionForProvider(
 		defer func() { _ = cudaOpts.Destroy() }()
 
 		if err := cudaOpts.Update(map[string]string{
-			"device_id": strconv.Itoa(cfg.CUDADeviceID),
+			"device_id":             strconv.Itoa(cfg.CUDADeviceID),
+			"arena_extend_strategy": "kSameAsRequested",
 		}); err != nil {
 			return nil, fmt.Errorf("configure cuda provider options: %w", err)
 		}
