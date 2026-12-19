@@ -45,6 +45,12 @@ type sessionInitResult struct {
 	err      error
 }
 
+type pixaiV1IOTypes struct {
+	input  ort.TensorElementDataType
+	logits ort.TensorElementDataType
+	embed  ort.TensorElementDataType
+}
+
 // PixAIV1Tagger downloads PixAI Tagger v1.0 ONNX assets via go-huggingface and executes
 // hardware-accelerated inference via onnxruntime_go on a dedicated OS-thread-locked worker.
 type PixAIV1Tagger struct {
@@ -55,6 +61,7 @@ type PixAIV1Tagger struct {
 	loaded     bool
 	metadata   *PixAIV1Metadata
 	thresholds []float32
+	ioTypes    pixaiV1IOTypes
 	workerDone chan struct{}
 	destroyErr error
 
@@ -97,6 +104,7 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	t.initMu.Lock()
 	meta := t.metadata
 	thresholds := t.thresholds
+	ioTypes := t.ioTypes
 	loaded := t.loaded
 	t.initMu.Unlock()
 
@@ -113,19 +121,19 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	}
 
 	inputShape := ort.NewShape(1, 3, int64(meta.ImageSize), int64(meta.ImageSize))
-	inputTensor, err := ort.NewTensor(inputShape, inputData)
+	inputTensor, err := newFloatInputTensor(inputShape, inputData, ioTypes.input)
 	if err != nil {
 		return nil, fmt.Errorf("create input tensor: %w", err)
 	}
 	defer func() { _ = inputTensor.Destroy() }()
 
-	logitsTensor, err := ort.NewEmptyTensor[float32](ort.NewShape(1, int64(len(meta.Tags))))
+	logitsTensor, readLogits, err := newFloatOutputTensor(ort.NewShape(1, int64(len(meta.Tags))), ioTypes.logits)
 	if err != nil {
 		return nil, fmt.Errorf("create logits output tensor: %w", err)
 	}
 	defer func() { _ = logitsTensor.Destroy() }()
 
-	embedTensor, err := ort.NewEmptyTensor[float32](ort.NewShape(1, int64(meta.EmbedDim)))
+	embedTensor, readEmbed, err := newFloatOutputTensor(ort.NewShape(1, int64(meta.EmbedDim)), ioTypes.embed)
 	if err != nil {
 		return nil, fmt.Errorf("create embedding output tensor: %w", err)
 	}
@@ -139,7 +147,7 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 		return nil, fmt.Errorf("onnx inference: %w", err)
 	}
 
-	tags, embedding, err := meta.DecodeOutputs(logitsTensor.GetData(), embedTensor.GetData(), thresholds)
+	tags, embedding, err := meta.DecodeOutputs(readLogits(), readEmbed(), thresholds)
 	if err != nil {
 		return nil, fmt.Errorf("decode tagger outputs: %w", err)
 	}
@@ -237,6 +245,11 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 		return fmt.Errorf("initialize onnxruntime: %w", err)
 	}
 
+	ioTypes, err := inspectPixAIV1IOTypes(modelPath)
+	if err != nil {
+		return fmt.Errorf("inspect model i/o types: %w", err)
+	}
+
 	// ONNX Runtime's CUDA execution provider caches handles (cudaStream, cuDNN, cuBLAS)
 	// and workspace memory per OS thread. Pin session creation, inference, and destruction
 	// to a single OS thread so goroutine scheduling cannot multiply VRAM allocations.
@@ -277,6 +290,7 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 
 	t.metadata = meta
 	t.thresholds = thresholds
+	t.ioTypes = ioTypes
 	t.destroyErr = nil
 	t.workerDone = workerDone
 	t.inferMu.Lock()
@@ -291,8 +305,81 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 		"image_size", meta.ImageSize,
 		"num_tags", len(meta.Tags),
 		"embed_dim", meta.EmbedDim,
+		"input_dtype", ioTypes.input.String(),
+		"logits_dtype", ioTypes.logits.String(),
+		"embed_dtype", ioTypes.embed.String(),
 	)
 	return nil
+}
+
+func inspectPixAIV1IOTypes(modelPath string) (pixaiV1IOTypes, error) {
+	inputs, outputs, err := ort.GetInputOutputInfo(modelPath)
+	if err != nil {
+		return pixaiV1IOTypes{}, err
+	}
+	inputType, err := lookupSupportedFloatType(inputs, pixaiV1InputName)
+	if err != nil {
+		return pixaiV1IOTypes{}, fmt.Errorf("input %q: %w", pixaiV1InputName, err)
+	}
+	logitsType, err := lookupSupportedFloatType(outputs, pixaiV1OutputLogitsName)
+	if err != nil {
+		return pixaiV1IOTypes{}, fmt.Errorf("output %q: %w", pixaiV1OutputLogitsName, err)
+	}
+	embedType, err := lookupSupportedFloatType(outputs, pixaiV1OutputEmbedName)
+	if err != nil {
+		return pixaiV1IOTypes{}, fmt.Errorf("output %q: %w", pixaiV1OutputEmbedName, err)
+	}
+	return pixaiV1IOTypes{
+		input:  inputType,
+		logits: logitsType,
+		embed:  embedType,
+	}, nil
+}
+
+func lookupSupportedFloatType(infos []ort.InputOutputInfo, name string) (ort.TensorElementDataType, error) {
+	for _, info := range infos {
+		if info.Name != name {
+			continue
+		}
+		switch info.DataType {
+		case ort.TensorElementDataTypeFloat, ort.TensorElementDataTypeFloat16:
+			return info.DataType, nil
+		default:
+			return 0, fmt.Errorf("unsupported tensor element type %s (expected float or float16)", info.DataType)
+		}
+	}
+	return 0, fmt.Errorf("tensor %q not found in model metadata", name)
+}
+
+func newFloatInputTensor(shape ort.Shape, data []float32, dt ort.TensorElementDataType) (ort.Value, error) {
+	switch dt {
+	case ort.TensorElementDataTypeFloat:
+		return ort.NewTensor(shape, data)
+	case ort.TensorElementDataTypeFloat16:
+		return ort.NewCustomDataTensor(shape, float32SliceToFloat16Bytes(data), ort.TensorElementDataTypeFloat16)
+	default:
+		return nil, fmt.Errorf("unsupported input tensor element type %s", dt)
+	}
+}
+
+func newFloatOutputTensor(shape ort.Shape, dt ort.TensorElementDataType) (ort.Value, func() []float32, error) {
+	switch dt {
+	case ort.TensorElementDataTypeFloat:
+		t, err := ort.NewEmptyTensor[float32](shape)
+		if err != nil {
+			return nil, nil, err
+		}
+		return t, t.GetData, nil
+	case ort.TensorElementDataTypeFloat16:
+		raw := make([]byte, int(shape.FlattenedSize())*2)
+		t, err := ort.NewCustomDataTensor(shape, raw, ort.TensorElementDataTypeFloat16)
+		if err != nil {
+			return nil, nil, err
+		}
+		return t, func() []float32 { return float16BytesToFloat32Slice(t.GetData()) }, nil
+	default:
+		return nil, nil, fmt.Errorf("unsupported output tensor element type %s", dt)
+	}
 }
 
 func (t *PixAIV1Tagger) resolveModelFiles(ctx context.Context) (configPath, preprocessorPath, modelPath string, err error) {

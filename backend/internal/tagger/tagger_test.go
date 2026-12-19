@@ -182,3 +182,40 @@ func TestONNXRuntimeInitialization(t *testing.T) {
 	})
 	require.NoError(t, err)
 }
+
+func TestFloat16ConversionRoundTrip(t *testing.T) {
+	values := []float32{
+		0.0,
+		-0.0,
+		1.0,
+		-1.0,
+		0.5,
+		-0.25,
+		0.17,
+		6.103515625e-5, // smallest normal fp16
+		1.0e-5,         // subnormal fp16
+		100.0,
+		float32(math.Inf(1)),
+		float32(math.Inf(-1)),
+	}
+
+	encoded := float32SliceToFloat16Bytes(values)
+	decoded := float16BytesToFloat32Slice(encoded)
+	require.Len(t, decoded, len(values))
+
+	for i, want := range values {
+		got := decoded[i]
+		if math.IsInf(float64(want), 0) {
+			assert.Equal(t, want, got)
+		} else if want == 0 {
+			assert.Equal(t, math.Signbit(float64(want)), math.Signbit(float64(got)))
+			assert.Equal(t, float32(0), got)
+		} else {
+			assert.InDelta(t, want, got, math.Max(1e-3, math.Abs(float64(want))*1e-3))
+		}
+	}
+
+	nanBytes := float32SliceToFloat16Bytes([]float32{float32(math.NaN())})
+	nanOut := float16BytesToFloat32Slice(nanBytes)
+	assert.True(t, math.IsNaN(float64(nanOut[0])))
+}

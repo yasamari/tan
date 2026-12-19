@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/cshum/vipsgen/v2 v2.2.0
 	github.com/danielgtaylor/huma/v2 v2.41.0
+	github.com/gomlx/compute v0.1.44
 	github.com/gomlx/go-huggingface v0.4.52
 	github.com/google/uuid v1.6.0
 	github.com/h2non/filetype v1.1.3
@@ -26,7 +27,6 @@ require (
 
 require (
 	github.com/gofrs/flock v0.13.0 // indirect
-	github.com/gomlx/compute v0.1.44 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.3 // indirect
