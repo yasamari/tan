@@ -388,10 +388,6 @@
 	<div class="library-body">
 		<div class="library-toolbar">
 			<div class="toolbar-summary">
-				<span class="result-count">
-					{items.length.toLocaleString()}{nextCursor ? '+' : ''} 件
-				</span>
-
 				{#if query}
 					<InputChip
 						selected
@@ -661,13 +657,6 @@
 		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.5rem;
-	}
-
-	.result-count {
-		font-size: 0.875rem;
-		font-weight: 500;
-		color: var(--np-color-on-surface-variant);
-		padding-inline: 0.25rem;
 	}
 
 	.toolbar-controls {
