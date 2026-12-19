@@ -64,7 +64,7 @@
 	{#if failedJobs.length === 0}
 		<div class="failed-empty-bar">
 			<span class="empty-icon">
-				<Icon>check_circle</Icon>
+				<Icon>check</Icon>
 			</span>
 			<span>失敗したジョブはありません</span>
 		</div>
@@ -183,6 +183,7 @@
 		display: inline-flex;
 		color: var(--np-color-primary);
 		--np-icon-size: 1.25rem;
+		--np-icon-weight: 500;
 	}
 
 	.failed-list-surface {

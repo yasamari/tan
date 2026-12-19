@@ -282,10 +282,6 @@
 </script>
 
 <div class="jobs-page">
-	<p class="page-description">
-		画像の変換や自動タグ付け、類似検索インデックスの最適化などのバックグラウンド処理を確認・操作します。
-	</p>
-
 	{#if initialLoading}
 		<div class="jobs-loading">
 			<LoadingIndicator contained aria-label="ジョブ状況を読み込み中" />
@@ -374,14 +370,6 @@
 		gap: 1.25rem;
 	}
 
-	.page-description {
-		margin: 0;
-		padding-inline: 0.25rem;
-		font-size: 0.875rem;
-		line-height: 1.43;
-		color: var(--np-color-on-surface-variant);
-	}
-
 	.jobs-loading {
 		display: flex;
 		justify-content: center;
@@ -421,6 +409,6 @@
 	.task-grid {
 		display: flex;
 		flex-direction: column;
-		gap: 0.75rem;
+		gap: 1rem;
 	}
 </style>
