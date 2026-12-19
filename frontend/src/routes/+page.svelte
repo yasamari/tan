@@ -376,6 +376,9 @@
 
 <div class="library-page">
 	<AppBar variant="search" class="library-app-bar">
+		{#snippet leading()}
+			<h1 class="library-app-bar-title">ライブラリ</h1>
+		{/snippet}
 		{#snippet search()}
 			<TagSearchBar
 				bind:tokens
@@ -620,9 +623,23 @@
 		gap: 0;
 	}
 
+	.library-app-bar-title {
+		margin: 0;
+		padding-inline-end: 0.75rem;
+		font-size: 1.375rem;
+		line-height: 1.75rem;
+		font-weight: 400;
+		color: var(--np-color-on-surface);
+		white-space: nowrap;
+	}
+
 	@media (width < 600px) {
 		.library-page :global(.library-app-bar .np-app-bar-row) {
 			padding-inline: 0.75rem;
+		}
+
+		.library-app-bar-title {
+			display: none;
 		}
 	}
 
