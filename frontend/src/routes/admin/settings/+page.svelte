@@ -3,8 +3,9 @@
 		Button,
 		Card,
 		Dialog,
-		Divider,
 		LoadingIndicator,
+		SegmentedButton,
+		Slider,
 		TextField,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
@@ -26,14 +27,27 @@
 	import { goto } from '$app/navigation';
 
 	type ThresholdKey = keyof AdminTaggerThresholdsDTO;
+	type UploadPreset = '10' | '25' | '50' | '100' | 'custom';
+
+	const DEFAULT_DISPLAY_THRESHOLD = 0.2;
+	const UPLOAD_PRESET_MB = [10, 25, 50, 100] as const;
+	const BYTES_PER_MB = 1024 * 1024;
 
 	const thresholdCategories: { key: ThresholdKey; label: string }[] = [
-		{ key: 'general', label: '一般 (General)' },
-		{ key: 'character', label: 'キャラクター (Character)' },
-		{ key: 'copyright', label: '作品 (Copyright)' },
-		{ key: 'style', label: 'スタイル (Style)' },
-		{ key: 'meta', label: 'メタ (Meta)' },
-		{ key: 'rating', label: 'レーティング (Rating)' },
+		{ key: 'general', label: '一般' },
+		{ key: 'character', label: 'キャラクター' },
+		{ key: 'copyright', label: '作品' },
+		{ key: 'style', label: 'スタイル' },
+		{ key: 'meta', label: 'メタ' },
+		{ key: 'rating', label: 'レーティング' },
+	];
+
+	const uploadPresetOptions = [
+		{ value: '10', label: '10 MB' },
+		{ value: '25', label: '25 MB' },
+		{ value: '50', label: '50 MB' },
+		{ value: '100', label: '100 MB' },
+		{ value: 'custom', label: 'カスタム' },
 	];
 
 	let data = $state<AdminSettingsResponse | null>(null);
@@ -43,16 +57,17 @@
 	let modelId = $state('');
 	let modelRevision = $state('');
 	let modelFile = $state('');
-	let thresholdInputs = $state<Record<ThresholdKey, string>>({
-		general: '',
-		character: '',
-		copyright: '',
-		style: '',
-		meta: '',
-		rating: '',
+	let thresholds = $state<AdminTaggerThresholdsDTO>({
+		general: null,
+		character: null,
+		copyright: null,
+		style: null,
+		meta: null,
+		rating: null,
 	});
 
-	let maxUploadMB = $state('50');
+	let selectedUploadPreset = $state<UploadPreset>('50');
+	let customUploadMB = $state('50');
 
 	let savingTagger = $state(false);
 	let resettingTagger = $state(false);
@@ -65,8 +80,47 @@
 	let taggerError = $state('');
 	let uploadError = $state('');
 
-	function formatThreshold(val: number | null): string {
-		return val === null || val === undefined ? '' : String(val);
+	let effectiveUploadBytes = $derived.by(() => {
+		if (selectedUploadPreset === 'custom') {
+			const mb = Number(customUploadMB.trim());
+			if (!Number.isFinite(mb) || mb <= 0) return null;
+			return Math.round(mb * BYTES_PER_MB);
+		}
+		return Number(selectedUploadPreset) * BYTES_PER_MB;
+	});
+
+	let taggerDirty = $derived.by(() => {
+		if (!data) return false;
+		if (
+			modelId.trim() !== data.tagger.model_id ||
+			(modelRevision.trim() || 'main') !== data.tagger.model_revision ||
+			(modelFile.trim() || 'model.onnx') !== data.tagger.model_file
+		) {
+			return true;
+		}
+		return thresholdCategories.some(
+			(cat) => thresholds[cat.key] !== data!.tagger.thresholds[cat.key],
+		);
+	});
+
+	let uploadDirty = $derived.by(() => {
+		if (!data) return false;
+		if (effectiveUploadBytes === null) return true;
+		return effectiveUploadBytes !== data.upload.max_upload_bytes;
+	});
+
+	function formatMB(bytes: number): string {
+		const mb = Math.round((bytes / BYTES_PER_MB) * 100) / 100;
+		return String(mb);
+	}
+
+	function detectPreset(bytes: number): UploadPreset {
+		for (const mb of UPLOAD_PRESET_MB) {
+			if (bytes === mb * BYTES_PER_MB) {
+				return String(mb) as UploadPreset;
+			}
+		}
+		return 'custom';
 	}
 
 	function applyResponse(resp: AdminSettingsResponse) {
@@ -74,17 +128,16 @@
 		modelId = resp.tagger.model_id;
 		modelRevision = resp.tagger.model_revision;
 		modelFile = resp.tagger.model_file;
-		thresholdInputs = {
-			general: formatThreshold(resp.tagger.thresholds.general),
-			character: formatThreshold(resp.tagger.thresholds.character),
-			copyright: formatThreshold(resp.tagger.thresholds.copyright),
-			style: formatThreshold(resp.tagger.thresholds.style),
-			meta: formatThreshold(resp.tagger.thresholds.meta),
-			rating: formatThreshold(resp.tagger.thresholds.rating),
+		thresholds = {
+			general: resp.tagger.thresholds.general,
+			character: resp.tagger.thresholds.character,
+			copyright: resp.tagger.thresholds.copyright,
+			style: resp.tagger.thresholds.style,
+			meta: resp.tagger.thresholds.meta,
+			rating: resp.tagger.thresholds.rating,
 		};
-		maxUploadMB = String(
-			Math.round((resp.upload.max_upload_bytes / (1024 * 1024)) * 100) / 100,
-		);
+		selectedUploadPreset = detectPreset(resp.upload.max_upload_bytes);
+		customUploadMB = formatMB(resp.upload.max_upload_bytes);
 	}
 
 	function handleApiError(err: unknown, fallback: string): string {
@@ -116,33 +169,19 @@
 		void loadSettings();
 	});
 
-	function parseThresholds(): {
-		value?: AdminTaggerThresholdsDTO;
-		error?: string;
-	} {
-		const out: AdminTaggerThresholdsDTO = {
-			general: null,
-			character: null,
-			copyright: null,
-			style: null,
-			meta: null,
-			rating: null,
+	function setThreshold(key: ThresholdKey, value: number) {
+		const rounded = Math.round(value * 100) / 100;
+		thresholds = {
+			...thresholds,
+			[key]: rounded,
 		};
-		for (const cat of thresholdCategories) {
-			const raw = thresholdInputs[cat.key].trim();
-			if (raw === '') {
-				out[cat.key] = null;
-				continue;
-			}
-			const parsed = Number(raw);
-			if (!Number.isFinite(parsed) || parsed <= 0 || parsed >= 1) {
-				return {
-					error: `${cat.label} のしきい値は 0 より大きく 1 未満の数値で入力してください`,
-				};
-			}
-			out[cat.key] = parsed;
-		}
-		return { value: out };
+	}
+
+	function resetThresholdToDefault(key: ThresholdKey) {
+		thresholds = {
+			...thresholds,
+			[key]: null,
+		};
 	}
 
 	async function saveTagger() {
@@ -153,11 +192,6 @@
 			taggerError = 'モデル ID は必須です';
 			return;
 		}
-		const parsed = parseThresholds();
-		if (parsed.error || !parsed.value) {
-			taggerError = parsed.error ?? 'しきい値の入力が不正です';
-			return;
-		}
 
 		savingTagger = true;
 		try {
@@ -165,12 +199,12 @@
 				model_id: trimmedModelId,
 				model_revision: modelRevision.trim(),
 				model_file: modelFile.trim(),
-				thresholds: parsed.value,
+				thresholds,
 			});
 			applyResponse(resp);
-			toast.show('タガー設定を保存しました');
+			toast.show('自動タグ付け設定を保存しました');
 		} catch (err: unknown) {
-			taggerError = handleApiError(err, 'タガー設定の保存に失敗しました');
+			taggerError = handleApiError(err, '自動タグ付け設定の保存に失敗しました');
 		} finally {
 			savingTagger = false;
 		}
@@ -184,9 +218,12 @@
 			const resp = await resetAdminTaggerSettings();
 			applyResponse(resp);
 			resetTaggerDialogOpen = false;
-			toast.show('タガー設定をデフォルトに戻しました');
+			toast.show('自動タグ付け設定をデフォルトに戻しました');
 		} catch (err: unknown) {
-			taggerError = handleApiError(err, 'タガー設定のリセットに失敗しました');
+			taggerError = handleApiError(
+				err,
+				'自動タグ付け設定のリセットに失敗しました',
+			);
 		} finally {
 			resettingTagger = false;
 		}
@@ -195,14 +232,9 @@
 	async function saveUpload() {
 		if (savingUpload) return;
 		uploadError = '';
-		const mb = Number(maxUploadMB.trim());
-		if (!Number.isFinite(mb) || mb <= 0) {
+		const bytes = effectiveUploadBytes;
+		if (bytes === null || bytes <= 0) {
 			uploadError = 'アップロード上限は 0 より大きい数値 (MB) で入力してください';
-			return;
-		}
-		const bytes = Math.round(mb * 1024 * 1024);
-		if (bytes <= 0) {
-			uploadError = 'アップロード上限が小さすぎます';
 			return;
 		}
 
@@ -212,9 +244,9 @@
 				max_upload_bytes: bytes,
 			});
 			applyResponse(resp);
-			toast.show('アップロード設定を保存しました');
+			toast.show('アップロード上限を保存しました');
 		} catch (err: unknown) {
-			uploadError = handleApiError(err, 'アップロード設定の保存に失敗しました');
+			uploadError = handleApiError(err, 'アップロード上限の保存に失敗しました');
 		} finally {
 			savingUpload = false;
 		}
@@ -228,11 +260,11 @@
 			const resp = await resetAdminUploadSettings();
 			applyResponse(resp);
 			resetUploadDialogOpen = false;
-			toast.show('アップロード設定をデフォルトに戻しました');
+			toast.show('アップロード上限をデフォルトに戻しました');
 		} catch (err: unknown) {
 			uploadError = handleApiError(
 				err,
-				'アップロード設定のリセットに失敗しました',
+				'アップロード上限のリセットに失敗しました',
 			);
 		} finally {
 			resettingUpload = false;
@@ -276,61 +308,83 @@
 			</Card>
 		{/if}
 
-		<section class="settings-section" aria-labelledby="tagger-heading">
-			<div class="section-header">
+		<section class="settings-card" aria-labelledby="tagger-heading">
+			<div class="card-header">
 				<div>
-					<h2 id="tagger-heading" class="section-title">タガー設定</h2>
-					<p class="section-subtitle">
-						全インスタンス共通の ONNX モデル選択とカテゴリ別しきい値
-					</p>
+					<h2 id="tagger-heading" class="card-title">自動タグ付け</h2>
+					<p class="card-subtitle">画像のタグ付けに使うAIモデルと精度</p>
 				</div>
 				<span class="source-badge" class:is-custom={!data.tagger.is_default}>
 					{data.tagger.is_default ? 'デフォルト' : 'カスタム'}
 				</span>
 			</div>
 
-			<div class="field-grid">
+			<div class="model-fields">
 				<TextField
-					label="モデル ID (Hugging Face)"
-					variant="outlined"
+					label="モデル ID"
+					variant="filled"
 					bind:value={modelId}
-					supportingText="例: yasamari/pixai-tagger-v1.0-onnx（埋め込み次元 1024 のモデル）"
 				/>
 				<div class="two-col">
 					<TextField
 						label="リビジョン"
-						variant="outlined"
+						variant="filled"
 						bind:value={modelRevision}
-						supportingText="ブランチ / タグ / コミット"
 					/>
 					<TextField
 						label="モデルファイル"
-						variant="outlined"
+						variant="filled"
 						bind:value={modelFile}
-						supportingText="例: model.onnx"
 					/>
 				</div>
 			</div>
 
-			<Divider />
+			<div class="threshold-section">
+				<div class="threshold-header">
+					<h3 class="subsection-title">検出のしきい値</h3>
+					<p class="subsection-desc">上げるほど確実なタグのみ付与されます</p>
+				</div>
 
-			<div class="threshold-block">
-				<h3 class="subsection-title">カテゴリ別しきい値</h3>
-				<p class="subsection-desc">
-					空欄にするとモデル既定値を使用します（0 &lt; 値 &lt; 1）。
-				</p>
-				<div class="threshold-grid">
+				<div class="threshold-list">
 					{#each thresholdCategories as cat (cat.key)}
-						<TextField
-							label={cat.label}
-							variant="outlined"
-							type="number"
-							step="0.01"
-							min="0.001"
-							max="0.999"
-							placeholder="モデル既定値"
-							bind:value={thresholdInputs[cat.key]}
-						/>
+						{@const rawVal = thresholds[cat.key]}
+						{@const isDefaultVal = rawVal === null || rawVal === undefined}
+						<div class="threshold-row">
+							<span class="threshold-label">{cat.label}</span>
+							<div class="threshold-slider">
+								<Slider
+									size="s"
+									min={0.05}
+									max={0.95}
+									step={0.01}
+									value={isDefaultVal ? DEFAULT_DISPLAY_THRESHOLD : rawVal}
+									aria-label={cat.label}
+									format={(v) => v.toFixed(2)}
+									oninput={(e) => {
+										const next = Number(
+											(e.currentTarget as HTMLInputElement).value,
+										);
+										if (Number.isFinite(next)) {
+											setThreshold(cat.key, next);
+										}
+									}}
+								/>
+							</div>
+							{#if isDefaultVal}
+								<span class="threshold-value is-default">
+									既定 ({DEFAULT_DISPLAY_THRESHOLD.toFixed(2)})
+								</span>
+							{:else}
+								<button
+									type="button"
+									class="threshold-value is-custom"
+									title="クリックして既定値に戻す"
+									onclick={() => resetThresholdToDefault(cat.key)}
+								>
+									{rawVal.toFixed(2)}
+								</button>
+							{/if}
+						</div>
 					{/each}
 				</div>
 			</div>
@@ -354,7 +408,7 @@
 					variant="filled"
 					type="button"
 					loading={savingTagger}
-					disabled={resettingTagger}
+					disabled={resettingTagger || !taggerDirty}
 					onclick={saveTagger}
 				>
 					保存
@@ -362,30 +416,40 @@
 			</div>
 		</section>
 
-		<Divider />
-
-		<section class="settings-section" aria-labelledby="upload-heading">
-			<div class="section-header">
+		<section class="settings-card" aria-labelledby="upload-heading">
+			<div class="card-header">
 				<div>
-					<h2 id="upload-heading" class="section-title">アップロード設定</h2>
-					<p class="section-subtitle">全インスタンス共通のファイルサイズ上限</p>
+					<h2 id="upload-heading" class="card-title">アップロード上限</h2>
+					<p class="card-subtitle">1ファイルあたりの最大サイズ</p>
 				</div>
-				<span class="source-badge" class:is-custom={!data.upload.is_default}>
-					{data.upload.is_default ? 'デフォルト' : 'カスタム'}
-				</span>
+				{#if !data.upload.is_default}
+					<span class="source-badge is-custom">カスタム</span>
+				{/if}
 			</div>
 
-			<div class="field-grid">
-				<TextField
-					label="最大アップロードサイズ (MB)"
-					variant="outlined"
-					type="number"
-					step="1"
-					min="1"
-					bind:value={maxUploadMB}
-					supportingText="現在: {data.upload.max_upload_bytes.toLocaleString()} bytes"
+			<div class="upload-selector">
+				<SegmentedButton
+					name="max-upload-preset"
+					options={uploadPresetOptions}
+					bind:group={selectedUploadPreset}
 				/>
 			</div>
+
+			{#if selectedUploadPreset === 'custom'}
+				<div class="custom-upload-field">
+					<TextField
+						label="最大サイズ (MB)"
+						variant="filled"
+						type="number"
+						step="1"
+						min="1"
+						bind:value={customUploadMB}
+						supportingText={effectiveUploadBytes
+							? `${effectiveUploadBytes.toLocaleString()} bytes`
+							: '1 以上の数値を入力してください'}
+					/>
+				</div>
+			{/if}
 
 			{#if uploadError}
 				<p class="error-text" role="alert">{uploadError}</p>
@@ -406,7 +470,7 @@
 					variant="filled"
 					type="button"
 					loading={savingUpload}
-					disabled={resettingUpload}
+					disabled={resettingUpload || !uploadDirty}
 					onclick={saveUpload}
 				>
 					保存
@@ -418,7 +482,7 @@
 
 <Dialog
 	bind:open={resetTaggerDialogOpen}
-	headline="タガー設定をリセットしますか？"
+	headline="自動タグ付け設定をリセットしますか？"
 	supportingText="モデル選択としきい値のオーバーライドを削除し、全インスタンスをデフォルト設定へ戻します。"
 >
 	{#snippet actions()}
@@ -445,7 +509,7 @@
 
 <Dialog
 	bind:open={resetUploadDialogOpen}
-	headline="アップロード設定をリセットしますか？"
+	headline="アップロード上限をリセットしますか？"
 	supportingText="最大アップロードサイズのオーバーライドを削除し、デフォルト値 (50 MB) に戻します。"
 >
 	{#snippet actions()}
@@ -472,11 +536,11 @@
 
 <style>
 	.settings-page {
-		max-width: 720px;
+		max-width: 820px;
 		display: flex;
 		flex-direction: column;
-		gap: 1.5rem;
-		padding: 0.5rem 0 2rem;
+		gap: 1.25rem;
+		padding: 0.5rem 0 2.5rem;
 	}
 
 	.state-loading {
@@ -502,7 +566,7 @@
 	.warning-card {
 		display: flex;
 		gap: 0.75rem;
-		padding: 1rem;
+		padding: 1rem 1.25rem;
 		color: var(--np-color-on-surface);
 	}
 
@@ -534,35 +598,39 @@
 		margin-top: 0.25rem;
 	}
 
-	.settings-section {
+	.settings-card {
 		display: flex;
 		flex-direction: column;
-		gap: 1rem;
+		gap: 1.25rem;
+		padding: 1.5rem;
+		border-radius: 1.5rem;
+		background: var(--np-color-surface-container-low);
 	}
 
-	.section-header {
+	.card-header {
 		display: flex;
 		align-items: flex-start;
 		justify-content: space-between;
 		gap: 1rem;
 	}
 
-	.section-title {
+	.card-title {
 		margin: 0;
-		font-size: 1.125rem;
-		font-weight: 500;
+		font-size: 1.1875rem;
+		font-weight: 600;
+		line-height: 1.35;
 		color: var(--np-color-on-surface);
 	}
 
-	.section-subtitle {
-		margin: 0.25rem 0 0;
+	.card-subtitle {
+		margin: 0.2rem 0 0;
 		font-size: 0.875rem;
 		color: var(--np-color-on-surface-variant);
 	}
 
 	.source-badge {
 		flex-shrink: 0;
-		padding: 0.25rem 0.625rem;
+		padding: 0.25rem 0.75rem;
 		border-radius: 9999px;
 		font-size: 0.75rem;
 		font-weight: 500;
@@ -571,11 +639,11 @@
 	}
 
 	.source-badge.is-custom {
-		background: var(--np-color-primary-container);
-		color: var(--np-color-on-primary-container);
+		background: var(--np-color-secondary-container);
+		color: var(--np-color-on-secondary-container);
 	}
 
-	.field-grid {
+	.model-fields {
 		display: flex;
 		flex-direction: column;
 		gap: 0.875rem;
@@ -587,34 +655,122 @@
 		gap: 0.875rem;
 	}
 
-	.threshold-block {
+	.threshold-section {
 		display: flex;
 		flex-direction: column;
-		gap: 0.5rem;
+		gap: 0.75rem;
+		padding-top: 0.25rem;
+	}
+
+	.threshold-header {
+		display: flex;
+		flex-direction: column;
+		gap: 0.125rem;
 	}
 
 	.subsection-title {
 		margin: 0;
 		font-size: 0.9375rem;
-		font-weight: 500;
+		font-weight: 600;
 		color: var(--np-color-on-surface);
 	}
 
 	.subsection-desc {
-		margin: 0 0 0.25rem;
+		margin: 0;
 		font-size: 0.8125rem;
 		color: var(--np-color-on-surface-variant);
 	}
 
-	.threshold-grid {
+	.threshold-list {
+		display: flex;
+		flex-direction: column;
+		border-top: 1px solid var(--np-color-outline-variant);
+		border-bottom: 1px solid var(--np-color-outline-variant);
+	}
+
+	.threshold-row {
 		display: grid;
-		grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-		gap: 0.75rem;
+		grid-template-columns: 7.5rem minmax(0, 1fr) 5.75rem;
+		align-items: center;
+		gap: 1rem;
+		padding: 0.5rem 0;
+	}
+
+	.threshold-row + .threshold-row {
+		border-top: 1px solid color-mix(in srgb, var(--np-color-outline-variant) 55%, transparent);
+	}
+
+	.threshold-label {
+		font-size: 0.875rem;
+		color: var(--np-color-on-surface);
+		white-space: nowrap;
+	}
+
+	.threshold-slider {
+		min-width: 0;
+	}
+
+	.threshold-value {
+		justify-self: end;
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
+	}
+
+	.threshold-value.is-default {
+		color: var(--np-color-on-surface-variant);
+	}
+
+	button.threshold-value.is-custom {
+		border: 0;
+		padding: 0.15rem 0.35rem;
+		border-radius: 0.375rem;
+		background: transparent;
+		color: var(--np-color-on-surface);
+		font: inherit;
+		font-size: 0.8125rem;
+		font-variant-numeric: tabular-nums;
+		cursor: pointer;
+	}
+
+	button.threshold-value.is-custom:hover {
+		background: var(--np-color-surface-container-highest);
+	}
+
+	.upload-selector {
+		display: flex;
+		width: 100%;
+	}
+
+	.upload-selector :global(> *) {
+		width: 100%;
+	}
+
+	.custom-upload-field {
+		max-width: 260px;
 	}
 
 	.action-row {
 		display: flex;
 		justify-content: flex-end;
+		align-items: center;
 		gap: 0.75rem;
+	}
+
+	@media (max-width: 599px) {
+		.settings-card {
+			padding: 1.125rem;
+		}
+
+		.threshold-row {
+			grid-template-columns: 1fr auto;
+			gap: 0.25rem 0.75rem;
+			padding: 0.625rem 0;
+		}
+
+		.threshold-slider {
+			grid-column: 1 / -1;
+			order: 3;
+		}
 	}
 </style>
