@@ -37,8 +37,6 @@ func clearEnv(t *testing.T) {
 		"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY",
 		"TAN_ENABLE_TAGGER_WORKER",
 		"TAN_TAGGER_WORKER_CONCURRENCY",
-		"TAN_ENABLE_VECTOR_INDEX_WORKER",
-		"TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL",
 		"TAN_MODEL_CACHE_DIR",
 		"TAN_HF_TOKEN",
 		"HF_TOKEN",
@@ -92,8 +90,6 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 4, cfg.Worker.ImageVariantConcurrency)
 	assert.True(t, cfg.Worker.EnableTaggerWorker)
 	assert.Equal(t, 1, cfg.Worker.TaggerConcurrency)
-	assert.True(t, cfg.Worker.EnableVectorIndexWorker)
-	assert.Equal(t, 6*time.Hour, cfg.Worker.VectorIndexMaintenanceInterval)
 	assert.Equal(t, "./.data/models", cfg.ONNX.ModelCacheDir)
 	assert.Equal(t, "", cfg.ONNX.HFToken)
 	assert.Equal(t, "", cfg.ONNX.ONNXRuntimeLibPath)
@@ -173,8 +169,6 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
-		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -192,8 +186,6 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_API", "true")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
-		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -212,7 +204,6 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "true")
 		t.Setenv("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY", "8")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -223,29 +214,12 @@ func TestLoadFeatureModes(t *testing.T) {
 		assert.Equal(t, 8, cfg.Worker.ImageVariantConcurrency)
 	})
 
-	t.Run("vector-index-worker-only", func(t *testing.T) {
-		clearEnv(t)
-		t.Setenv("TAN_ENABLE_FRONTEND", "false")
-		t.Setenv("TAN_ENABLE_API", "false")
-		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
-		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "true")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		assert.True(t, cfg.HasWorkers())
-		assert.False(t, cfg.NeedsHTTP())
-		assert.True(t, cfg.NeedsDB())
-		assert.False(t, cfg.NeedsStorage())
-	})
-
 	t.Run("tagger-worker-only", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_ENABLE_FRONTEND", "false")
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "true")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -261,8 +235,6 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
-		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
-		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		_, err := Load()
 		require.Error(t, err)
@@ -300,15 +272,6 @@ func TestLoadValidation(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
 		t.Setenv("TAN_ONNX_EXECUTION_PROVIDER", "metal")
-
-		_, err := Load()
-		require.Error(t, err)
-	})
-
-	t.Run("invalid vector maintenance interval fails", func(t *testing.T) {
-		clearEnv(t)
-		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
-		t.Setenv("TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL", "0s")
 
 		_, err := Load()
 		require.Error(t, err)

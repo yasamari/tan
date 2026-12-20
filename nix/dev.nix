@@ -82,7 +82,6 @@
               TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = "4";
               TAN_ENABLE_TAGGER_WORKER = "true";
               TAN_TAGGER_WORKER_CONCURRENCY = "1";
-              TAN_ENABLE_VECTOR_INDEX_WORKER = "true";
               TAN_MODEL_CACHE_DIR = "./.data/models";
               TAN_ONNXRUNTIME_LIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
             };

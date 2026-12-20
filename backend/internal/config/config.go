@@ -75,22 +75,17 @@ type ONNXConfig struct {
 }
 
 // WorkerConfig holds River worker feature flags and concurrency settings.
+// Periodic maintenance and tag index sync settings are managed globally in app_settings.
 type WorkerConfig struct {
-	EnableImageVariantWorker       bool          `envconfig:"TAN_ENABLE_IMAGE_VARIANT_WORKER" default:"true"`
-	ImageVariantConcurrency        int           `envconfig:"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY" default:"4"`
-	EnableTaggerWorker             bool          `envconfig:"TAN_ENABLE_TAGGER_WORKER" default:"true"`
-	TaggerConcurrency              int           `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
-	EnableVectorIndexWorker        bool          `envconfig:"TAN_ENABLE_VECTOR_INDEX_WORKER" default:"true"`
-	VectorIndexMaintenanceInterval time.Duration `envconfig:"TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL" default:"6h"`
-	EnableTagIndexSyncWorker       bool          `envconfig:"TAN_ENABLE_TAG_INDEX_SYNC_WORKER" default:"true"`
-	TagIndexSyncInterval           time.Duration `envconfig:"TAN_TAG_INDEX_SYNC_INTERVAL" default:"24h"`
-	TagIndexBundleURL              string        `envconfig:"TAN_TAG_INDEX_BUNDLE_URL" default:"https://di.jannchie.com/index_bundle.bin"`
-	TagIndexJaSupplementURL        string        `envconfig:"TAN_TAG_INDEX_JA_SUPPLEMENT_URL" default:"https://raw.githubusercontent.com/Jannchie/pictoria/main/server/data/tag.ja.json"`
+	EnableImageVariantWorker bool `envconfig:"TAN_ENABLE_IMAGE_VARIANT_WORKER" default:"true"`
+	ImageVariantConcurrency  int  `envconfig:"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY" default:"4"`
+	EnableTaggerWorker       bool `envconfig:"TAN_ENABLE_TAGGER_WORKER" default:"true"`
+	TaggerConcurrency        int  `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
 func (c WorkerConfig) HasWorkers() bool {
-	return c.EnableImageVariantWorker || c.EnableTaggerWorker || c.EnableVectorIndexWorker || c.EnableTagIndexSyncWorker
+	return c.EnableImageVariantWorker || c.EnableTaggerWorker
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
@@ -154,8 +149,6 @@ func (c *Config) normalize() {
 	c.ONNX.ONNXRuntimeLibPath = strings.TrimSpace(c.ONNX.ONNXRuntimeLibPath)
 	c.ONNX.ExecutionProvider = strings.ToLower(strings.TrimSpace(c.ONNX.ExecutionProvider))
 	c.ONNX.OpenVINODeviceType = strings.TrimSpace(c.ONNX.OpenVINODeviceType)
-	c.Worker.TagIndexBundleURL = strings.TrimSpace(c.Worker.TagIndexBundleURL)
-	c.Worker.TagIndexJaSupplementURL = strings.TrimSpace(c.Worker.TagIndexJaSupplementURL)
 }
 
 func normalizeStringList(values []string) []string {
@@ -177,7 +170,7 @@ func normalizeStringList(values []string) []string {
 // Validate checks invariants across configuration fields.
 func (c Config) Validate() error {
 	if !c.HTTP.EnableFrontend && !c.HTTP.EnableAPI && !c.HasWorkers() {
-		return errors.New("at least one feature must be enabled (TAN_ENABLE_FRONTEND, TAN_ENABLE_API, TAN_ENABLE_IMAGE_VARIANT_WORKER, TAN_ENABLE_TAGGER_WORKER, or TAN_ENABLE_VECTOR_INDEX_WORKER)")
+		return errors.New("at least one feature must be enabled (TAN_ENABLE_FRONTEND, TAN_ENABLE_API, TAN_ENABLE_IMAGE_VARIANT_WORKER, or TAN_ENABLE_TAGGER_WORKER)")
 	}
 	if c.HTTP.EnableFrontend && c.HTTP.StaticDir == "" {
 		return errors.New("TAN_STATIC_DIR must be set when TAN_ENABLE_FRONTEND is true")
@@ -226,12 +219,6 @@ func (c Config) Validate() error {
 		if c.ONNX.IdleTimeout < 0 {
 			return errors.New("TAN_ONNX_IDLE_TIMEOUT must be non-negative")
 		}
-	}
-	if c.Worker.EnableVectorIndexWorker && c.Worker.VectorIndexMaintenanceInterval <= 0 {
-		return errors.New("TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL must be positive")
-	}
-	if c.Worker.EnableTagIndexSyncWorker && c.Worker.TagIndexSyncInterval <= 0 {
-		return errors.New("TAN_TAG_INDEX_SYNC_INTERVAL must be positive")
 	}
 	if c.NeedsDB() {
 		if err := validatePort(c.DB.Port); err != nil {

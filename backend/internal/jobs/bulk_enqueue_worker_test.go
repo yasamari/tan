@@ -211,9 +211,8 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	cfg := config.Config{
 		DB: config.DBConfig{URL: dsn},
 		Worker: config.WorkerConfig{
-			EnableImageVariantWorker:       true,
-			ImageVariantConcurrency:        1,
-			VectorIndexMaintenanceInterval: time.Hour,
+			EnableImageVariantWorker: true,
+			ImageVariantConcurrency:  1,
 		},
 	}
 
@@ -278,7 +277,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, queuedAgain)
 
-	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, nil, bulkWorker, logger)
+	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, nil, bulkWorker, nil, logger)
 	require.NoError(t, err)
 	require.NoError(t, runtime.Start(ctx))
 	defer func() { _ = runtime.Stop(context.Background()) }()

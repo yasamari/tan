@@ -67,6 +67,16 @@ func (s *Service) MaxUploadBytes() int64 {
 	return s.Snapshot().Upload.MaxUploadBytes
 }
 
+// VectorIndexSettings returns the current effective vector index maintenance settings.
+func (s *Service) VectorIndexSettings() VectorIndexSettings {
+	return s.Snapshot().VectorIndex
+}
+
+// TagIndexSettings returns the current effective tag index sync settings.
+func (s *Service) TagIndexSettings() TagIndexSettings {
+	return s.Snapshot().TagIndex
+}
+
 // OnChange registers a callback invoked whenever the settings snapshot changes.
 func (s *Service) OnChange(fn func(Snapshot)) {
 	if fn == nil {
@@ -120,6 +130,38 @@ func (s *Service) Reload(ctx context.Context) (Snapshot, error) {
 			next.Upload = us
 			next.UploadIsDefault = false
 			next.UploadUpdatedAt = &t
+
+		case KeyVectorIndex:
+			var vs VectorIndexSettings
+			if err := json.Unmarshal(row.Value, &vs); err != nil {
+				s.logger.Warn("ignoring malformed vector_index settings in database", "error", err)
+				continue
+			}
+			vs = vs.Normalize()
+			if err := vs.Validate(); err != nil {
+				s.logger.Warn("ignoring invalid vector_index settings in database", "error", err)
+				continue
+			}
+			t := row.UpdatedAt
+			next.VectorIndex = vs
+			next.VectorIndexIsDefault = false
+			next.VectorIndexUpdatedAt = &t
+
+		case KeyTagIndex:
+			var tis TagIndexSettings
+			if err := json.Unmarshal(row.Value, &tis); err != nil {
+				s.logger.Warn("ignoring malformed tag_index settings in database", "error", err)
+				continue
+			}
+			tis = tis.Normalize()
+			if err := tis.Validate(); err != nil {
+				s.logger.Warn("ignoring invalid tag_index settings in database", "error", err)
+				continue
+			}
+			t := row.UpdatedAt
+			next.TagIndex = tis
+			next.TagIndexIsDefault = false
+			next.TagIndexUpdatedAt = &t
 		}
 	}
 
@@ -192,6 +234,76 @@ func (s *Service) ResetUpload(ctx context.Context) (Snapshot, error) {
 	snap.Upload = DefaultUploadSettings()
 	snap.UploadIsDefault = true
 	snap.UploadUpdatedAt = nil
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// UpdateVectorIndex validates and persists vector index maintenance settings.
+func (s *Service) UpdateVectorIndex(ctx context.Context, next VectorIndexSettings) (Snapshot, error) {
+	next = next.Normalize()
+	if err := next.Validate(); err != nil {
+		return s.Snapshot(), err
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("marshal vector_index settings: %w", err)
+	}
+	updatedAt, err := s.repo.UpsertAndNotify(ctx, KeyVectorIndex, raw)
+	if err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.VectorIndex = next
+	snap.VectorIndexIsDefault = false
+	snap.VectorIndexUpdatedAt = &updatedAt
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// ResetVectorIndex deletes the DB override for vector index maintenance settings.
+func (s *Service) ResetVectorIndex(ctx context.Context) (Snapshot, error) {
+	if err := s.repo.DeleteAndNotify(ctx, KeyVectorIndex); err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.VectorIndex = DefaultVectorIndexSettings()
+	snap.VectorIndexIsDefault = true
+	snap.VectorIndexUpdatedAt = nil
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// UpdateTagIndex validates and persists tag index sync settings.
+func (s *Service) UpdateTagIndex(ctx context.Context, next TagIndexSettings) (Snapshot, error) {
+	next = next.Normalize()
+	if err := next.Validate(); err != nil {
+		return s.Snapshot(), err
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("marshal tag_index settings: %w", err)
+	}
+	updatedAt, err := s.repo.UpsertAndNotify(ctx, KeyTagIndex, raw)
+	if err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.TagIndex = next
+	snap.TagIndexIsDefault = false
+	snap.TagIndexUpdatedAt = &updatedAt
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// ResetTagIndex deletes the DB override for tag index sync settings.
+func (s *Service) ResetTagIndex(ctx context.Context) (Snapshot, error) {
+	if err := s.repo.DeleteAndNotify(ctx, KeyTagIndex); err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.TagIndex = DefaultTagIndexSettings()
+	snap.TagIndexIsDefault = true
+	snap.TagIndexUpdatedAt = nil
 	s.apply(snap)
 	return snap.Clone(), nil
 }

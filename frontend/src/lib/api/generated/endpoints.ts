@@ -30,8 +30,10 @@ import type {
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
   TagResponse,
+  UpdateAdminTagIndexSettingsInputBody,
   UpdateAdminTaggerSettingsInputBody,
   UpdateAdminUploadSettingsInputBody,
+  UpdateAdminVectorIndexSettingsInputBody,
   UpdateTagInputBody,
   UploadImageBody
 } from './model';
@@ -356,6 +358,54 @@ export const getAdminSettings = async ( options?: Parameters<typeof customFetch>
 
 
 
+export const getResetAdminTagIndexSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/tag-index`
+}
+
+/**
+ * Removes the database override for tag index sync settings and reverts to built-in defaults.
+ * @summary Reset global tag index sync settings to defaults
+ */
+export const resetAdminTagIndexSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminTagIndexSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminTagIndexSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/tag-index`
+}
+
+/**
+ * Persists periodic danbooru-tag-index sync schedule and source URLs and updates running workers immediately.
+ * @summary Update global tag index sync settings
+ */
+export const updateAdminTagIndexSettings = async (updateAdminTagIndexSettingsInputBody: NonReadonly<UpdateAdminTagIndexSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminTagIndexSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminTagIndexSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
 export const getResetAdminTaggerSettingsUrl = () => {
 
 
@@ -447,6 +497,54 @@ export const updateAdminUploadSettings = async (updateAdminUploadSettingsInputBo
   {
     ...options,
     ...jsonRequestOptions('PUT', updateAdminUploadSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getResetAdminVectorIndexSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/vector-index`
+}
+
+/**
+ * Removes the database override for vector index maintenance settings and reverts to built-in defaults.
+ * @summary Reset global vector index maintenance settings to defaults
+ */
+export const resetAdminVectorIndexSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminVectorIndexSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminVectorIndexSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/vector-index`
+}
+
+/**
+ * Persists periodic VectorChord index maintenance settings and updates running workers immediately.
+ * @summary Update global vector index maintenance settings
+ */
+export const updateAdminVectorIndexSettings = async (updateAdminVectorIndexSettingsInputBody: NonReadonly<UpdateAdminVectorIndexSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminVectorIndexSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminVectorIndexSettingsInputBody, options?.headers)
   }
 );}
 

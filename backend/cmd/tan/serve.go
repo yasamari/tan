@@ -41,8 +41,6 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		"worker_concurrency", cfg.Worker.ImageVariantConcurrency,
 		"tagger_worker", cfg.Worker.EnableTaggerWorker,
 		"tagger_worker_concurrency", cfg.Worker.TaggerConcurrency,
-		"vector_index_worker", cfg.Worker.EnableVectorIndexWorker,
-		"vector_index_maintenance_interval", cfg.Worker.VectorIndexMaintenanceInterval.String(),
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -108,7 +106,7 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		storageBase = cfg.Storage.Dir
 	}
 
-	if cfg.HasWorkers() {
+	if cfg.NeedsDB() {
 		jobRuntime, err := do.Invoke[*jobs.JobRuntime](injector)
 		if err != nil {
 			return fmt.Errorf("init job runtime: %w", err)

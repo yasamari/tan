@@ -7,6 +7,7 @@
 		LoadingIndicator,
 		SegmentedButton,
 		Slider,
+		Switch,
 		TextField,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
@@ -15,9 +16,13 @@
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
 		getAdminSettings,
+		resetAdminTagIndexSettings,
 		resetAdminUploadSettings,
+		resetAdminVectorIndexSettings,
+		updateAdminTagIndexSettings,
 		updateAdminTaggerSettings,
 		updateAdminUploadSettings,
+		updateAdminVectorIndexSettings,
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		AdminSettingsResponse,
@@ -29,6 +34,48 @@
 
 	type ThresholdKey = keyof AdminTaggerThresholdsDTO;
 	type UploadPreset = '10' | '25' | '50' | '100' | 'custom';
+	type VectorIntervalPreset = '60' | '360' | '720' | '1440' | 'custom';
+	type TagIntervalPreset = '360' | '720' | '1440' | '4320' | '10080' | 'custom';
+
+	const VECTOR_INTERVAL_PRESETS = [60, 360, 720, 1440] as const;
+	const vectorIntervalPresetOptions = [
+		{ value: '60', label: '1時間' },
+		{ value: '360', label: '6時間' },
+		{ value: '720', label: '12時間' },
+		{ value: '1440', label: '1日' },
+		{ value: 'custom', label: 'カスタム' },
+	];
+
+	const TAG_INTERVAL_PRESETS = [360, 720, 1440, 4320, 10080] as const;
+	const tagIntervalPresetOptions = [
+		{ value: '360', label: '6時間' },
+		{ value: '720', label: '12時間' },
+		{ value: '1440', label: '1日' },
+		{ value: '4320', label: '3日' },
+		{ value: '10080', label: '1週間' },
+		{ value: 'custom', label: 'カスタム' },
+	];
+
+	function formatIntervalJa(minutes: number): string {
+		if (minutes % 10080 === 0) return `${minutes / 10080}週間ごと`;
+		if (minutes % 1440 === 0) return `${minutes / 1440}日ごと`;
+		if (minutes % 60 === 0) return `${minutes / 60}時間ごと`;
+		return `${minutes}分ごと`;
+	}
+
+	function detectVectorPreset(minutes: number): VectorIntervalPreset {
+		for (const p of VECTOR_INTERVAL_PRESETS) {
+			if (minutes === p) return String(p) as VectorIntervalPreset;
+		}
+		return 'custom';
+	}
+
+	function detectTagPreset(minutes: number): TagIntervalPreset {
+		for (const p of TAG_INTERVAL_PRESETS) {
+			if (minutes === p) return String(p) as TagIntervalPreset;
+		}
+		return 'custom';
+	}
 
 	const DEFAULT_MODEL_ID = 'yasamari/pixai-tagger-v1.0-onnx';
 	const DEFAULT_MODEL_REVISION = 'main';
@@ -61,6 +108,8 @@
 	let modelOpen = $state(false);
 	let thresholdsOpen = $state(false);
 	let uploadOpen = $state(false);
+	let vectorIndexOpen = $state(false);
+	let tagIndexOpen = $state(false);
 
 	let modelId = $state('');
 	let modelRevision = $state('');
@@ -77,18 +126,36 @@
 	let selectedUploadPreset = $state<UploadPreset>('50');
 	let customUploadMB = $state('50');
 
+	let vectorIndexEnabled = $state(true);
+	let vectorIntervalPreset = $state<VectorIntervalPreset>('360');
+	let customVectorHours = $state('6');
+
+	let tagIndexEnabled = $state(true);
+	let tagIntervalPreset = $state<TagIntervalPreset>('1440');
+	let customTagHours = $state('24');
+	let tagIndexBundleURL = $state('');
+	let tagIndexJaSupplementURL = $state('');
+
 	let savingModel = $state(false);
 	let savingThresholds = $state(false);
 	let savingUpload = $state(false);
 	let resettingUpload = $state(false);
+	let savingVectorIndex = $state(false);
+	let resettingVectorIndex = $state(false);
+	let savingTagIndex = $state(false);
+	let resettingTagIndex = $state(false);
 
 	let resetModelDialogOpen = $state(false);
 	let resetThresholdsDialogOpen = $state(false);
 	let resetUploadDialogOpen = $state(false);
+	let resetVectorIndexDialogOpen = $state(false);
+	let resetTagIndexDialogOpen = $state(false);
 
 	let modelError = $state('');
 	let thresholdsError = $state('');
 	let uploadError = $state('');
+	let vectorIndexError = $state('');
+	let tagIndexError = $state('');
 
 	let effectiveUploadBytes = $derived.by(() => {
 		if (selectedUploadPreset === 'custom') {
@@ -165,6 +232,56 @@
 		return `${formatMB(data.upload.max_upload_bytes)} MB`;
 	});
 
+	let effectiveVectorMinutes = $derived.by(() => {
+		if (vectorIntervalPreset === 'custom') {
+			const h = Number(customVectorHours.trim());
+			if (!Number.isFinite(h) || h <= 0) return null;
+			return Math.max(1, Math.round(h * 60));
+		}
+		return Number(vectorIntervalPreset);
+	});
+
+	let vectorIndexDirty = $derived.by(() => {
+		if (!data) return false;
+		return (
+			vectorIndexEnabled !== data.vector_index.enabled ||
+			effectiveVectorMinutes !== data.vector_index.maintenance_interval_minutes
+		);
+	});
+
+	let vectorIndexSummary = $derived.by(() => {
+		if (!data) return '';
+		return data.vector_index.enabled
+			? `有効 · ${formatIntervalJa(data.vector_index.maintenance_interval_minutes)}`
+			: '無効';
+	});
+
+	let effectiveTagMinutes = $derived.by(() => {
+		if (tagIntervalPreset === 'custom') {
+			const h = Number(customTagHours.trim());
+			if (!Number.isFinite(h) || h <= 0) return null;
+			return Math.max(1, Math.round(h * 60));
+		}
+		return Number(tagIntervalPreset);
+	});
+
+	let tagIndexDirty = $derived.by(() => {
+		if (!data) return false;
+		return (
+			tagIndexEnabled !== data.tag_index.enabled ||
+			effectiveTagMinutes !== data.tag_index.sync_interval_minutes ||
+			tagIndexBundleURL.trim() !== data.tag_index.bundle_url ||
+			tagIndexJaSupplementURL.trim() !== data.tag_index.ja_supplement_url
+		);
+	});
+
+	let tagIndexSummary = $derived.by(() => {
+		if (!data) return '';
+		return data.tag_index.enabled
+			? `有効 · ${formatIntervalJa(data.tag_index.sync_interval_minutes)}`
+			: '無効';
+	});
+
 	function formatMB(bytes: number): string {
 		const mb = Math.round((bytes / BYTES_PER_MB) * 100) / 100;
 		return String(mb);
@@ -194,6 +311,21 @@
 		};
 		selectedUploadPreset = detectPreset(resp.upload.max_upload_bytes);
 		customUploadMB = formatMB(resp.upload.max_upload_bytes);
+		vectorIndexEnabled = resp.vector_index.enabled;
+		vectorIntervalPreset = detectVectorPreset(
+			resp.vector_index.maintenance_interval_minutes,
+		);
+		customVectorHours = String(
+			Math.round((resp.vector_index.maintenance_interval_minutes / 60) * 100) /
+				100,
+		);
+		tagIndexEnabled = resp.tag_index.enabled;
+		tagIntervalPreset = detectTagPreset(resp.tag_index.sync_interval_minutes);
+		customTagHours = String(
+			Math.round((resp.tag_index.sync_interval_minutes / 60) * 100) / 100,
+		);
+		tagIndexBundleURL = resp.tag_index.bundle_url;
+		tagIndexJaSupplementURL = resp.tag_index.ja_supplement_url;
 	}
 
 	function handleApiError(err: unknown, fallback: string): string {
@@ -380,6 +512,98 @@
 			);
 		} finally {
 			resettingUpload = false;
+		}
+	}
+
+	async function saveVectorIndex() {
+		if (savingVectorIndex) return;
+		vectorIndexError = '';
+		const minutes = effectiveVectorMinutes;
+		if (minutes === null || minutes < 1) {
+			vectorIndexError = '実行間隔は 0 より大きい数値（時間）で入力してください';
+			return;
+		}
+		savingVectorIndex = true;
+		try {
+			const resp = await updateAdminVectorIndexSettings({
+				enabled: vectorIndexEnabled,
+				maintenance_interval_minutes: minutes,
+			});
+			applyResponse(resp);
+			toast.show('類似検索インデックス設定を保存しました');
+		} catch (err: unknown) {
+			vectorIndexError = handleApiError(
+				err,
+				'類似検索インデックス設定の保存に失敗しました',
+			);
+		} finally {
+			savingVectorIndex = false;
+		}
+	}
+
+	async function confirmResetVectorIndex() {
+		if (resettingVectorIndex) return;
+		resettingVectorIndex = true;
+		vectorIndexError = '';
+		try {
+			const resp = await resetAdminVectorIndexSettings();
+			applyResponse(resp);
+			resetVectorIndexDialogOpen = false;
+			toast.show('類似検索インデックス設定をデフォルトに戻しました');
+		} catch (err: unknown) {
+			vectorIndexError = handleApiError(
+				err,
+				'類似検索インデックス設定のリセットに失敗しました',
+			);
+		} finally {
+			resettingVectorIndex = false;
+		}
+	}
+
+	async function saveTagIndex() {
+		if (savingTagIndex) return;
+		tagIndexError = '';
+		const minutes = effectiveTagMinutes;
+		if (minutes === null || minutes < 1) {
+			tagIndexError = '同期間隔は 0 より大きい数値（時間）で入力してください';
+			return;
+		}
+		savingTagIndex = true;
+		try {
+			const resp = await updateAdminTagIndexSettings({
+				enabled: tagIndexEnabled,
+				sync_interval_minutes: minutes,
+				bundle_url: tagIndexBundleURL.trim(),
+				ja_supplement_url: tagIndexJaSupplementURL.trim(),
+			});
+			applyResponse(resp);
+			toast.show('タグ翻訳・エイリアス設定を保存しました');
+		} catch (err: unknown) {
+			tagIndexError = handleApiError(
+				err,
+				'タグ翻訳・エイリアス設定の保存に失敗しました',
+			);
+		} finally {
+			savingTagIndex = false;
+		}
+	}
+
+	async function confirmResetTagIndex() {
+		if (resettingTagIndex) return;
+		resettingTagIndex = true;
+		tagIndexError = '';
+		try {
+			const resp = await resetAdminTagIndexSettings();
+			applyResponse(resp);
+			resetTagIndexDialogOpen = false;
+			toast.show('タグ翻訳・エイリアス設定をデフォルトに戻しました');
+		} catch (err: unknown) {
+			tagIndexError = handleApiError(
+				err,
+				'タグ翻訳・エイリアス設定のリセットに失敗しました',
+			);
+		} finally {
+			resettingTagIndex = false;
 		}
 	}
 </script>
@@ -720,6 +944,261 @@
 				</div>
 			{/if}
 		</section>
+
+		<!-- 類似検索インデックス -->
+		<section class="accordion-card" aria-labelledby="vector-index-heading">
+			<button
+				type="button"
+				class="accordion-trigger"
+				aria-expanded={vectorIndexOpen}
+				aria-controls="vector-index-panel"
+				onclick={() => {
+					vectorIndexOpen = !vectorIndexOpen;
+				}}
+			>
+				<span class="trigger-icon" aria-hidden="true">
+					<Icon>hub</Icon>
+				</span>
+				<span class="trigger-text">
+					<span id="vector-index-heading" class="trigger-title">類似検索インデックス</span>
+					<span class="trigger-subtitle">{vectorIndexSummary}</span>
+				</span>
+				{#if !data.vector_index.is_default}
+					<span class="source-badge is-custom">カスタム</span>
+				{/if}
+				<span
+					class="trigger-chevron"
+					class:is-open={vectorIndexOpen}
+					aria-hidden="true"
+				>
+					<Icon>expand_more</Icon>
+				</span>
+			</button>
+
+			{#if vectorIndexOpen}
+				<div
+					id="vector-index-panel"
+					class="accordion-panel"
+					transition:slide={{ duration: 220 }}
+				>
+					<div class="switch-row">
+						<span class="switch-label">自動最適化</span>
+						<Switch
+							bind:selected={vectorIndexEnabled}
+							aria-label="類似検索インデックスの自動最適化を有効化"
+						/>
+					</div>
+
+					<div class="field-group-label">実行間隔</div>
+					<div class="upload-selector-desktop">
+						<SegmentedButton
+							name="vector-interval-preset"
+							options={vectorIntervalPresetOptions}
+							bind:group={vectorIntervalPreset}
+						/>
+					</div>
+					<div
+						class="upload-selector-mobile"
+						role="radiogroup"
+						aria-label="実行間隔"
+					>
+						{#each vectorIntervalPresetOptions as opt (opt.value)}
+							{@const isSelected = vectorIntervalPreset === opt.value}
+							<Button
+								size="s"
+								shape="round"
+								variant={isSelected ? 'tonal' : 'outlined'}
+								role="radio"
+								aria-checked={isSelected}
+								type="button"
+								onclick={() => {
+									vectorIntervalPreset = opt.value as VectorIntervalPreset;
+								}}
+							>
+								{opt.label}
+							</Button>
+						{/each}
+					</div>
+					{#if vectorIntervalPreset === 'custom'}
+						<div class="custom-upload-field">
+							<TextField
+								label="実行間隔（時間）"
+								variant="filled"
+								type="number"
+								step="0.5"
+								min="0.5"
+								bind:value={customVectorHours}
+								supportingText={effectiveVectorMinutes
+									? formatIntervalJa(effectiveVectorMinutes)
+									: '0 より大きい数値を入力してください'}
+							/>
+						</div>
+					{/if}
+
+					{#if vectorIndexError}
+						<p class="error-text" role="alert">{vectorIndexError}</p>
+					{/if}
+
+					<div class="action-row">
+						<Button
+							variant="text"
+							type="button"
+							disabled={savingVectorIndex ||
+								resettingVectorIndex ||
+								data.vector_index.is_default}
+							onclick={() => {
+								resetVectorIndexDialogOpen = true;
+							}}
+						>
+							デフォルトに戻す
+						</Button>
+						<Button
+							variant="filled"
+							type="button"
+							loading={savingVectorIndex}
+							disabled={resettingVectorIndex || !vectorIndexDirty}
+							onclick={saveVectorIndex}
+						>
+							保存
+						</Button>
+					</div>
+				</div>
+			{/if}
+		</section>
+
+		<!-- タグ翻訳・エイリアス -->
+		<section class="accordion-card" aria-labelledby="tag-index-heading">
+			<button
+				type="button"
+				class="accordion-trigger"
+				aria-expanded={tagIndexOpen}
+				aria-controls="tag-index-panel"
+				onclick={() => {
+					tagIndexOpen = !tagIndexOpen;
+				}}
+			>
+				<span class="trigger-icon" aria-hidden="true">
+					<Icon>translate</Icon>
+				</span>
+				<span class="trigger-text">
+					<span id="tag-index-heading" class="trigger-title">タグ翻訳・エイリアス</span>
+					<span class="trigger-subtitle">{tagIndexSummary}</span>
+				</span>
+				{#if !data.tag_index.is_default}
+					<span class="source-badge is-custom">カスタム</span>
+				{/if}
+				<span
+					class="trigger-chevron"
+					class:is-open={tagIndexOpen}
+					aria-hidden="true"
+				>
+					<Icon>expand_more</Icon>
+				</span>
+			</button>
+
+			{#if tagIndexOpen}
+				<div
+					id="tag-index-panel"
+					class="accordion-panel"
+					transition:slide={{ duration: 220 }}
+				>
+					<div class="switch-row">
+						<span class="switch-label">自動同期</span>
+						<Switch
+							bind:selected={tagIndexEnabled}
+							aria-label="タグ翻訳・エイリアスの自動同期を有効化"
+						/>
+					</div>
+
+					<div class="field-group-label">同期間隔</div>
+					<div class="upload-selector-desktop">
+						<SegmentedButton
+							name="tag-interval-preset"
+							options={tagIntervalPresetOptions}
+							bind:group={tagIntervalPreset}
+						/>
+					</div>
+					<div
+						class="upload-selector-mobile"
+						role="radiogroup"
+						aria-label="同期間隔"
+					>
+						{#each tagIntervalPresetOptions as opt (opt.value)}
+							{@const isSelected = tagIntervalPreset === opt.value}
+							<Button
+								size="s"
+								shape="round"
+								variant={isSelected ? 'tonal' : 'outlined'}
+								role="radio"
+								aria-checked={isSelected}
+								type="button"
+								onclick={() => {
+									tagIntervalPreset = opt.value as TagIntervalPreset;
+								}}
+							>
+								{opt.label}
+							</Button>
+						{/each}
+					</div>
+					{#if tagIntervalPreset === 'custom'}
+						<div class="custom-upload-field">
+							<TextField
+								label="同期間隔（時間）"
+								variant="filled"
+								type="number"
+								step="1"
+								min="1"
+								bind:value={customTagHours}
+								supportingText={effectiveTagMinutes
+									? formatIntervalJa(effectiveTagMinutes)
+									: '0 より大きい数値を入力してください'}
+							/>
+						</div>
+					{/if}
+
+					<TextField
+						label="index_bundle.bin URL"
+						variant="filled"
+						bind:value={tagIndexBundleURL}
+					/>
+
+					<TextField
+						label="日本語補完 JSON URL（任意）"
+						variant="filled"
+						bind:value={tagIndexJaSupplementURL}
+						supportingText="空にすると補完を無効化します"
+					/>
+
+					{#if tagIndexError}
+						<p class="error-text" role="alert">{tagIndexError}</p>
+					{/if}
+
+					<div class="action-row">
+						<Button
+							variant="text"
+							type="button"
+							disabled={savingTagIndex ||
+								resettingTagIndex ||
+								data.tag_index.is_default}
+							onclick={() => {
+								resetTagIndexDialogOpen = true;
+							}}
+						>
+							デフォルトに戻す
+						</Button>
+						<Button
+							variant="filled"
+							type="button"
+							loading={savingTagIndex}
+							disabled={resettingTagIndex || !tagIndexDirty}
+							onclick={saveTagIndex}
+						>
+							保存
+						</Button>
+					</div>
+				</div>
+			{/if}
+		</section>
 	{/if}
 </div>
 
@@ -798,6 +1277,60 @@
 			type="button"
 			loading={resettingUpload}
 			onclick={confirmResetUpload}
+		>
+			リセット
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	bind:open={resetVectorIndexDialogOpen}
+	headline="類似検索インデックス設定をリセットしますか？"
+	supportingText="デフォルト値（有効 / 6時間ごと）に戻します。"
+>
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			disabled={resettingVectorIndex}
+			onclick={() => {
+				resetVectorIndexDialogOpen = false;
+			}}
+		>
+			キャンセル
+		</Button>
+		<Button
+			variant="filled"
+			type="button"
+			loading={resettingVectorIndex}
+			onclick={confirmResetVectorIndex}
+		>
+			リセット
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	bind:open={resetTagIndexDialogOpen}
+	headline="タグ翻訳・エイリアス設定をリセットしますか？"
+	supportingText="スケジュールと URL をデフォルト値（有効 / 1日ごと）に戻します。"
+>
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			disabled={resettingTagIndex}
+			onclick={() => {
+				resetTagIndexDialogOpen = false;
+			}}
+		>
+			キャンセル
+		</Button>
+		<Button
+			variant="filled"
+			type="button"
+			loading={resettingTagIndex}
+			onclick={confirmResetTagIndex}
 		>
 			リセット
 		</Button>
@@ -1077,5 +1610,25 @@
 		.upload-selector-mobile {
 			display: flex;
 		}
+	}
+
+	.switch-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 1rem;
+	}
+
+	.switch-label {
+		font-size: 0.9375rem;
+		font-weight: 500;
+		color: var(--np-color-on-surface);
+	}
+
+	.field-group-label {
+		font-size: 0.875rem;
+		font-weight: 500;
+		color: var(--np-color-on-surface-variant);
+		margin-bottom: -0.25rem;
 	}
 </style>

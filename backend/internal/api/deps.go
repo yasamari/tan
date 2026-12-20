@@ -54,6 +54,10 @@ type SettingsService interface {
 	ResetTagger(ctx context.Context) (settings.Snapshot, error)
 	UpdateUpload(ctx context.Context, next settings.UploadSettings) (settings.Snapshot, error)
 	ResetUpload(ctx context.Context) (settings.Snapshot, error)
+	UpdateVectorIndex(ctx context.Context, next settings.VectorIndexSettings) (settings.Snapshot, error)
+	ResetVectorIndex(ctx context.Context) (settings.Snapshot, error)
+	UpdateTagIndex(ctx context.Context, next settings.TagIndexSettings) (settings.Snapshot, error)
+	ResetTagIndex(ctx context.Context) (settings.Snapshot, error)
 }
 
 // EmbeddingStatsProvider reports embedding model consistency statistics.

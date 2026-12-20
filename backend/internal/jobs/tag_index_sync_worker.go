@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/tagindex"
 )
 
@@ -48,41 +49,38 @@ func (SyncTagIndexArgs) InsertOpts() river.InsertOpts {
 	}
 }
 
+// TagIndexSettingsProvider supplies the effective global tag index sync settings.
+type TagIndexSettingsProvider interface {
+	TagIndexSettings() settings.TagIndexSettings
+}
+
 // SyncTagIndexWorker downloads index_bundle.bin and atomically refreshes tag translations and aliases.
 type SyncTagIndexWorker struct {
 	river.WorkerDefaults[SyncTagIndexArgs]
-	repo          db.TagIndexRepository
-	fetcher       *tagindex.Fetcher
-	bundleURL     string
-	supplementURL string
-	logger        *slog.Logger
+	repo             db.TagIndexRepository
+	fetcher          *tagindex.Fetcher
+	settingsProvider TagIndexSettingsProvider
+	logger           *slog.Logger
 }
 
 // NewSyncTagIndexWorker constructs a SyncTagIndexWorker.
 func NewSyncTagIndexWorker(
 	repo db.TagIndexRepository,
 	fetcher *tagindex.Fetcher,
-	bundleURL string,
-	supplementURL string,
+	settingsProvider TagIndexSettingsProvider,
 	logger *slog.Logger,
 ) *SyncTagIndexWorker {
 	if fetcher == nil {
 		fetcher = tagindex.NewFetcher(nil)
 	}
-	bundleURL = strings.TrimSpace(bundleURL)
-	if bundleURL == "" {
-		bundleURL = tagindex.DefaultBundleURL
-	}
-	supplementURL = strings.TrimSpace(supplementURL)
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &SyncTagIndexWorker{
-		repo:          repo,
-		fetcher:       fetcher,
-		bundleURL:     bundleURL,
-		supplementURL: supplementURL,
-		logger:        logger,
+		repo:             repo,
+		fetcher:          fetcher,
+		settingsProvider: settingsProvider,
+		logger:           logger,
 	}
 }
 
@@ -92,15 +90,25 @@ func (w *SyncTagIndexWorker) Timeout(*river.Job[SyncTagIndexArgs]) time.Duration
 }
 
 // Work fetches index_bundle.bin (skipping on HTTP 304 unless Force is true), parses DBIX v4,
-// and atomically replaces tag_translations and tag_search_aliases.
+// merges the optional Japanese supplement, and atomically replaces tag_translations and tag_search_aliases.
 func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagIndexArgs]) error {
 	if w.repo == nil {
 		return errors.New("tag index repository is not configured")
 	}
 
+	cfg := settings.DefaultTagIndexSettings()
+	if w.settingsProvider != nil {
+		cfg = w.settingsProvider.TagIndexSettings().Normalize()
+	}
+	bundleURL := strings.TrimSpace(cfg.BundleURL)
+	if bundleURL == "" {
+		bundleURL = tagindex.DefaultBundleURL
+	}
+	supplementURL := strings.TrimSpace(cfg.JaSupplementURL)
+
 	var etag, lastMod string
 	if !job.Args.Force {
-		state, err := w.repo.GetSyncState(ctx, w.bundleURL)
+		state, err := w.repo.GetSyncState(ctx, bundleURL)
 		if err != nil {
 			return fmt.Errorf("load tag index sync state: %w", err)
 		}
@@ -111,7 +119,7 @@ func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagInd
 	}
 
 	res, err := w.fetcher.Fetch(ctx, tagindex.FetchOptions{
-		URL:          w.bundleURL,
+		URL:          bundleURL,
 		ETag:         etag,
 		LastModified: lastMod,
 		Force:        job.Args.Force,
@@ -120,7 +128,7 @@ func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagInd
 		return fmt.Errorf("fetch tag index bundle: %w", err)
 	}
 	if res.NotModified {
-		w.logger.Info("tag index bundle not modified; skipping import", "job_id", job.ID, "url", w.bundleURL)
+		w.logger.Info("tag index bundle not modified; skipping import", "job_id", job.ID, "url", bundleURL)
 		return nil
 	}
 
@@ -130,17 +138,17 @@ func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagInd
 	}
 
 	supplementAdded := 0
-	if w.supplementURL != "" {
+	if supplementURL != "" {
 		suppRes, err := w.fetcher.Fetch(ctx, tagindex.FetchOptions{
-			URL:   w.supplementURL,
+			URL:   supplementURL,
 			Force: true,
 		})
 		if err != nil {
-			w.logger.Warn("failed to fetch ja supplement; continuing with bundle only", "url", w.supplementURL, "error", err)
+			w.logger.Warn("failed to fetch ja supplement; continuing with bundle only", "url", supplementURL, "error", err)
 		} else {
 			n, err := tagindex.MergeJaSupplement(parsed, suppRes.Data)
 			if err != nil {
-				w.logger.Warn("failed to merge ja supplement; continuing with bundle only", "url", w.supplementURL, "error", err)
+				w.logger.Warn("failed to merge ja supplement; continuing with bundle only", "url", supplementURL, "error", err)
 			} else {
 				supplementAdded = n
 			}
@@ -164,7 +172,7 @@ func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagInd
 	}
 
 	if err := w.repo.ReplaceTagIndex(ctx, db.ReplaceTagIndexParams{
-		SourceURL:     w.bundleURL,
+		SourceURL:     bundleURL,
 		ETag:          res.ETag,
 		LastModified:  res.LastModified,
 		BundleVersion: int(parsed.Header.Version),
@@ -180,7 +188,7 @@ func (w *SyncTagIndexWorker) Work(ctx context.Context, job *river.Job[SyncTagInd
 		"tag index sync completed",
 		"job_id", job.ID,
 		"force", job.Args.Force,
-		"url", w.bundleURL,
+		"url", bundleURL,
 		"version", parsed.Header.Version,
 		"built_date", parsed.Header.BuiltDate,
 		"tags", parsed.Header.NumTags,

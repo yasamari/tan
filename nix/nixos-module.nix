@@ -7,8 +7,7 @@ let
   usesDatabase =
     cfg.features.api
     || cfg.features.imageVariantWorker
-    || cfg.features.taggerWorker
-    || cfg.features.vectorIndexWorker;
+    || cfg.features.taggerWorker;
   usesStorage = cfg.features.api || cfg.features.imageVariantWorker || cfg.features.taggerWorker;
   isUnixSocket = lib.hasPrefix "/" cfg.database.host;
   usesCustomStorageDir =
@@ -151,18 +150,6 @@ in
         default = 1;
         description = "Maximum concurrent jobs for the image tagger River worker.";
       };
-
-      vectorIndexWorker = lib.mkOption {
-        type = lib.types.bool;
-        default = true;
-        description = "Whether to run the RiverQueue worker maintaining VectorChord vector indexes.";
-      };
-
-      vectorIndexMaintenanceInterval = lib.mkOption {
-        type = lib.types.str;
-        default = "6h";
-        description = "Periodic interval for VectorChord index maintenance checks (Go time.ParseDuration format).";
-      };
     };
 
     onnx = {
@@ -260,9 +247,8 @@ in
           cfg.features.frontend
           || cfg.features.api
           || cfg.features.imageVariantWorker
-          || cfg.features.taggerWorker
-          || cfg.features.vectorIndexWorker;
-        message = "services.tan.features must enable at least one feature (frontend, api, imageVariantWorker, taggerWorker, or vectorIndexWorker).";
+          || cfg.features.taggerWorker;
+        message = "services.tan.features must enable at least one feature (frontend, api, imageVariantWorker, or taggerWorker).";
       }
       {
         assertion = !cfg.features.imageVariantWorker || cfg.features.imageVariantWorkerConcurrency >= 1;
@@ -345,8 +331,6 @@ in
           TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = toString cfg.features.imageVariantWorkerConcurrency;
           TAN_ENABLE_TAGGER_WORKER = lib.boolToString cfg.features.taggerWorker;
           TAN_TAGGER_WORKER_CONCURRENCY = toString cfg.features.taggerWorkerConcurrency;
-          TAN_ENABLE_VECTOR_INDEX_WORKER = lib.boolToString cfg.features.vectorIndexWorker;
-          TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL = cfg.features.vectorIndexMaintenanceInterval;
           TAN_MODEL_CACHE_DIR = cfg.modelCacheDir;
         }
         // lib.optionalAttrs cfg.features.taggerWorker {

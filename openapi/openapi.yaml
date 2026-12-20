@@ -174,14 +174,50 @@ components:
           type: string
         embedding_status:
           $ref: "#/components/schemas/AdminEmbeddingStatusResponse"
+        tag_index:
+          $ref: "#/components/schemas/AdminTagIndexSettingsResponse"
         tagger:
           $ref: "#/components/schemas/AdminTaggerSettingsResponse"
         upload:
           $ref: "#/components/schemas/AdminUploadSettingsResponse"
+        vector_index:
+          $ref: "#/components/schemas/AdminVectorIndexSettingsResponse"
       required:
         - tagger
         - upload
+        - vector_index
+        - tag_index
         - embedding_status
+      type: object
+    AdminTagIndexSettingsResponse:
+      additionalProperties: false
+      properties:
+        bundle_url:
+          description: URL to index_bundle.bin
+          type: string
+        enabled:
+          description: Whether periodic danbooru-tag-index sync is enabled
+          type: boolean
+        is_default:
+          description: True when using built-in defaults with no DB override
+          type: boolean
+        ja_supplement_url:
+          description: Optional URL to Japanese supplement JSON (empty disables supplement)
+          type: string
+        sync_interval_minutes:
+          description: Periodic sync interval in minutes
+          format: int64
+          type: integer
+        updated_at:
+          description: Last update timestamp if stored in the database
+          format: date-time
+          type: string
+      required:
+        - enabled
+        - sync_interval_minutes
+        - bundle_url
+        - ja_supplement_url
+        - is_default
       type: object
     AdminTagIndexStatusResponse:
       additionalProperties: false
@@ -294,6 +330,28 @@ components:
           type: string
       required:
         - max_upload_bytes
+        - is_default
+      type: object
+    AdminVectorIndexSettingsResponse:
+      additionalProperties: false
+      properties:
+        enabled:
+          description: Whether periodic VectorChord index maintenance is enabled
+          type: boolean
+        is_default:
+          description: True when using built-in defaults with no DB override
+          type: boolean
+        maintenance_interval_minutes:
+          description: Periodic maintenance interval in minutes
+          format: int64
+          type: integer
+        updated_at:
+          description: Last update timestamp if stored in the database
+          format: date-time
+          type: string
+      required:
+        - enabled
+        - maintenance_interval_minutes
         - is_default
       type: object
     AdminVectorIndexStatusResponse:
@@ -1037,6 +1095,36 @@ components:
         - created_at
         - updated_at
       type: object
+    UpdateAdminTagIndexSettingsInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/UpdateAdminTagIndexSettingsInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        bundle_url:
+          description: URL to index_bundle.bin
+          minLength: 1
+          type: string
+        enabled:
+          description: Whether periodic danbooru-tag-index sync is enabled
+          type: boolean
+        ja_supplement_url:
+          description: Optional URL to Japanese supplement JSON (empty disables supplement)
+          type: string
+        sync_interval_minutes:
+          description: Periodic sync interval in minutes
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - enabled
+        - sync_interval_minutes
+        - bundle_url
+        - ja_supplement_url
+      type: object
     UpdateAdminTaggerSettingsInputBody:
       additionalProperties: false
       properties:
@@ -1081,6 +1169,27 @@ components:
           type: integer
       required:
         - max_upload_bytes
+      type: object
+    UpdateAdminVectorIndexSettingsInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/UpdateAdminVectorIndexSettingsInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        enabled:
+          description: Whether periodic VectorChord index maintenance is enabled
+          type: boolean
+        maintenance_interval_minutes:
+          description: Periodic maintenance interval in minutes
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - enabled
+        - maintenance_interval_minutes
       type: object
     UpdateTagInputBody:
       additionalProperties: false
@@ -1414,6 +1523,55 @@ paths:
       summary: Get global application settings
       tags:
         - Admin
+  /api/v1/admin/settings/tag-index:
+    delete:
+      description: Removes the database override for tag index sync settings and reverts to built-in defaults.
+      operationId: resetAdminTagIndexSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Reset global tag index sync settings to defaults
+      tags:
+        - Admin
+    put:
+      description: Persists periodic danbooru-tag-index sync schedule and source URLs and updates running workers immediately.
+      operationId: updateAdminTagIndexSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAdminTagIndexSettingsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Update global tag index sync settings
+      tags:
+        - Admin
   /api/v1/admin/settings/tagger:
     delete:
       description: Removes the database override for tagger settings and reverts all instances to built-in defaults.
@@ -1510,6 +1668,55 @@ paths:
       security:
         - sessionCookie: []
       summary: Update global upload settings
+      tags:
+        - Admin
+  /api/v1/admin/settings/vector-index:
+    delete:
+      description: Removes the database override for vector index maintenance settings and reverts to built-in defaults.
+      operationId: resetAdminVectorIndexSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Reset global vector index maintenance settings to defaults
+      tags:
+        - Admin
+    put:
+      description: Persists periodic VectorChord index maintenance settings and updates running workers immediately.
+      operationId: updateAdminVectorIndexSettings
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAdminVectorIndexSettingsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettingsResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Update global vector index maintenance settings
       tags:
         - Admin
   /api/v1/auth/login:

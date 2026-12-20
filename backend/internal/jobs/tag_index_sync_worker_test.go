@@ -15,8 +15,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/tagindex"
 )
+
+type staticTagIndexSettings struct {
+	cfg settings.TagIndexSettings
+}
+
+func (s staticTagIndexSettings) TagIndexSettings() settings.TagIndexSettings {
+	return s.cfg
+}
 
 type fakeTagIndexRepo struct {
 	state    *db.TagIndexSyncState
@@ -118,7 +127,17 @@ func TestSyncTagIndexWorker_Work(t *testing.T) {
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	repo := &fakeTagIndexRepo{}
-	worker := NewSyncTagIndexWorker(repo, tagindex.NewFetcher(srv.Client()), srv.URL, "", logger)
+	worker := NewSyncTagIndexWorker(
+		repo,
+		tagindex.NewFetcher(srv.Client()),
+		staticTagIndexSettings{cfg: settings.TagIndexSettings{
+			Enabled:             true,
+			SyncIntervalMinutes: 24 * 60,
+			BundleURL:           srv.URL,
+			JaSupplementURL:     "",
+		}},
+		logger,
+	)
 
 	// Initial sync downloads and replaces.
 	require.NoError(t, worker.Work(context.Background(), &river.Job[SyncTagIndexArgs]{

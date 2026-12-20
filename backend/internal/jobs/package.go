@@ -8,6 +8,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/tagger"
 )
@@ -50,10 +51,10 @@ func provideMaintainVectorIndexWorker(i do.Injector) (*MaintainVectorIndexWorker
 }
 
 func provideSyncTagIndexWorker(i do.Injector) (*SyncTagIndexWorker, error) {
-	cfg := do.MustInvoke[config.Config](i)
 	tagIndexRepo := do.MustInvoke[db.TagIndexRepository](i)
+	settingsSvc := do.MustInvoke[*settings.Service](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewSyncTagIndexWorker(tagIndexRepo, nil, cfg.Worker.TagIndexBundleURL, cfg.Worker.TagIndexJaSupplementURL, logger), nil
+	return NewSyncTagIndexWorker(tagIndexRepo, nil, settingsSvc, logger), nil
 }
 
 func provideBulkEnqueueTaskWorker(i do.Injector) (*BulkEnqueueTaskWorker, error) {
@@ -73,6 +74,7 @@ func provideJobEnqueuer(i do.Injector) (*JobEnqueuer, error) {
 func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 	cfg := do.MustInvoke[config.Config](i)
 	handle := do.MustInvoke[*db.Handle](i)
+	settingsSvc := do.MustInvoke[*settings.Service](i)
 	logger := do.MustInvoke[*slog.Logger](i)
 
 	var (
@@ -95,17 +97,13 @@ func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 			return nil, err
 		}
 	}
-	if cfg.Worker.EnableVectorIndexWorker {
-		vectorIndexWorker, err = do.Invoke[*MaintainVectorIndexWorker](i)
-		if err != nil {
-			return nil, err
-		}
+	vectorIndexWorker, err = do.Invoke[*MaintainVectorIndexWorker](i)
+	if err != nil {
+		return nil, err
 	}
-	if cfg.Worker.EnableTagIndexSyncWorker {
-		tagIndexSyncWorker, err = do.Invoke[*SyncTagIndexWorker](i)
-		if err != nil {
-			return nil, err
-		}
+	tagIndexSyncWorker, err = do.Invoke[*SyncTagIndexWorker](i)
+	if err != nil {
+		return nil, err
 	}
 	if cfg.Worker.EnableImageVariantWorker || cfg.Worker.EnableTaggerWorker {
 		bulkEnqueueWorker, err = do.Invoke[*BulkEnqueueTaskWorker](i)
@@ -122,6 +120,7 @@ func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 		vectorIndexWorker,
 		tagIndexSyncWorker,
 		bulkEnqueueWorker,
+		settingsSvc,
 		logger,
 	)
 }

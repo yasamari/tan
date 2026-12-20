@@ -37,6 +37,22 @@ type AdminUploadSettingsResponse struct {
 	UpdatedAt      *time.Time `json:"updated_at,omitempty" doc:"Last update timestamp if stored in the database"`
 }
 
+type AdminVectorIndexSettingsResponse struct {
+	Enabled                    bool       `json:"enabled" doc:"Whether periodic VectorChord index maintenance is enabled"`
+	MaintenanceIntervalMinutes int        `json:"maintenance_interval_minutes" doc:"Periodic maintenance interval in minutes"`
+	IsDefault                  bool       `json:"is_default" doc:"True when using built-in defaults with no DB override"`
+	UpdatedAt                  *time.Time `json:"updated_at,omitempty" doc:"Last update timestamp if stored in the database"`
+}
+
+type AdminTagIndexSettingsResponse struct {
+	Enabled             bool       `json:"enabled" doc:"Whether periodic danbooru-tag-index sync is enabled"`
+	SyncIntervalMinutes int        `json:"sync_interval_minutes" doc:"Periodic sync interval in minutes"`
+	BundleURL           string     `json:"bundle_url" doc:"URL to index_bundle.bin"`
+	JaSupplementURL     string     `json:"ja_supplement_url" doc:"Optional URL to Japanese supplement JSON (empty disables supplement)"`
+	IsDefault           bool       `json:"is_default" doc:"True when using built-in defaults with no DB override"`
+	UpdatedAt           *time.Time `json:"updated_at,omitempty" doc:"Last update timestamp if stored in the database"`
+}
+
 type AdminEmbeddingStatusResponse struct {
 	CurrentModelID string   `json:"current_model_id" doc:"Currently configured tagger model ID"`
 	TotalCount     int64    `json:"total_count" doc:"Total number of stored image embeddings"`
@@ -46,9 +62,11 @@ type AdminEmbeddingStatusResponse struct {
 }
 
 type AdminSettingsResponse struct {
-	Tagger          AdminTaggerSettingsResponse  `json:"tagger"`
-	Upload          AdminUploadSettingsResponse  `json:"upload"`
-	EmbeddingStatus AdminEmbeddingStatusResponse `json:"embedding_status"`
+	Tagger          AdminTaggerSettingsResponse      `json:"tagger"`
+	Upload          AdminUploadSettingsResponse      `json:"upload"`
+	VectorIndex     AdminVectorIndexSettingsResponse `json:"vector_index"`
+	TagIndex        AdminTagIndexSettingsResponse    `json:"tag_index"`
+	EmbeddingStatus AdminEmbeddingStatusResponse     `json:"embedding_status"`
 }
 
 type AdminSettingsOutput struct {
@@ -67,6 +85,22 @@ type UpdateAdminTaggerSettingsInput struct {
 type UpdateAdminUploadSettingsInput struct {
 	Body struct {
 		MaxUploadBytes int64 `json:"max_upload_bytes" minimum:"1" doc:"Maximum allowed upload size in bytes"`
+	}
+}
+
+type UpdateAdminVectorIndexSettingsInput struct {
+	Body struct {
+		Enabled                    bool `json:"enabled" doc:"Whether periodic VectorChord index maintenance is enabled"`
+		MaintenanceIntervalMinutes int  `json:"maintenance_interval_minutes" minimum:"1" doc:"Periodic maintenance interval in minutes"`
+	}
+}
+
+type UpdateAdminTagIndexSettingsInput struct {
+	Body struct {
+		Enabled             bool   `json:"enabled" doc:"Whether periodic danbooru-tag-index sync is enabled"`
+		SyncIntervalMinutes int    `json:"sync_interval_minutes" minimum:"1" doc:"Periodic sync interval in minutes"`
+		BundleURL           string `json:"bundle_url" minLength:"1" doc:"URL to index_bundle.bin"`
+		JaSupplementURL     string `json:"ja_supplement_url" doc:"Optional URL to Japanese supplement JSON (empty disables supplement)"`
 	}
 }
 
@@ -110,6 +144,20 @@ func registerAdminSettingsRoutes(
 					MaxUploadBytes: snap.Upload.MaxUploadBytes,
 					IsDefault:      snap.UploadIsDefault,
 					UpdatedAt:      snap.UploadUpdatedAt,
+				},
+				VectorIndex: AdminVectorIndexSettingsResponse{
+					Enabled:                    snap.VectorIndex.Enabled,
+					MaintenanceIntervalMinutes: snap.VectorIndex.MaintenanceIntervalMinutes,
+					IsDefault:                  snap.VectorIndexIsDefault,
+					UpdatedAt:                  snap.VectorIndexUpdatedAt,
+				},
+				TagIndex: AdminTagIndexSettingsResponse{
+					Enabled:             snap.TagIndex.Enabled,
+					SyncIntervalMinutes: snap.TagIndex.SyncIntervalMinutes,
+					BundleURL:           snap.TagIndex.BundleURL,
+					JaSupplementURL:     snap.TagIndex.JaSupplementURL,
+					IsDefault:           snap.TagIndexIsDefault,
+					UpdatedAt:           snap.TagIndexUpdatedAt,
 				},
 				EmbeddingStatus: AdminEmbeddingStatusResponse{
 					CurrentModelID: snap.Tagger.ModelID,
@@ -201,6 +249,74 @@ func registerAdminSettingsRoutes(
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
 		snap, err := settingsSvc.ResetUpload(ctx)
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateAdminVectorIndexSettings",
+		Method:      http.MethodPut,
+		Path:        "/settings/vector-index",
+		Summary:     "Update global vector index maintenance settings",
+		Description: "Persists periodic VectorChord index maintenance settings and updates running workers immediately.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, input *UpdateAdminVectorIndexSettingsInput) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.UpdateVectorIndex(ctx, settings.VectorIndexSettings{
+			Enabled:                    input.Body.Enabled,
+			MaintenanceIntervalMinutes: input.Body.MaintenanceIntervalMinutes,
+		})
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "resetAdminVectorIndexSettings",
+		Method:      http.MethodDelete,
+		Path:        "/settings/vector-index",
+		Summary:     "Reset global vector index maintenance settings to defaults",
+		Description: "Removes the database override for vector index maintenance settings and reverts to built-in defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.ResetVectorIndex(ctx)
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateAdminTagIndexSettings",
+		Method:      http.MethodPut,
+		Path:        "/settings/tag-index",
+		Summary:     "Update global tag index sync settings",
+		Description: "Persists periodic danbooru-tag-index sync schedule and source URLs and updates running workers immediately.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, input *UpdateAdminTagIndexSettingsInput) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.UpdateTagIndex(ctx, settings.TagIndexSettings{
+			Enabled:             input.Body.Enabled,
+			SyncIntervalMinutes: input.Body.SyncIntervalMinutes,
+			BundleURL:           input.Body.BundleURL,
+			JaSupplementURL:     input.Body.JaSupplementURL,
+		})
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "resetAdminTagIndexSettings",
+		Method:      http.MethodDelete,
+		Path:        "/settings/tag-index",
+		Summary:     "Reset global tag index sync settings to defaults",
+		Description: "Removes the database override for tag index sync settings and reverts to built-in defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.ResetTagIndex(ctx)
 		if err != nil {
 			return nil, mapSettingsError(logger, err)
 		}

@@ -7,12 +7,16 @@
  */
 import type { AdminEmbeddingStatusResponse } from './adminEmbeddingStatusResponse.ts';
 import type { AdminTaggerSettingsResponse } from './adminTaggerSettingsResponse.ts';
+import type { AdminTagIndexSettingsResponse } from './adminTagIndexSettingsResponse.ts';
 import type { AdminUploadSettingsResponse } from './adminUploadSettingsResponse.ts';
+import type { AdminVectorIndexSettingsResponse } from './adminVectorIndexSettingsResponse.ts';
 
 export interface AdminSettingsResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   embedding_status: AdminEmbeddingStatusResponse;
+  tag_index: AdminTagIndexSettingsResponse;
   tagger: AdminTaggerSettingsResponse;
   upload: AdminUploadSettingsResponse;
+  vector_index: AdminVectorIndexSettingsResponse;
 }
