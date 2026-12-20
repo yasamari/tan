@@ -9,6 +9,7 @@ import type {
   AddImageTagInputBody,
   AdminJobTaskResponse,
   AdminJobsOverviewOutputBody,
+  AdminSettingsResponse,
   CancelWaitingAdminTaskOutputBody,
   ClearFailedAdminTaskOutputBody,
   GetImageFileParams,
@@ -29,6 +30,8 @@ import type {
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
   TagResponse,
+  UpdateAdminTaggerSettingsInputBody,
+  UpdateAdminUploadSettingsInputBody,
   UpdateTagInputBody,
   UploadImageBody
 } from './model';
@@ -323,6 +326,127 @@ export const runAdminJobTask = async (taskId: string,
   {
     ...options,
     ...jsonRequestOptions('POST', runAdminTaskInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getGetAdminSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings`
+}
+
+/**
+ * Returns effective tagger model, threshold, and upload settings shared across all instances, plus embedding model consistency status.
+ * @summary Get global application settings
+ */
+export const getAdminSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getGetAdminSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getResetAdminTaggerSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/tagger`
+}
+
+/**
+ * Removes the database override for tagger settings and reverts all instances to built-in defaults.
+ * @summary Reset global tagger settings to defaults
+ */
+export const resetAdminTaggerSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminTaggerSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminTaggerSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/tagger`
+}
+
+/**
+ * Persists tagger model and per-category threshold settings for all instances and broadcasts the update.
+ * @summary Update global tagger settings
+ */
+export const updateAdminTaggerSettings = async (updateAdminTaggerSettingsInputBody: NonReadonly<UpdateAdminTaggerSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminTaggerSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminTaggerSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getResetAdminUploadSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/upload`
+}
+
+/**
+ * Removes the database override for upload settings and reverts all instances to built-in defaults.
+ * @summary Reset global upload settings to defaults
+ */
+export const resetAdminUploadSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminUploadSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminUploadSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/upload`
+}
+
+/**
+ * Persists global upload size limits for all instances and broadcasts the update.
+ * @summary Update global upload settings
+ */
+export const updateAdminUploadSettings = async (updateAdminUploadSettingsInputBody: NonReadonly<UpdateAdminUploadSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminUploadSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminUploadSettingsInputBody, options?.headers)
   }
 );}
 

@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"strings"
 	"time"
@@ -16,8 +15,6 @@ const (
 	ExecutionProviderCUDA     = "cuda"
 	ExecutionProviderOpenVINO = "openvino"
 	ExecutionProviderCPU      = "cpu"
-
-	DefaultTaggerModelID = "yasamari/pixai-tagger-v1.0-onnx"
 )
 
 // Config holds application runtime configuration grouped by feature.
@@ -26,7 +23,7 @@ type Config struct {
 	HTTP    HTTPConfig
 	Storage StorageConfig
 	Auth    AuthConfig
-	Tagger  TaggerConfig
+	ONNX    ONNXConfig
 	Worker  WorkerConfig
 }
 
@@ -50,10 +47,9 @@ type HTTPConfig struct {
 	TrustProxy     bool     `envconfig:"TAN_TRUST_PROXY" default:"false"`
 }
 
-// StorageConfig holds blob storage and upload settings.
+// StorageConfig holds local blob storage settings.
 type StorageConfig struct {
-	Dir            string `envconfig:"TAN_STORAGE_DIR" default:"./.data/storage"`
-	MaxUploadBytes int64  `envconfig:"TAN_MAX_UPLOAD_BYTES" default:"52428800"`
+	Dir string `envconfig:"TAN_STORAGE_DIR" default:"./.data/storage"`
 }
 
 // AuthConfig holds the single-password authentication settings.
@@ -64,27 +60,18 @@ type AuthConfig struct {
 	SessionTTL   time.Duration `envconfig:"TAN_SESSION_TTL" default:"720h"`
 }
 
-// TaggerConfig holds ONNX tagger model and runtime settings.
-type TaggerConfig struct {
-	ModelID            string   `envconfig:"TAN_TAGGER_MODEL_ID" default:"yasamari/pixai-tagger-v1.0-onnx"`
-	ModelRevision      string   `envconfig:"TAN_TAGGER_MODEL_REVISION" default:"main"`
-	ModelFile          string   `envconfig:"TAN_TAGGER_MODEL_FILE" default:"model.onnx"`
-	ModelDir           string   `envconfig:"TAN_TAGGER_MODEL_DIR"`
-	ModelCacheDir      string   `envconfig:"TAN_MODEL_CACHE_DIR" default:"./.data/models"`
-	HFToken            string   `envconfig:"TAN_HF_TOKEN"`
-	ONNXRuntimeLibPath string   `envconfig:"TAN_ONNXRUNTIME_LIB_PATH"`
-	ExecutionProvider  string   `envconfig:"TAN_TAGGER_EXECUTION_PROVIDER" default:"auto"`
-	CUDADeviceID       int      `envconfig:"TAN_TAGGER_CUDA_DEVICE_ID" default:"0"`
-	OpenVINODeviceType string   `envconfig:"TAN_TAGGER_OPENVINO_DEVICE_TYPE" default:"AUTO"`
-	IntraOpThreads     int           `envconfig:"TAN_TAGGER_INTRA_OP_THREADS" default:"0"`
-	InterOpThreads     int           `envconfig:"TAN_TAGGER_INTER_OP_THREADS" default:"0"`
-	IdleTimeout        time.Duration `envconfig:"TAN_TAGGER_IDLE_TIMEOUT" default:"5m"`
-	ThresholdGeneral   *float64 `envconfig:"TAN_TAGGER_THRESHOLD_GENERAL"`
-	ThresholdCharacter *float64 `envconfig:"TAN_TAGGER_THRESHOLD_CHARACTER"`
-	ThresholdCopyright *float64 `envconfig:"TAN_TAGGER_THRESHOLD_COPYRIGHT"`
-	ThresholdStyle     *float64 `envconfig:"TAN_TAGGER_THRESHOLD_STYLE"`
-	ThresholdMeta      *float64 `envconfig:"TAN_TAGGER_THRESHOLD_META"`
-	ThresholdRating    *float64 `envconfig:"TAN_TAGGER_THRESHOLD_RATING"`
+// ONNXConfig holds per-instance ONNX Runtime and Hugging Face cache settings shared across all ML models.
+// Model selection and task-specific parameters are managed globally in app_settings.
+type ONNXConfig struct {
+	ModelCacheDir      string        `envconfig:"TAN_MODEL_CACHE_DIR" default:"./.data/models"`
+	HFToken            string        `envconfig:"TAN_HF_TOKEN"`
+	ONNXRuntimeLibPath string        `envconfig:"TAN_ONNXRUNTIME_LIB_PATH"`
+	ExecutionProvider  string        `envconfig:"TAN_ONNX_EXECUTION_PROVIDER" default:"auto"`
+	CUDADeviceID       int           `envconfig:"TAN_ONNX_CUDA_DEVICE_ID" default:"0"`
+	OpenVINODeviceType string        `envconfig:"TAN_ONNX_OPENVINO_DEVICE_TYPE" default:"AUTO"`
+	IntraOpThreads     int           `envconfig:"TAN_ONNX_INTRA_OP_THREADS" default:"0"`
+	InterOpThreads     int           `envconfig:"TAN_ONNX_INTER_OP_THREADS" default:"0"`
+	IdleTimeout        time.Duration `envconfig:"TAN_ONNX_IDLE_TIMEOUT" default:"5m"`
 }
 
 // WorkerConfig holds River worker feature flags and concurrency settings.
@@ -125,27 +112,7 @@ func (c Config) NeedsStorage() bool {
 // Load reads configuration from environment variables and applies defaults.
 func Load() (Config, error) {
 	var cfg Config
-	// Treat explicitly empty tagger threshold variables as unset so defaults remain nil.
-	restoreEnv := make(map[string]string)
-	for _, key := range []string{
-		"TAN_TAGGER_THRESHOLD_GENERAL",
-		"TAN_TAGGER_THRESHOLD_CHARACTER",
-		"TAN_TAGGER_THRESHOLD_COPYRIGHT",
-		"TAN_TAGGER_THRESHOLD_STYLE",
-		"TAN_TAGGER_THRESHOLD_META",
-		"TAN_TAGGER_THRESHOLD_RATING",
-	} {
-		if raw, ok := os.LookupEnv(key); ok && strings.TrimSpace(raw) == "" {
-			restoreEnv[key] = raw
-			_ = os.Unsetenv(key)
-		}
-	}
-	defer func() {
-		for key, raw := range restoreEnv {
-			_ = os.Setenv(key, raw)
-		}
-	}()
-	for _, section := range []any{&cfg.DB, &cfg.HTTP, &cfg.Storage, &cfg.Auth, &cfg.Tagger, &cfg.Worker} {
+	for _, section := range []any{&cfg.DB, &cfg.HTTP, &cfg.Storage, &cfg.Auth, &cfg.ONNX, &cfg.Worker} {
 		if err := envconfig.Process("", section); err != nil {
 			return Config{}, err
 		}
@@ -175,18 +142,14 @@ func (c *Config) normalize() {
 	c.Auth.PasswordHash = strings.TrimSpace(c.Auth.PasswordHash)
 	c.Auth.CookieName = strings.TrimSpace(c.Auth.CookieName)
 
-	c.Tagger.ModelID = strings.TrimSpace(c.Tagger.ModelID)
-	c.Tagger.ModelRevision = strings.TrimSpace(c.Tagger.ModelRevision)
-	c.Tagger.ModelFile = strings.TrimSpace(c.Tagger.ModelFile)
-	c.Tagger.ModelDir = strings.TrimSpace(c.Tagger.ModelDir)
-	c.Tagger.ModelCacheDir = strings.TrimSpace(c.Tagger.ModelCacheDir)
-	c.Tagger.HFToken = strings.TrimSpace(c.Tagger.HFToken)
-	if c.Tagger.HFToken == "" {
-		c.Tagger.HFToken = strings.TrimSpace(os.Getenv("HF_TOKEN"))
+	c.ONNX.ModelCacheDir = strings.TrimSpace(c.ONNX.ModelCacheDir)
+	c.ONNX.HFToken = strings.TrimSpace(c.ONNX.HFToken)
+	if c.ONNX.HFToken == "" {
+		c.ONNX.HFToken = strings.TrimSpace(os.Getenv("HF_TOKEN"))
 	}
-	c.Tagger.ONNXRuntimeLibPath = strings.TrimSpace(c.Tagger.ONNXRuntimeLibPath)
-	c.Tagger.ExecutionProvider = strings.ToLower(strings.TrimSpace(c.Tagger.ExecutionProvider))
-	c.Tagger.OpenVINODeviceType = strings.TrimSpace(c.Tagger.OpenVINODeviceType)
+	c.ONNX.ONNXRuntimeLibPath = strings.TrimSpace(c.ONNX.ONNXRuntimeLibPath)
+	c.ONNX.ExecutionProvider = strings.ToLower(strings.TrimSpace(c.ONNX.ExecutionProvider))
+	c.ONNX.OpenVINODeviceType = strings.TrimSpace(c.ONNX.OpenVINODeviceType)
 }
 
 func normalizeStringList(values []string) []string {
@@ -231,9 +194,6 @@ func (c Config) Validate() error {
 		if c.Storage.Dir == "" {
 			return errors.New("TAN_STORAGE_DIR must not be empty")
 		}
-		if c.Storage.MaxUploadBytes <= 0 {
-			return errors.New("TAN_MAX_UPLOAD_BYTES must be positive")
-		}
 	}
 	if c.Worker.EnableImageVariantWorker && c.Worker.ImageVariantConcurrency < 1 {
 		return errors.New("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY must be at least 1")
@@ -242,40 +202,23 @@ func (c Config) Validate() error {
 		if c.Worker.TaggerConcurrency < 1 {
 			return errors.New("TAN_TAGGER_WORKER_CONCURRENCY must be at least 1")
 		}
-		if c.Tagger.ModelDir == "" && c.Tagger.ModelID == "" {
-			return errors.New("TAN_TAGGER_MODEL_ID must not be empty when TAN_TAGGER_MODEL_DIR is unset")
+		if c.ONNX.ModelCacheDir == "" {
+			return errors.New("TAN_MODEL_CACHE_DIR must not be empty when TAN_ENABLE_TAGGER_WORKER is true")
 		}
-		if c.Tagger.ModelDir == "" && c.Tagger.ModelCacheDir == "" {
-			return errors.New("TAN_MODEL_CACHE_DIR must not be empty when TAN_TAGGER_MODEL_DIR is unset")
+		if err := validateExecutionProvider(c.ONNX.ExecutionProvider); err != nil {
+			return fmt.Errorf("TAN_ONNX_EXECUTION_PROVIDER: %w", err)
 		}
-		if err := validateExecutionProvider(c.Tagger.ExecutionProvider); err != nil {
-			return fmt.Errorf("TAN_TAGGER_EXECUTION_PROVIDER: %w", err)
+		if c.ONNX.CUDADeviceID < 0 {
+			return errors.New("TAN_ONNX_CUDA_DEVICE_ID must be non-negative")
 		}
-		if c.Tagger.CUDADeviceID < 0 {
-			return errors.New("TAN_TAGGER_CUDA_DEVICE_ID must be non-negative")
+		if c.ONNX.IntraOpThreads < 0 {
+			return errors.New("TAN_ONNX_INTRA_OP_THREADS must be non-negative")
 		}
-		if c.Tagger.IntraOpThreads < 0 {
-			return errors.New("TAN_TAGGER_INTRA_OP_THREADS must be non-negative")
+		if c.ONNX.InterOpThreads < 0 {
+			return errors.New("TAN_ONNX_INTER_OP_THREADS must be non-negative")
 		}
-		if c.Tagger.InterOpThreads < 0 {
-			return errors.New("TAN_TAGGER_INTER_OP_THREADS must be non-negative")
-		}
-		if c.Tagger.IdleTimeout < 0 {
-			return errors.New("TAN_TAGGER_IDLE_TIMEOUT must be non-negative")
-		}
-		for name, val := range map[string]*float64{
-			"TAN_TAGGER_THRESHOLD_GENERAL":   c.Tagger.ThresholdGeneral,
-			"TAN_TAGGER_THRESHOLD_CHARACTER": c.Tagger.ThresholdCharacter,
-			"TAN_TAGGER_THRESHOLD_COPYRIGHT": c.Tagger.ThresholdCopyright,
-			"TAN_TAGGER_THRESHOLD_STYLE":     c.Tagger.ThresholdStyle,
-			"TAN_TAGGER_THRESHOLD_META":      c.Tagger.ThresholdMeta,
-			"TAN_TAGGER_THRESHOLD_RATING":    c.Tagger.ThresholdRating,
-		} {
-			if val != nil {
-				if err := validateThreshold(*val); err != nil {
-					return fmt.Errorf("%s %w", name, err)
-				}
-			}
+		if c.ONNX.IdleTimeout < 0 {
+			return errors.New("TAN_ONNX_IDLE_TIMEOUT must be non-negative")
 		}
 	}
 	if c.Worker.EnableVectorIndexWorker && c.Worker.VectorIndexMaintenanceInterval <= 0 {
@@ -303,11 +246,4 @@ func validateExecutionProvider(provider string) error {
 	default:
 		return fmt.Errorf("invalid execution provider %q (expected: auto, cuda, openvino, cpu)", provider)
 	}
-}
-
-func validateThreshold(v float64) error {
-	if math.IsNaN(v) || math.IsInf(v, 0) || v <= 0 || v >= 1 {
-		return errors.New("must be in (0, 1)")
-	}
-	return nil
 }

@@ -42,7 +42,7 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	repo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(repo)
 	enqueuer := &fakeEnqueuer{}
-	svc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
+	svc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, enqueuer)
 
 	pngBytes := testutil.EncodePNG(t, 2, 2)
 	img, err := svc.Upload(ctx, UploadParams{
@@ -70,7 +70,7 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	// Simulate DB failure: stored file must be deleted cleanly
 	failingRepo := testutil.NewMemoryImageRepo()
 	failingRepo.Err = errors.New("db failure")
-	failingSvc := NewImageService(failingRepo, testutil.NewMemoryTagRepo(failingRepo), failingRepo, store, imaging.NewVipsProcessor(nil), 1024*1024, enqueuer)
+	failingSvc := NewImageService(failingRepo, testutil.NewMemoryTagRepo(failingRepo), failingRepo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, enqueuer)
 	_, err = failingSvc.Upload(ctx, UploadParams{
 		OriginalFilename: "rollback.png",
 		Reader:           bytes.NewReader(pngBytes),
@@ -79,7 +79,7 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 
 	// Simulate River enqueue failure: stored file must be deleted cleanly and repo rolled back
 	failingEnq := &fakeEnqueuer{err: errors.New("river insert failed")}
-	failingEnqSvc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), 1024*1024, failingEnq)
+	failingEnqSvc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, failingEnq)
 	_, err = failingEnqSvc.Upload(ctx, UploadParams{
 		OriginalFilename: "enqueue-fail.png",
 		Reader:           bytes.NewReader(pngBytes),
@@ -100,7 +100,7 @@ func TestService_UploadFormats(t *testing.T) {
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
 	repo := testutil.NewMemoryImageRepo()
-	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024*1024, &fakeEnqueuer{})
+	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, &fakeEnqueuer{})
 
 	cases := []struct {
 		name     string
@@ -152,7 +152,7 @@ func TestService_UploadRejections(t *testing.T) {
 	store, err := storage.NewLocalStorage(baseDir)
 	require.NoError(t, err)
 	repo := testutil.NewMemoryImageRepo()
-	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), 1024, &fakeEnqueuer{})
+	svc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 }, &fakeEnqueuer{})
 
 	_, err = svc.Upload(ctx, UploadParams{OriginalFilename: "empty.png", Reader: bytes.NewReader(nil)})
 	require.ErrorIs(t, err, ErrEmptyFile)
@@ -168,7 +168,7 @@ func TestService_UploadRejections(t *testing.T) {
 	require.ErrorIs(t, err, ErrInvalidImage)
 
 	pngBytes := testutil.EncodePNG(t, 2, 2)
-	tooLargeSvc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), int64(len(pngBytes)-1), &fakeEnqueuer{})
+	tooLargeSvc := NewImageService(repo, testutil.NewMemoryTagRepo(repo), repo, store, imaging.NewVipsProcessor(nil), func() int64 { return int64(len(pngBytes) - 1) }, &fakeEnqueuer{})
 	_, err = tooLargeSvc.Upload(ctx, UploadParams{OriginalFilename: "large.png", Reader: bytes.NewReader(pngBytes)})
 	require.ErrorIs(t, err, ErrFileTooLarge)
 

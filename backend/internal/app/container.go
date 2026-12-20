@@ -16,6 +16,8 @@ import (
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
+	"github.com/yasamari/tan/backend/internal/ml"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/tagger"
 )
@@ -31,7 +33,9 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		do.Eager(logger),
 		imaging.Package,
 		db.Package,
+		settings.Package,
 		storage.Package,
+		ml.Package,
 		tagger.Package,
 		jobs.Package,
 		do.Bind[*db.Handle, api.Pinger](),
@@ -43,6 +47,8 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		do.Bind[*media.LibraryService, api.LibraryService](),
 		do.Bind[*media.TagService, api.TagService](),
 		do.Bind[*jobs.AdminService, jobs.AdminJobService](),
+		do.Bind[*settings.Service, api.SettingsService](),
+		do.Bind[*db.BunTagRepository, api.EmbeddingStatsProvider](),
 		api.Package,
 	)
 }

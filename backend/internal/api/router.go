@@ -44,6 +44,12 @@ func NewRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		if deps.AdminJobService == nil {
 			return nil, errors.New("admin job service must not be nil")
 		}
+		if deps.SettingsService == nil {
+			return nil, errors.New("settings service must not be nil")
+		}
+		if deps.EmbeddingStats == nil {
+			return nil, errors.New("embedding stats provider must not be nil")
+		}
 	}
 	return buildRouter(cfg, deps)
 }
@@ -90,10 +96,11 @@ func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		registerHealthRoutes(public, deps.Pinger)
 		registerPublicAuthRoutes(cfg, public, deps.AuthService)
 		registerProtectedAuthRoutes(cfg, authed)
-		registerMediaRoutes(cfg, authed, deps.ImageService, deps.Logger)
+		registerMediaRoutes(authed, deps.ImageService, deps.Logger)
 		registerImageRoutes(authed, deps.ImageService, deps.LibraryService, deps.TagService, deps.Logger)
 		registerTagRoutes(authed, deps.TagService, deps.Logger)
 		registerAdminRoutes(admin, deps.AdminJobService, deps.Logger)
+		registerAdminSettingsRoutes(admin, deps.SettingsService, deps.EmbeddingStats, deps.Logger)
 	}
 
 	if cfg.HTTP.EnableFrontend && cfg.HTTP.StaticDir != "" {
@@ -115,12 +122,30 @@ func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		return r.Method == http.MethodPost && r.URL.Path == "/api/v1/auth/login"
 	})
 
+	var uploadLimitMiddleware func(http.Handler) http.Handler
+	if deps.SettingsService != nil {
+		uploadLimitMiddleware = func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/images" {
+					if maxBytes := deps.SettingsService.MaxUploadBytes(); maxBytes > 0 {
+						r.Body = http.MaxBytesReader(w, r.Body, maxBytes+1<<20)
+					}
+				}
+				next.ServeHTTP(w, r)
+			})
+		}
+	} else {
+		uploadLimitMiddleware = func(next http.Handler) http.Handler { return next }
+	}
+
 	handler := withRecovery(deps.Logger)(
 		withRequestLogging(deps.Logger)(
 			withSecurityHeaders(
 				WithRequestMeta(cfg.HTTP.TrustProxy)(
 					cop.Handler(
-						rateLimitMiddleware(mux),
+						rateLimitMiddleware(
+							uploadLimitMiddleware(mux),
+						),
 					),
 				),
 			),

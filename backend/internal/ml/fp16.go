@@ -1,4 +1,4 @@
-package tagger
+package ml
 
 import (
 	"encoding/binary"

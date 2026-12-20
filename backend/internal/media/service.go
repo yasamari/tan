@@ -49,7 +49,7 @@ type ImageService struct {
 	tx             db.Transactor
 	store          storage.Store
 	processor      imaging.Processor
-	maxUploadBytes int64
+	maxUploadBytes func() int64
 	enqueuer       VariantJobEnqueuer
 }
 
@@ -60,7 +60,7 @@ func NewImageService(
 	tx db.Transactor,
 	store storage.Store,
 	processor imaging.Processor,
-	maxUploadBytes int64,
+	maxUploadBytes func() int64,
 	enqueuer VariantJobEnqueuer,
 ) *ImageService {
 	return &ImageService{
@@ -146,7 +146,11 @@ func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image,
 }
 
 func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOriginal, error) {
-	if s.maxUploadBytes <= 0 {
+	if s.maxUploadBytes == nil {
+		return nil, errors.New("max upload bytes provider is unavailable")
+	}
+	maxBytes := s.maxUploadBytes()
+	if maxBytes <= 0 {
 		return nil, errors.New("max upload bytes must be positive")
 	}
 	if s.processor == nil {
@@ -161,7 +165,7 @@ func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOrigina
 
 	hasher := sha256.New()
 	head := &headCapture{limit: uploadSniffBytes}
-	limited := io.LimitReader(r, s.maxUploadBytes+1)
+	limited := io.LimitReader(r, maxBytes+1)
 	written, err := io.Copy(io.MultiWriter(staged, hasher, head), limited)
 	if err != nil {
 		return nil, fmt.Errorf("write upload data: %w", err)
@@ -169,7 +173,7 @@ func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOrigina
 	if written == 0 {
 		return nil, ErrEmptyFile
 	}
-	if written > s.maxUploadBytes {
+	if written > maxBytes {
 		return nil, ErrFileTooLarge
 	}
 

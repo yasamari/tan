@@ -1,4 +1,4 @@
-package tagger
+package ml
 
 import (
 	"context"
@@ -15,38 +15,41 @@ import (
 )
 
 var (
-	errORTSessionUnloaded = errors.New("onnxruntime session was unloaded")
-	errORTSessionClosed   = errors.New("onnxruntime session is closed")
+	errSessionUnloaded = errors.New("onnxruntime session was unloaded")
+	errSessionClosed   = errors.New("onnxruntime session is closed")
 )
 
-type ortFloatInput struct {
-	name  string
-	shape ort.Shape
-	data  []float32
+// FloatInput describes a float32 input tensor passed to Session.RunFloat.
+// Conversion to float16 happens automatically when required by model metadata.
+type FloatInput struct {
+	Name  string
+	Shape ort.Shape
+	Data  []float32
 }
 
-type ortFloatOutput struct {
-	name  string
-	shape ort.Shape
+// FloatOutput describes an expected output tensor returned from Session.RunFloat.
+type FloatOutput struct {
+	Name  string
+	Shape ort.Shape
 }
 
-type ortInferRequest struct {
+type inferRequest struct {
 	inputs  []ort.Value
 	outputs []ort.Value
 	done    chan error
 }
 
-type ortInitResult struct {
+type initResult struct {
 	provider string
 	err      error
 }
 
-type ortSessionHandle interface {
+type sessionHandle interface {
 	Run(inputs, outputs []ort.Value) error
 	Destroy() error
 }
 
-// ortSession manages a lazily-loaded ONNX Runtime session pinned to a single OS thread.
+// Session manages a lazily-loaded ONNX Runtime session pinned to a single OS thread.
 //
 // ONNX Runtime's CUDA execution provider caches handles (cudaStream, cuDNN, cuBLAS) and
 // workspace memory per OS thread. Running session creation, inference, and destruction on
@@ -54,66 +57,66 @@ type ortSessionHandle interface {
 //
 // When IdleTimeout > 0, the worker destroys the session and exits without unlocking its OS
 // thread so the Go runtime terminates that thread and releases thread-local CUDA resources.
-type ortSession struct {
+type Session struct {
 	modelPath   string
 	inputNames  []string
 	outputNames []string
-	cfg         config.TaggerConfig
+	cfg         config.ONNXConfig
 	logger      *slog.Logger
 
-	createSession func() (ortSessionHandle, string, error)
-	inspectTypes  func(modelPath string, inputNames, outputNames []string) (ortIOTypes, error)
+	createSession func() (sessionHandle, string, error)
+	inspectTypes  func(modelPath string, inputNames, outputNames []string) (ioTypes, error)
 
 	initMu     sync.Mutex
 	closed     bool
 	loaded     bool
-	ioTypes    ortIOTypes
+	types      ioTypes
 	workerDone chan struct{}
 	destroyErr error
 
 	// inferMu guards sending on inferCh against concurrent idle unload or Shutdown closing it.
 	inferMu sync.RWMutex
-	inferCh chan ortInferRequest
+	inferCh chan inferRequest
 }
 
-type ortIOTypes struct {
+type ioTypes struct {
 	inputs  map[string]ort.TensorElementDataType
 	outputs map[string]ort.TensorElementDataType
 }
 
-func newORTSession(
+func newSession(
 	modelPath string,
 	inputNames, outputNames []string,
-	cfg config.TaggerConfig,
+	cfg config.ONNXConfig,
 	logger *slog.Logger,
-) *ortSession {
+) *Session {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	return &ortSession{
+	return &Session{
 		modelPath:   modelPath,
 		inputNames:  append([]string(nil), inputNames...),
 		outputNames: append([]string(nil), outputNames...),
 		cfg:         cfg,
 		logger:      logger,
-		createSession: func() (ortSessionHandle, string, error) {
+		createSession: func() (sessionHandle, string, error) {
 			return createORTSession(modelPath, inputNames, outputNames, cfg, logger)
 		},
-		inspectTypes: inspectORTIOTypes,
+		inspectTypes: inspectIOTypes,
 	}
 }
 
 // RunFloat executes inference, automatically loading the session on demand, converting
 // float32/float16 tensors according to model metadata, and retrying once if an idle unload
 // races with submission.
-func (s *ortSession) RunFloat(ctx context.Context, inputs []ortFloatInput, outputs []ortFloatOutput) ([][]float32, error) {
+func (s *Session) RunFloat(ctx context.Context, inputs []FloatInput, outputs []FloatOutput) ([][]float32, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 
 	const maxAttempts = 2
 	for attempt := range maxAttempts {
-		ioTypes, err := s.ensureStarted()
+		types, err := s.ensureStarted()
 		if err != nil {
 			return nil, err
 		}
@@ -136,40 +139,40 @@ func (s *ortSession) RunFloat(ctx context.Context, inputs []ortFloatInput, outpu
 		}
 
 		for i, in := range inputs {
-			dt, ok := ioTypes.inputs[in.name]
+			dt, ok := types.inputs[in.Name]
 			if !ok {
 				cleanup()
-				return nil, fmt.Errorf("unknown input tensor %q", in.name)
+				return nil, fmt.Errorf("unknown input tensor %q", in.Name)
 			}
-			v, err := newFloatInputTensor(in.shape, in.data, dt)
+			v, err := newFloatInputTensor(in.Shape, in.Data, dt)
 			if err != nil {
 				cleanup()
-				return nil, fmt.Errorf("create input tensor %q: %w", in.name, err)
+				return nil, fmt.Errorf("create input tensor %q: %w", in.Name, err)
 			}
 			inValues[i] = v
 		}
 
 		for i, out := range outputs {
-			dt, ok := ioTypes.outputs[out.name]
+			dt, ok := types.outputs[out.Name]
 			if !ok {
 				cleanup()
-				return nil, fmt.Errorf("unknown output tensor %q", out.name)
+				return nil, fmt.Errorf("unknown output tensor %q", out.Name)
 			}
-			v, read, err := newFloatOutputTensor(out.shape, dt)
+			v, read, err := newFloatOutputTensor(out.Shape, dt)
 			if err != nil {
 				cleanup()
-				return nil, fmt.Errorf("create output tensor %q: %w", out.name, err)
+				return nil, fmt.Errorf("create output tensor %q: %w", out.Name, err)
 			}
 			outValues[i] = v
 			readers[i] = read
 		}
 
-		err = s.runInference(ctx, ortInferRequest{
+		err = s.runInference(ctx, inferRequest{
 			inputs:  inValues,
 			outputs: outValues,
 			done:    make(chan error, 1),
 		})
-		if errors.Is(err, errORTSessionUnloaded) && attempt+1 < maxAttempts {
+		if errors.Is(err, errSessionUnloaded) && attempt+1 < maxAttempts {
 			cleanup()
 			continue
 		}
@@ -186,14 +189,14 @@ func (s *ortSession) RunFloat(ctx context.Context, inputs []ortFloatInput, outpu
 		return results, nil
 	}
 
-	return nil, errORTSessionUnloaded
+	return nil, errSessionUnloaded
 }
 
-func (s *ortSession) runInference(ctx context.Context, req ortInferRequest) error {
+func (s *Session) runInference(ctx context.Context, req inferRequest) error {
 	s.inferMu.RLock()
 	if s.inferCh == nil {
 		s.inferMu.RUnlock()
-		return errORTSessionUnloaded
+		return errSessionUnloaded
 	}
 	select {
 	case s.inferCh <- req:
@@ -205,15 +208,15 @@ func (s *ortSession) runInference(ctx context.Context, req ortInferRequest) erro
 	return <-req.done
 }
 
-func (s *ortSession) ensureStarted() (ortIOTypes, error) {
+func (s *Session) ensureStarted() (ioTypes, error) {
 	s.initMu.Lock()
 	defer s.initMu.Unlock()
 
 	if s.closed {
-		return ortIOTypes{}, errORTSessionClosed
+		return ioTypes{}, errSessionClosed
 	}
 	if s.loaded && s.workerDone != nil {
-		return s.ioTypes, nil
+		return s.types, nil
 	}
 	if prevDone := s.workerDone; prevDone != nil {
 		s.workerDone = nil
@@ -221,21 +224,21 @@ func (s *ortSession) ensureStarted() (ortIOTypes, error) {
 		<-prevDone
 		s.initMu.Lock()
 		if s.closed {
-			return ortIOTypes{}, errORTSessionClosed
+			return ioTypes{}, errSessionClosed
 		}
 		if s.loaded && s.workerDone != nil {
-			return s.ioTypes, nil
+			return s.types, nil
 		}
 	}
 
-	ioTypes, err := s.inspectTypes(s.modelPath, s.inputNames, s.outputNames)
+	types, err := s.inspectTypes(s.modelPath, s.inputNames, s.outputNames)
 	if err != nil {
-		return ortIOTypes{}, fmt.Errorf("inspect model i/o types: %w", err)
+		return ioTypes{}, fmt.Errorf("inspect model i/o types: %w", err)
 	}
 
-	inferCh := make(chan ortInferRequest)
+	inferCh := make(chan inferRequest)
 	workerDone := make(chan struct{})
-	initCh := make(chan ortInitResult, 1)
+	initCh := make(chan initResult, 1)
 	idleTimeout := s.cfg.IdleTimeout
 
 	go s.runWorker(inferCh, workerDone, initCh, idleTimeout)
@@ -243,10 +246,10 @@ func (s *ortSession) ensureStarted() (ortIOTypes, error) {
 	initRes := <-initCh
 	if initRes.err != nil {
 		<-workerDone
-		return ortIOTypes{}, initRes.err
+		return ioTypes{}, initRes.err
 	}
 
-	s.ioTypes = ioTypes
+	s.types = types
 	s.destroyErr = nil
 	s.workerDone = workerDone
 	s.inferMu.Lock()
@@ -258,16 +261,16 @@ func (s *ortSession) ensureStarted() (ortIOTypes, error) {
 		"loaded onnxruntime session",
 		"provider", initRes.provider,
 		"idle_timeout", idleTimeout.String(),
-		"inputs", formatORTTypeMap(ioTypes.inputs),
-		"outputs", formatORTTypeMap(ioTypes.outputs),
+		"inputs", formatTypeMap(types.inputs),
+		"outputs", formatTypeMap(types.outputs),
 	)
-	return ioTypes, nil
+	return types, nil
 }
 
-func (s *ortSession) runWorker(
-	inferCh chan ortInferRequest,
+func (s *Session) runWorker(
+	inferCh chan inferRequest,
 	workerDone chan struct{},
-	initCh chan ortInitResult,
+	initCh chan initResult,
 	idleTimeout time.Duration,
 ) {
 	// Intentionally do not call runtime.UnlockOSThread(): when this goroutine exits,
@@ -276,7 +279,7 @@ func (s *ortSession) runWorker(
 	defer close(workerDone)
 
 	session, provider, err := s.createSession()
-	initCh <- ortInitResult{provider: provider, err: err}
+	initCh <- initResult{provider: provider, err: err}
 	if err != nil {
 		return
 	}
@@ -336,14 +339,13 @@ func (s *ortSession) runWorker(
 	}
 }
 
-func (s *ortSession) tryBeginIdleUnload(expectedCh chan ortInferRequest) bool {
+func (s *Session) tryBeginIdleUnload(expectedCh chan inferRequest) bool {
 	s.initMu.Lock()
 	defer s.initMu.Unlock()
 
 	s.inferMu.Lock()
 	defer s.inferMu.Unlock()
 
-	// If Shutdown or another state transition already replaced inferCh, let the loop exit via close.
 	if s.inferCh != expectedCh {
 		return false
 	}
@@ -354,7 +356,7 @@ func (s *ortSession) tryBeginIdleUnload(expectedCh chan ortInferRequest) bool {
 }
 
 // Shutdown permanently closes the session runner and waits for the worker goroutine to exit.
-func (s *ortSession) Shutdown() error {
+func (s *Session) Shutdown() error {
 	s.initMu.Lock()
 	s.closed = true
 	s.inferMu.Lock()
@@ -382,16 +384,16 @@ func (s *ortSession) Shutdown() error {
 	return err
 }
 
-func inspectORTIOTypes(modelPath string, inputNames, outputNames []string) (ortIOTypes, error) {
+func inspectIOTypes(modelPath string, inputNames, outputNames []string) (ioTypes, error) {
 	inputs, outputs, err := ort.GetInputOutputInfo(modelPath)
 	if err != nil {
-		return ortIOTypes{}, err
+		return ioTypes{}, err
 	}
 	inMap := make(map[string]ort.TensorElementDataType, len(inputNames))
 	for _, name := range inputNames {
 		dt, err := lookupSupportedFloatType(inputs, name)
 		if err != nil {
-			return ortIOTypes{}, fmt.Errorf("input %q: %w", name, err)
+			return ioTypes{}, fmt.Errorf("input %q: %w", name, err)
 		}
 		inMap[name] = dt
 	}
@@ -399,11 +401,11 @@ func inspectORTIOTypes(modelPath string, inputNames, outputNames []string) (ortI
 	for _, name := range outputNames {
 		dt, err := lookupSupportedFloatType(outputs, name)
 		if err != nil {
-			return ortIOTypes{}, fmt.Errorf("output %q: %w", name, err)
+			return ioTypes{}, fmt.Errorf("output %q: %w", name, err)
 		}
 		outMap[name] = dt
 	}
-	return ortIOTypes{
+	return ioTypes{
 		inputs:  inMap,
 		outputs: outMap,
 	}, nil
@@ -455,7 +457,7 @@ func newFloatOutputTensor(shape ort.Shape, dt ort.TensorElementDataType) (ort.Va
 	}
 }
 
-func formatORTTypeMap(m map[string]ort.TensorElementDataType) map[string]string {
+func formatTypeMap(m map[string]ort.TensorElementDataType) map[string]string {
 	out := make(map[string]string, len(m))
 	for k, v := range m {
 		out[k] = v.String()

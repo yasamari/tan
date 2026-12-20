@@ -6,17 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 
-	"github.com/gomlx/go-huggingface/hub"
-	"github.com/samber/do/v2"
 	ort "github.com/yalue/onnxruntime_go"
 
-	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/ml"
 )
 
 const (
@@ -26,46 +22,68 @@ const (
 	pixaiV1FileConfig       = "config.json"
 	pixaiV1FilePreprocessor = "preprocessor_config.json"
 	pixaiV1FileONNX         = "model.onnx"
+	pixaiV1ExpectedEmbedDim = 1024
 )
 
-var (
-	_ Tagger                 = (*PixAIV1Tagger)(nil)
-	_ do.ShutdownerWithError = (*PixAIV1Tagger)(nil)
-)
+var _ Tagger = (*PixAIV1Tagger)(nil)
 
-// PixAIV1Tagger downloads PixAI Tagger v1.0 ONNX assets via go-huggingface and executes
-// inference using the shared ortSession runner.
+// PixAIV1ModelConfig specifies the Hugging Face model coordinates and threshold
+// overrides for a single PixAIV1Tagger instance.
+type PixAIV1ModelConfig struct {
+	ModelID       string
+	ModelRevision string
+	ModelFile     string
+	Thresholds    ThresholdOverrides
+}
+
+// PixAIV1Tagger implements PixAI Tagger v1.0 specific asset loading, preprocessing,
+// postprocessing, and inference on top of the shared ml.Runtime and ml.HubClient.
 type PixAIV1Tagger struct {
-	cfg    config.TaggerConfig
-	logger *slog.Logger
+	runtime  *ml.Runtime
+	hub      *ml.HubClient
+	modelCfg PixAIV1ModelConfig
+	logger   *slog.Logger
 
 	initMu     sync.Mutex
 	loaded     bool
 	metadata   *PixAIV1Metadata
 	thresholds []float32
-	session    *ortSession
+	session    *ml.Session
 }
 
-// NewPixAIV1Tagger constructs a lazily-initialized PixAIV1Tagger.
-func NewPixAIV1Tagger(cfg config.TaggerConfig, logger *slog.Logger) *PixAIV1Tagger {
+// NewPixAIV1Tagger constructs a lazily-initialized PixAIV1Tagger for a fixed model configuration.
+func NewPixAIV1Tagger(runtime *ml.Runtime, hub *ml.HubClient, modelCfg PixAIV1ModelConfig, logger *slog.Logger) *PixAIV1Tagger {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	return &PixAIV1Tagger{
-		cfg:    cfg,
-		logger: logger,
+		runtime:  runtime,
+		hub:      hub,
+		modelCfg: modelCfg,
+		logger:   logger,
 	}
 }
 
-// ModelID returns the configured Hugging Face model ID (or local directory path).
+// ModelID returns the Hugging Face model ID configured for this tagger instance.
 func (t *PixAIV1Tagger) ModelID() string {
-	if strings.TrimSpace(t.cfg.ModelID) != "" {
-		return t.cfg.ModelID
+	return strings.TrimSpace(t.modelCfg.ModelID)
+}
+
+// UpdateThresholds rebuilds the per-tag threshold vector in place without reloading the model.
+func (t *PixAIV1Tagger) UpdateThresholds(overrides ThresholdOverrides) error {
+	t.initMu.Lock()
+	defer t.initMu.Unlock()
+
+	t.modelCfg.Thresholds = overrides
+	if !t.loaded || t.metadata == nil {
+		return nil
 	}
-	if strings.TrimSpace(t.cfg.ModelDir) != "" {
-		return filepath.Base(t.cfg.ModelDir)
+	thresholds, err := t.metadata.BuildThresholds(overrides)
+	if err != nil {
+		return fmt.Errorf("build thresholds: %w", err)
 	}
-	return config.DefaultTaggerModelID
+	t.thresholds = thresholds
+	return nil
 }
 
 // TagImage preprocesses the image stream, runs ONNX inference, and returns filtered tags and normalized embedding.
@@ -97,21 +115,21 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 
 	outputs, err := session.RunFloat(
 		ctx,
-		[]ortFloatInput{
+		[]ml.FloatInput{
 			{
-				name:  pixaiV1InputName,
-				shape: ort.NewShape(1, 3, int64(meta.ImageSize), int64(meta.ImageSize)),
-				data:  inputData,
+				Name:  pixaiV1InputName,
+				Shape: ort.NewShape(1, 3, int64(meta.ImageSize), int64(meta.ImageSize)),
+				Data:  inputData,
 			},
 		},
-		[]ortFloatOutput{
+		[]ml.FloatOutput{
 			{
-				name:  pixaiV1OutputLogitsName,
-				shape: ort.NewShape(1, int64(len(meta.Tags))),
+				Name:  pixaiV1OutputLogitsName,
+				Shape: ort.NewShape(1, int64(len(meta.Tags))),
 			},
 			{
-				name:  pixaiV1OutputEmbedName,
-				shape: ort.NewShape(1, int64(meta.EmbedDim)),
+				Name:  pixaiV1OutputEmbedName,
+				Shape: ort.NewShape(1, int64(meta.EmbedDim)),
 			},
 		},
 	)
@@ -131,7 +149,8 @@ func (t *PixAIV1Tagger) TagImage(ctx context.Context, r io.Reader) (*Result, err
 	}, nil
 }
 
-// Shutdown destroys the ONNX Runtime session and releases the runtime environment if initialized by this process.
+// Shutdown destroys this tagger's ONNX session.
+// The process-wide ONNX Runtime environment is owned by ml.Runtime.
 func (t *PixAIV1Tagger) Shutdown() error {
 	t.initMu.Lock()
 	session := t.session
@@ -139,16 +158,10 @@ func (t *PixAIV1Tagger) Shutdown() error {
 	t.loaded = false
 	t.initMu.Unlock()
 
-	var errs []error
 	if session != nil {
-		if err := session.Shutdown(); err != nil {
-			errs = append(errs, err)
-		}
+		return session.Shutdown()
 	}
-	if err := releaseORTEnvironment(); err != nil {
-		errs = append(errs, err)
-	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
@@ -158,42 +171,55 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 	if t.loaded && t.session != nil {
 		return nil
 	}
+	if t.runtime == nil {
+		return errors.New("onnx runtime is not configured")
+	}
+	if t.hub == nil {
+		return errors.New("huggingface hub client is not configured")
+	}
 
 	imaging.Startup(t.logger)
 
-	configPath, preprocessorPath, modelPath, err := t.resolveModelFiles(ctx)
+	modelFile := strings.TrimSpace(t.modelCfg.ModelFile)
+	if modelFile == "" {
+		modelFile = pixaiV1FileONNX
+	}
+
+	paths, err := t.hub.DownloadFiles(
+		ctx,
+		ml.ModelRef{
+			RepoID:   t.modelCfg.ModelID,
+			Revision: t.modelCfg.ModelRevision,
+		},
+		pixaiV1FileConfig,
+		pixaiV1FilePreprocessor,
+		modelFile,
+	)
 	if err != nil {
 		return fmt.Errorf("fetch model files: %w", err)
 	}
 
-	meta, err := LoadPixAIV1Metadata(configPath, preprocessorPath)
+	meta, err := LoadPixAIV1Metadata(paths[0], paths[1])
 	if err != nil {
 		return fmt.Errorf("load model metadata: %w", err)
 	}
+	if meta.EmbedDim != pixaiV1ExpectedEmbedDim {
+		return fmt.Errorf("unsupported model embed_dim %d (expected %d)", meta.EmbedDim, pixaiV1ExpectedEmbedDim)
+	}
 
-	thresholds, err := meta.BuildThresholds(ThresholdOverrides{
-		General:   t.cfg.ThresholdGeneral,
-		Character: t.cfg.ThresholdCharacter,
-		Copyright: t.cfg.ThresholdCopyright,
-		Style:     t.cfg.ThresholdStyle,
-		Meta:      t.cfg.ThresholdMeta,
-		Rating:    t.cfg.ThresholdRating,
-	})
+	thresholds, err := meta.BuildThresholds(t.modelCfg.Thresholds)
 	if err != nil {
 		return fmt.Errorf("build thresholds: %w", err)
 	}
 
-	if err := ensureORTEnvironment(t.cfg.ONNXRuntimeLibPath); err != nil {
-		return fmt.Errorf("initialize onnxruntime: %w", err)
-	}
-
-	session := newORTSession(
-		modelPath,
+	session, err := t.runtime.NewSession(
+		paths[2],
 		[]string{pixaiV1InputName},
 		[]string{pixaiV1OutputLogitsName, pixaiV1OutputEmbedName},
-		t.cfg,
-		t.logger,
 	)
+	if err != nil {
+		return fmt.Errorf("create onnx session: %w", err)
+	}
 
 	t.metadata = meta
 	t.thresholds = thresholds
@@ -203,45 +229,11 @@ func (t *PixAIV1Tagger) ensureLoaded(ctx context.Context) error {
 	t.logger.Info(
 		"loaded PixAI v1 tagger metadata",
 		"model_id", t.ModelID(),
+		"revision", t.modelCfg.ModelRevision,
+		"model_file", modelFile,
 		"image_size", meta.ImageSize,
 		"num_tags", len(meta.Tags),
 		"embed_dim", meta.EmbedDim,
 	)
 	return nil
-}
-
-func (t *PixAIV1Tagger) resolveModelFiles(ctx context.Context) (configPath, preprocessorPath, modelPath string, err error) {
-	var repo *hub.Repo
-	if localDir := strings.TrimSpace(t.cfg.ModelDir); localDir != "" {
-		repo = hub.NewLocal(localDir)
-	} else {
-		repo = hub.New(t.cfg.ModelID).
-			WithProgressBar(false)
-		if rev := strings.TrimSpace(t.cfg.ModelRevision); rev != "" {
-			repo = repo.WithRevision(rev)
-		}
-		if cacheDir := strings.TrimSpace(t.cfg.ModelCacheDir); cacheDir != "" {
-			if err := os.MkdirAll(cacheDir, 0o750); err != nil {
-				return "", "", "", fmt.Errorf("create model cache dir %q: %w", cacheDir, err)
-			}
-			repo = repo.WithCacheDir(cacheDir)
-		}
-		if token := strings.TrimSpace(t.cfg.HFToken); token != "" {
-			repo = repo.WithAuth(token)
-		}
-	}
-
-	modelFile := strings.TrimSpace(t.cfg.ModelFile)
-	if modelFile == "" {
-		modelFile = pixaiV1FileONNX
-	}
-
-	paths, err := repo.DownloadFilesCtx(ctx, pixaiV1FileConfig, pixaiV1FilePreprocessor, modelFile)
-	if err != nil {
-		return "", "", "", err
-	}
-	if len(paths) != 3 {
-		return "", "", "", fmt.Errorf("expected 3 downloaded model files, got %d", len(paths))
-	}
-	return paths[0], paths[1], paths[2], nil
 }

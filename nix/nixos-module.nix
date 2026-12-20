@@ -17,10 +17,8 @@ let
     && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
   usesCustomModelCacheDir =
     cfg.features.taggerWorker
-    && cfg.tagger.modelDir == null
     && cfg.modelCacheDir != "/var/lib/tan"
     && !lib.hasPrefix "/var/lib/tan/" cfg.modelCacheDir;
-  usesCustomLocalModelDir = cfg.features.taggerWorker && cfg.tagger.modelDir != null;
   onnxruntimeLibPath = "${cfg.onnxruntimePackage}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
   readWritePaths =
     lib.optional usesCustomStorageDir cfg.storageDir
@@ -117,12 +115,6 @@ in
       description = "Cache directory used by go-huggingface and OpenVINO compilation cache.";
     };
 
-    maxUploadBytes = lib.mkOption {
-      type = lib.types.int;
-      default = 50 * 1024 * 1024;
-      description = "Maximum allowed size in bytes for a single uploaded image file.";
-    };
-
     features = {
       frontend = lib.mkOption {
         type = lib.types.bool;
@@ -173,31 +165,7 @@ in
       };
     };
 
-    tagger = {
-      modelId = lib.mkOption {
-        type = lib.types.str;
-        default = "yasamari/pixai-tagger-v1.0-onnx";
-        description = "Hugging Face repository ID for the ONNX tagger model.";
-      };
-
-      modelRevision = lib.mkOption {
-        type = lib.types.str;
-        default = "main";
-        description = "Hugging Face revision (branch, tag, or commit hash) for the tagger model.";
-      };
-
-      modelFile = lib.mkOption {
-        type = lib.types.str;
-        default = "model.onnx";
-        description = "ONNX model filename inside the Hugging Face repository or local model directory.";
-      };
-
-      modelDir = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
-        default = null;
-        description = "Optional local directory containing pre-downloaded model files (uses hub.NewLocal without network access when set).";
-      };
-
+    onnx = {
       executionProvider = lib.mkOption {
         type = lib.types.enum [
           "auto"
@@ -237,39 +205,6 @@ in
         type = lib.types.str;
         default = "5m";
         description = "Duration of inactivity after which the ONNX Runtime session is unloaded to free VRAM (Go time.ParseDuration format; 0 disables unloading).";
-      };
-
-      thresholds = {
-        general = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for general tags.";
-        };
-        character = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for character tags.";
-        };
-        copyright = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for copyright tags.";
-        };
-        style = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for style tags.";
-        };
-        meta = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for meta tags.";
-        };
-        rating = lib.mkOption {
-          type = lib.types.nullOr lib.types.float;
-          default = null;
-          description = "Optional override threshold for rating tags.";
-        };
       };
     };
 
@@ -403,7 +338,6 @@ in
           TAN_AUTO_MIGRATE = lib.boolToString cfg.autoMigrate;
           TAN_TRUST_PROXY = lib.boolToString cfg.trustProxy;
           TAN_STORAGE_DIR = cfg.storageDir;
-          TAN_MAX_UPLOAD_BYTES = toString cfg.maxUploadBytes;
           TAN_ENABLE_FRONTEND = lib.boolToString cfg.features.frontend;
           TAN_ENABLE_API = lib.boolToString cfg.features.api;
           TAN_ENABLE_IMAGE_VARIANT_WORKER = lib.boolToString cfg.features.imageVariantWorker;
@@ -416,36 +350,12 @@ in
         }
         // lib.optionalAttrs cfg.features.taggerWorker {
           TAN_ONNXRUNTIME_LIB_PATH = onnxruntimeLibPath;
-          TAN_TAGGER_MODEL_ID = cfg.tagger.modelId;
-          TAN_TAGGER_MODEL_REVISION = cfg.tagger.modelRevision;
-          TAN_TAGGER_MODEL_FILE = cfg.tagger.modelFile;
-          TAN_TAGGER_EXECUTION_PROVIDER = cfg.tagger.executionProvider;
-          TAN_TAGGER_CUDA_DEVICE_ID = toString cfg.tagger.cudaDeviceId;
-          TAN_TAGGER_OPENVINO_DEVICE_TYPE = cfg.tagger.openvinoDeviceType;
-          TAN_TAGGER_INTRA_OP_THREADS = toString cfg.tagger.intraOpThreads;
-          TAN_TAGGER_INTER_OP_THREADS = toString cfg.tagger.interOpThreads;
-          TAN_TAGGER_IDLE_TIMEOUT = cfg.tagger.idleTimeout;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.modelDir != null) {
-          TAN_TAGGER_MODEL_DIR = cfg.tagger.modelDir;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.general != null) {
-          TAN_TAGGER_THRESHOLD_GENERAL = toString cfg.tagger.thresholds.general;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.character != null) {
-          TAN_TAGGER_THRESHOLD_CHARACTER = toString cfg.tagger.thresholds.character;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.copyright != null) {
-          TAN_TAGGER_THRESHOLD_COPYRIGHT = toString cfg.tagger.thresholds.copyright;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.style != null) {
-          TAN_TAGGER_THRESHOLD_STYLE = toString cfg.tagger.thresholds.style;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.meta != null) {
-          TAN_TAGGER_THRESHOLD_META = toString cfg.tagger.thresholds.meta;
-        }
-        // lib.optionalAttrs (cfg.features.taggerWorker && cfg.tagger.thresholds.rating != null) {
-          TAN_TAGGER_THRESHOLD_RATING = toString cfg.tagger.thresholds.rating;
+          TAN_ONNX_EXECUTION_PROVIDER = cfg.onnx.executionProvider;
+          TAN_ONNX_CUDA_DEVICE_ID = toString cfg.onnx.cudaDeviceId;
+          TAN_ONNX_OPENVINO_DEVICE_TYPE = cfg.onnx.openvinoDeviceType;
+          TAN_ONNX_INTRA_OP_THREADS = toString cfg.onnx.intraOpThreads;
+          TAN_ONNX_INTER_OP_THREADS = toString cfg.onnx.interOpThreads;
+          TAN_ONNX_IDLE_TIMEOUT = cfg.onnx.idleTimeout;
         }
         // lib.optionalAttrs cfg.features.frontend {
           TAN_STATIC_DIR = "${cfg.frontendPackage}";
@@ -518,9 +428,6 @@ in
       }
       // lib.optionalAttrs (readWritePaths != [ ]) {
         ReadWritePaths = readWritePaths;
-      }
-      // lib.optionalAttrs usesCustomLocalModelDir {
-        ReadOnlyPaths = [ cfg.tagger.modelDir ];
       }
       // lib.optionalAttrs (cfg.environmentFile != null) {
         EnvironmentFile = cfg.environmentFile;

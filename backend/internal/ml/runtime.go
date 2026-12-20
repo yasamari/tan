@@ -1,4 +1,4 @@
-package tagger
+package ml
 
 import (
 	"errors"
@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/samber/do/v2"
 	ort "github.com/yalue/onnxruntime_go"
 
 	"github.com/yasamari/tan/backend/internal/config"
@@ -17,43 +18,72 @@ import (
 
 const openVINOCacheSubdir = "openvino-cache"
 
-var (
-	ortGlobalEnvMu              sync.Mutex
-	ortGlobalEnvInitializedByUs bool
-)
+var _ do.ShutdownerWithError = (*Runtime)(nil)
 
-func ensureORTEnvironment(libPath string) error {
-	ortGlobalEnvMu.Lock()
-	defer ortGlobalEnvMu.Unlock()
+// Runtime owns the process-wide ONNX Runtime environment and creates sessions
+// configured with shared execution provider and threading settings.
+type Runtime struct {
+	cfg    config.ONNXConfig
+	logger *slog.Logger
+
+	envMu            sync.Mutex
+	envInitializedBy bool
+}
+
+// NewRuntime constructs a lazily-initialized ONNX Runtime manager.
+func NewRuntime(cfg config.ONNXConfig, logger *slog.Logger) *Runtime {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return &Runtime{
+		cfg:    cfg,
+		logger: logger,
+	}
+}
+
+// EnsureEnvironment initializes the process-global ONNX Runtime environment once.
+func (r *Runtime) EnsureEnvironment() error {
+	r.envMu.Lock()
+	defer r.envMu.Unlock()
 
 	if ort.IsInitialized() {
 		return nil
 	}
-	if trimmed := strings.TrimSpace(libPath); trimmed != "" {
+	if trimmed := strings.TrimSpace(r.cfg.ONNXRuntimeLibPath); trimmed != "" {
 		ort.SetSharedLibraryPath(trimmed)
 	}
 	if err := ort.InitializeEnvironment(); err != nil {
 		return err
 	}
-	ortGlobalEnvInitializedByUs = true
+	r.envInitializedBy = true
 	return nil
 }
 
-func releaseORTEnvironment() error {
-	ortGlobalEnvMu.Lock()
-	defer ortGlobalEnvMu.Unlock()
+// Shutdown destroys the process-global ONNX Runtime environment if initialized by this Runtime.
+func (r *Runtime) Shutdown() error {
+	r.envMu.Lock()
+	defer r.envMu.Unlock()
 
-	if !ortGlobalEnvInitializedByUs {
+	if !r.envInitializedBy {
 		return nil
 	}
-	ortGlobalEnvInitializedByUs = false
+	r.envInitializedBy = false
 	return ort.DestroyEnvironment()
+}
+
+// NewSession creates a lazily-loaded, OS-thread-pinned ONNX Runtime session
+// sharing this Runtime's execution provider, thread counts, and idle timeout.
+func (r *Runtime) NewSession(modelPath string, inputNames, outputNames []string) (*Session, error) {
+	if err := r.EnsureEnvironment(); err != nil {
+		return nil, fmt.Errorf("initialize onnxruntime: %w", err)
+	}
+	return newSession(modelPath, inputNames, outputNames, r.cfg, r.logger), nil
 }
 
 func createORTSession(
 	modelPath string,
 	inputNames, outputNames []string,
-	cfg config.TaggerConfig,
+	cfg config.ONNXConfig,
 	logger *slog.Logger,
 ) (*ort.DynamicAdvancedSession, string, error) {
 	if logger == nil {
@@ -96,7 +126,7 @@ func createORTSession(
 func tryCreateORTSessionForProvider(
 	modelPath string,
 	inputNames, outputNames []string,
-	cfg config.TaggerConfig,
+	cfg config.ONNXConfig,
 	provider string,
 ) (*ort.DynamicAdvancedSession, error) {
 	opts, err := ort.NewSessionOptions()

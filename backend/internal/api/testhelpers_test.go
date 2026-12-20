@@ -23,6 +23,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
@@ -32,11 +33,39 @@ const (
 	testPasswordHash = "$2b$12$JVZ7LQcY8/gSh0sKWFPr5.441z7oqMkmTUOC72T3r0..y8LWe1.Si"
 )
 
+type memorySettingsRepo struct {
+	rows map[string]db.AppSetting
+}
+
+func newMemorySettingsRepo() *memorySettingsRepo {
+	return &memorySettingsRepo{rows: make(map[string]db.AppSetting)}
+}
+
+func (m *memorySettingsRepo) List(_ context.Context) ([]db.AppSetting, error) {
+	out := make([]db.AppSetting, 0, len(m.rows))
+	for _, r := range m.rows {
+		out = append(out, r)
+	}
+	return out, nil
+}
+
+func (m *memorySettingsRepo) UpsertAndNotify(_ context.Context, key string, value json.RawMessage) (time.Time, error) {
+	now := time.Now().UTC()
+	m.rows[key] = db.AppSetting{Key: key, Value: append(json.RawMessage(nil), value...), UpdatedAt: now}
+	return now, nil
+}
+
+func (m *memorySettingsRepo) DeleteAndNotify(_ context.Context, key string) error {
+	delete(m.rows, key)
+	return nil
+}
+
 type testHarness struct {
-	Injector  *do.RootScope
-	Router    *api.Router
-	ImageRepo *testutil.MemoryImageRepo
-	TagRepo   *testutil.MemoryTagRepo
+	Injector    *do.RootScope
+	Router      *api.Router
+	ImageRepo   *testutil.MemoryImageRepo
+	TagRepo     *testutil.MemoryTagRepo
+	SettingsSvc *settings.Service
 }
 
 type fakePinger struct{}
@@ -70,13 +99,12 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	if cfg.Storage.Dir == "" {
 		cfg.Storage.Dir = t.TempDir()
 	}
-	if cfg.Storage.MaxUploadBytes == 0 {
-		cfg.Storage.MaxUploadBytes = 50 * 1024 * 1024
-	}
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	imageRepo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
+	settingsRepo := newMemorySettingsRepo()
+	settingsSvc := settings.NewService(settingsRepo, nil, logger)
 
 	inj := do.New(
 		do.Eager(cfg),
@@ -90,6 +118,9 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
 	do.OverrideValue[db.Transactor](inj, imageRepo)
+	do.OverrideValue[*settings.Service](inj, settingsSvc)
+	do.OverrideValue[api.SettingsService](inj, settingsSvc)
+	do.OverrideValue[api.EmbeddingStatsProvider](inj, tagRepo)
 	do.OverrideValue[api.Pinger](inj, fakePinger{})
 	do.OverrideValue[media.VariantJobEnqueuer](inj, &fakeVariantEnqueuer{})
 	do.OverrideValue[jobs.AdminJobService](inj, newFakeAdminJobService())
@@ -113,10 +144,11 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	})
 
 	return &testHarness{
-		Injector:  inj,
-		Router:    router,
-		ImageRepo: imageRepo,
-		TagRepo:   tagRepo,
+		Injector:    inj,
+		Router:      router,
+		ImageRepo:   imageRepo,
+		TagRepo:     tagRepo,
+		SettingsSvc: settingsSvc,
 	}
 }
 

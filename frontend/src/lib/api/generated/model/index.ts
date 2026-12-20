@@ -8,9 +8,14 @@
 
 export * from './addImageTagInputBody.ts';
 export * from './addImageTagInputBodyCategory.ts';
+export * from './adminEmbeddingStatusResponse.ts';
 export * from './adminFailedJobResponse.ts';
 export * from './adminJobsOverviewOutputBody.ts';
 export * from './adminJobTaskResponse.ts';
+export * from './adminSettingsResponse.ts';
+export * from './adminTaggerSettingsResponse.ts';
+export * from './adminTaggerThresholdsDTO.ts';
+export * from './adminUploadSettingsResponse.ts';
 export * from './adminVectorIndexStatusResponse.ts';
 export * from './cancelWaitingAdminTaskOutputBody.ts';
 export * from './clearFailedAdminTaskOutputBody.ts';
@@ -48,6 +53,8 @@ export * from './similarImageResponse.ts';
 export * from './tagResponse.ts';
 export * from './tagSampleImageResponse.ts';
 export * from './tagSummaryResponse.ts';
+export * from './updateAdminTaggerSettingsInputBody.ts';
+export * from './updateAdminUploadSettingsInputBody.ts';
 export * from './updateTagInputBody.ts';
 export * from './updateTagInputBodyCategory.ts';
 export * from './uploadImageBody.ts';

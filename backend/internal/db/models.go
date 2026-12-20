@@ -1,6 +1,7 @@
 package db
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -139,4 +140,13 @@ type VectorIndexState struct {
 	IndexedRowCount int64     `bun:",notnull"`
 	LastRebuiltAt   time.Time `bun:",notnull,default:current_timestamp"`
 	UpdatedAt       time.Time `bun:",notnull,default:current_timestamp"`
+}
+
+// AppSetting stores a globally shared JSON configuration document keyed by domain.
+type AppSetting struct {
+	bun.BaseModel `bun:"table:app_settings,alias:as"`
+
+	Key       string          `bun:",pk"`
+	Value     json.RawMessage `bun:",notnull,type:jsonb"`
+	UpdatedAt time.Time       `bun:",notnull,default:current_timestamp"`
 }

@@ -48,6 +48,8 @@ type stubImageService struct{ api.ImageService }
 type stubLibraryService struct{ api.LibraryService }
 type stubTagService struct{ api.TagService }
 type stubAdminJobService struct{ jobs.AdminJobService }
+type stubSettingsService struct{ api.SettingsService }
+type stubEmbeddingStats struct{ api.EmbeddingStatsProvider }
 
 func syntheticDBHandle(t *testing.T) *db.Handle {
 	t.Helper()
@@ -133,6 +135,8 @@ func TestNewContainer_APIOnlyCreatesNoWorkerClient(t *testing.T) {
 	do.OverrideValue[api.LibraryService](inj, stubLibraryService{})
 	do.OverrideValue[api.TagService](inj, stubTagService{})
 	do.OverrideValue[jobs.AdminJobService](inj, stubAdminJobService{})
+	do.OverrideValue[api.SettingsService](inj, stubSettingsService{})
+	do.OverrideValue[api.EmbeddingStatsProvider](inj, stubEmbeddingStats{})
 
 	srv, err := do.Invoke[*http.Server](inj)
 	require.NoError(t, err)
@@ -161,8 +165,7 @@ func TestNewContainer_WorkerOnlySkipsHTTPAndAuth(t *testing.T) {
 			EnableAPI:      false,
 		},
 		Storage: config.StorageConfig{
-			Dir:            storageDir,
-			MaxUploadBytes: 10 * 1024 * 1024,
+			Dir: storageDir,
 		},
 		Worker: config.WorkerConfig{
 			EnableImageVariantWorker: true,
@@ -177,6 +180,7 @@ func TestNewContainer_WorkerOnlySkipsHTTPAndAuth(t *testing.T) {
 	do.OverrideValue[*db.Handle](inj, syntheticDBHandle(t))
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[api.EmbeddingStatsProvider](inj, tagRepo)
 	do.OverrideValue[db.Transactor](inj, imageRepo)
 
 	runtime, err := do.Invoke[*jobs.JobRuntime](inj)
@@ -211,8 +215,7 @@ func TestNewContainer_APIAndWorkerCoLocated(t *testing.T) {
 			EnableAPI:  true,
 		},
 		Storage: config.StorageConfig{
-			Dir:            t.TempDir(),
-			MaxUploadBytes: 10 * 1024 * 1024,
+			Dir: t.TempDir(),
 		},
 		Auth: config.AuthConfig{
 			PasswordHash: testPasswordHash,
@@ -232,6 +235,7 @@ func TestNewContainer_APIAndWorkerCoLocated(t *testing.T) {
 	do.OverrideValue[*db.Handle](inj, syntheticDBHandle(t))
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[api.EmbeddingStatsProvider](inj, tagRepo)
 	do.OverrideValue[db.Transactor](inj, imageRepo)
 	do.OverrideValue[api.Pinger](inj, stubPinger{})
 

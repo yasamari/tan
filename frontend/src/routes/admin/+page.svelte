@@ -118,6 +118,18 @@
 						<Icon>chevron_right</Icon>
 					{/snippet}
 				</ListItem>
+				<ListItem
+					href="/admin/settings"
+					supportingText="タガーモデル・しきい値・アップロード上限"
+				>
+					{#snippet start()}
+						<Icon>tune</Icon>
+					{/snippet}
+					システム設定
+					{#snippet end()}
+						<Icon>chevron_right</Icon>
+					{/snippet}
+				</ListItem>
 			</List>
 		</section>
 	{/if}

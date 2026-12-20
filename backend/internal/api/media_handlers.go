@@ -10,7 +10,6 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/google/uuid"
 
-	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/media"
 )
 
@@ -92,9 +91,7 @@ type UploadImageOutput struct {
 	Body ImageResponse
 }
 
-func registerMediaRoutes(cfg config.Config, group *huma.Group, imageSvc ImageService, logger *slog.Logger) {
-	maxBodyBytes := cfg.Storage.MaxUploadBytes + 1<<20
-
+func registerMediaRoutes(group *huma.Group, imageSvc ImageService, logger *slog.Logger) {
 	huma.Register(group, huma.Operation{
 		OperationID:     "uploadImage",
 		Method:          http.MethodPost,
@@ -103,7 +100,7 @@ func registerMediaRoutes(cfg config.Config, group *huma.Group, imageSvc ImageSer
 		Description:     "Uploads an original image file, stores it on local disk, and records its metadata.",
 		Tags:            []string{"Images"},
 		DefaultStatus:   http.StatusCreated,
-		MaxBodyBytes:    maxBodyBytes,
+		MaxBodyBytes:    -1,
 		BodyReadTimeout: 60 * time.Second,
 	}, func(ctx context.Context, input *UploadImageInput) (*UploadImageOutput, error) {
 		data := input.RawBody.Data()

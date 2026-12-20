@@ -10,6 +10,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
+	"github.com/yasamari/tan/backend/internal/settings"
 )
 
 // Pinger checks backend dependencies (such as PostgreSQL) for readiness.
@@ -45,12 +46,29 @@ type TagService interface {
 	RemoveImageTag(ctx context.Context, imageID uuid.UUID, tagID int64) ([]media.ImageTag, error)
 }
 
+// SettingsService defines globally shared runtime settings operations required by the HTTP API.
+type SettingsService interface {
+	Snapshot() settings.Snapshot
+	MaxUploadBytes() int64
+	UpdateTagger(ctx context.Context, next settings.TaggerSettings) (settings.Snapshot, error)
+	ResetTagger(ctx context.Context) (settings.Snapshot, error)
+	UpdateUpload(ctx context.Context, next settings.UploadSettings) (settings.Snapshot, error)
+	ResetUpload(ctx context.Context) (settings.Snapshot, error)
+}
+
+// EmbeddingStatsProvider reports embedding model consistency statistics.
+type EmbeddingStatsProvider interface {
+	GetEmbeddingModelStats(ctx context.Context, currentModelID string) (*db.EmbeddingModelStats, error)
+}
+
 var (
-	_ AuthService    = (*auth.Service)(nil)
-	_ ImageService   = (*media.ImageService)(nil)
-	_ LibraryService = (*media.LibraryService)(nil)
-	_ TagService     = (*media.TagService)(nil)
-	_ Pinger         = (*db.Handle)(nil)
+	_ AuthService            = (*auth.Service)(nil)
+	_ ImageService           = (*media.ImageService)(nil)
+	_ LibraryService         = (*media.LibraryService)(nil)
+	_ TagService             = (*media.TagService)(nil)
+	_ Pinger                 = (*db.Handle)(nil)
+	_ SettingsService        = (*settings.Service)(nil)
+	_ EmbeddingStatsProvider = (*db.BunTagRepository)(nil)
 )
 
 // RouterDeps bundles the dependencies required to construct the HTTP router.
@@ -61,6 +79,8 @@ type RouterDeps struct {
 	LibraryService  LibraryService
 	TagService      TagService
 	AdminJobService jobs.AdminJobService
+	SettingsService SettingsService
+	EmbeddingStats  EmbeddingStatsProvider
 	AuthRateLimiter *RateLimiter
 	Logger          *slog.Logger
 }

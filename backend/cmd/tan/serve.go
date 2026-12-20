@@ -18,6 +18,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
 )
 
@@ -85,6 +86,17 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 			if len(riverRes.Versions) > 0 {
 				logger.Info("river migrations applied", "count", len(riverRes.Versions))
 			}
+		}
+
+		settingsSvc, err := do.Invoke[*settings.Service](injector)
+		if err != nil {
+			return fmt.Errorf("init settings service: %w", err)
+		}
+		if _, err := settingsSvc.Reload(ctx); err != nil {
+			return fmt.Errorf("load app settings: %w", err)
+		}
+		if err := settingsSvc.StartListener(ctx); err != nil {
+			return fmt.Errorf("start app settings listener: %w", err)
 		}
 	}
 

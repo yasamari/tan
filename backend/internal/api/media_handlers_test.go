@@ -13,6 +13,7 @@ import (
 
 	"github.com/yasamari/tan/backend/internal/api"
 	"github.com/yasamari/tan/backend/internal/config"
+	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/testutil"
 )
@@ -22,10 +23,11 @@ func TestAPI_UploadImage(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
 		HTTP: config.HTTPConfig{EnableAPI: true},
 		Storage: config.StorageConfig{
-			Dir:            t.TempDir(),
-			MaxUploadBytes: maxBytes,
+			Dir: t.TempDir(),
 		},
 	})
+	_, err := harness.SettingsSvc.UpdateUpload(t.Context(), settings.UploadSettings{MaxUploadBytes: maxBytes})
+	require.NoError(t, err)
 	h := harness.Router.Handler
 	store, err := do.Invoke[storage.Store](harness.Injector)
 	require.NoError(t, err)

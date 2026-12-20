@@ -25,8 +25,7 @@ func runOpenAPI(args []string, logger *slog.Logger) error {
 			EnableAPI:  true,
 		},
 		Storage: config.StorageConfig{
-			Dir:            "./.data/storage",
-			MaxUploadBytes: 50 * 1024 * 1024,
+			Dir: "./.data/storage",
 		},
 		Auth: config.AuthConfig{
 			CookieName:   "tan_session",

@@ -29,7 +29,6 @@ func clearEnv(t *testing.T) {
 		"TAN_AUTO_MIGRATE",
 		"TAN_STATIC_DIR",
 		"TAN_STORAGE_DIR",
-		"TAN_MAX_UPLOAD_BYTES",
 		"TAN_TRUSTED_ORIGINS",
 		"TAN_TRUST_PROXY",
 		"TAN_ENABLE_FRONTEND",
@@ -40,24 +39,16 @@ func clearEnv(t *testing.T) {
 		"TAN_TAGGER_WORKER_CONCURRENCY",
 		"TAN_ENABLE_VECTOR_INDEX_WORKER",
 		"TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL",
-		"TAN_TAGGER_MODEL_ID",
-		"TAN_TAGGER_MODEL_REVISION",
-		"TAN_TAGGER_MODEL_DIR",
 		"TAN_MODEL_CACHE_DIR",
 		"TAN_HF_TOKEN",
 		"HF_TOKEN",
 		"TAN_ONNXRUNTIME_LIB_PATH",
-		"TAN_TAGGER_EXECUTION_PROVIDER",
-		"TAN_TAGGER_CUDA_DEVICE_ID",
-		"TAN_TAGGER_OPENVINO_DEVICE_TYPE",
-		"TAN_TAGGER_INTRA_OP_THREADS",
-		"TAN_TAGGER_INTER_OP_THREADS",
-		"TAN_TAGGER_THRESHOLD_GENERAL",
-		"TAN_TAGGER_THRESHOLD_CHARACTER",
-		"TAN_TAGGER_THRESHOLD_COPYRIGHT",
-		"TAN_TAGGER_THRESHOLD_STYLE",
-		"TAN_TAGGER_THRESHOLD_META",
-		"TAN_TAGGER_THRESHOLD_RATING",
+		"TAN_ONNX_EXECUTION_PROVIDER",
+		"TAN_ONNX_CUDA_DEVICE_ID",
+		"TAN_ONNX_OPENVINO_DEVICE_TYPE",
+		"TAN_ONNX_INTRA_OP_THREADS",
+		"TAN_ONNX_INTER_OP_THREADS",
+		"TAN_ONNX_IDLE_TIMEOUT",
 	}
 	for _, k := range keys {
 		t.Setenv(k, "")
@@ -93,7 +84,6 @@ func TestLoadDefaults(t *testing.T) {
 	assert.True(t, cfg.DB.AutoMigrate)
 	assert.Equal(t, "", cfg.HTTP.StaticDir)
 	assert.Equal(t, "./.data/storage", cfg.Storage.Dir)
-	assert.Equal(t, int64(50*1024*1024), cfg.Storage.MaxUploadBytes)
 	assert.Empty(t, cfg.HTTP.TrustedOrigins)
 	assert.False(t, cfg.HTTP.TrustProxy)
 	assert.False(t, cfg.HTTP.EnableFrontend)
@@ -104,23 +94,14 @@ func TestLoadDefaults(t *testing.T) {
 	assert.Equal(t, 1, cfg.Worker.TaggerConcurrency)
 	assert.True(t, cfg.Worker.EnableVectorIndexWorker)
 	assert.Equal(t, 6*time.Hour, cfg.Worker.VectorIndexMaintenanceInterval)
-	assert.Equal(t, DefaultTaggerModelID, cfg.Tagger.ModelID)
-	assert.Equal(t, "main", cfg.Tagger.ModelRevision)
-	assert.Equal(t, "", cfg.Tagger.ModelDir)
-	assert.Equal(t, "./.data/models", cfg.Tagger.ModelCacheDir)
-	assert.Equal(t, "", cfg.Tagger.HFToken)
-	assert.Equal(t, "", cfg.Tagger.ONNXRuntimeLibPath)
-	assert.Equal(t, ExecutionProviderAuto, cfg.Tagger.ExecutionProvider)
-	assert.Equal(t, 0, cfg.Tagger.CUDADeviceID)
-	assert.Equal(t, "AUTO", cfg.Tagger.OpenVINODeviceType)
-	assert.Equal(t, 0, cfg.Tagger.IntraOpThreads)
-	assert.Equal(t, 0, cfg.Tagger.InterOpThreads)
-	assert.Nil(t, cfg.Tagger.ThresholdGeneral)
-	assert.Nil(t, cfg.Tagger.ThresholdCharacter)
-	assert.Nil(t, cfg.Tagger.ThresholdCopyright)
-	assert.Nil(t, cfg.Tagger.ThresholdStyle)
-	assert.Nil(t, cfg.Tagger.ThresholdMeta)
-	assert.Nil(t, cfg.Tagger.ThresholdRating)
+	assert.Equal(t, "./.data/models", cfg.ONNX.ModelCacheDir)
+	assert.Equal(t, "", cfg.ONNX.HFToken)
+	assert.Equal(t, "", cfg.ONNX.ONNXRuntimeLibPath)
+	assert.Equal(t, ExecutionProviderAuto, cfg.ONNX.ExecutionProvider)
+	assert.Equal(t, 0, cfg.ONNX.CUDADeviceID)
+	assert.Equal(t, "AUTO", cfg.ONNX.OpenVINODeviceType)
+	assert.Equal(t, 0, cfg.ONNX.IntraOpThreads)
+	assert.Equal(t, 0, cfg.ONNX.InterOpThreads)
 	assert.True(t, cfg.HasWorkers())
 	assert.True(t, cfg.NeedsHTTP())
 	assert.True(t, cfg.NeedsDB())
@@ -138,15 +119,15 @@ func TestLoadEnvOverrides(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("HF_TOKEN", "  hf_fallback  ")
 		cfg := loadWithHash(t)
-		assert.Equal(t, "hf_fallback", cfg.Tagger.HFToken)
+		assert.Equal(t, "hf_fallback", cfg.ONNX.HFToken)
 
 		t.Setenv("TAN_HF_TOKEN", "   ")
 		cfg = loadWithHash(t)
-		assert.Equal(t, "hf_fallback", cfg.Tagger.HFToken)
+		assert.Equal(t, "hf_fallback", cfg.ONNX.HFToken)
 
 		t.Setenv("TAN_HF_TOKEN", "  tan_primary  ")
 		cfg = loadWithHash(t)
-		assert.Equal(t, "tan_primary", cfg.Tagger.HFToken)
+		assert.Equal(t, "tan_primary", cfg.ONNX.HFToken)
 	})
 
 	t.Run("trusted-origins trimming and empty filtering", func(t *testing.T) {
@@ -159,21 +140,19 @@ func TestLoadEnvOverrides(t *testing.T) {
 	t.Run("tagger and runtime env overrides", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_ONNXRUNTIME_LIB_PATH", " /usr/lib/libonnxruntime.so ")
-		t.Setenv("TAN_TAGGER_EXECUTION_PROVIDER", "  CUDA  ")
-		t.Setenv("TAN_TAGGER_CUDA_DEVICE_ID", "2")
-		t.Setenv("TAN_TAGGER_OPENVINO_DEVICE_TYPE", " GPU ")
-		t.Setenv("TAN_TAGGER_INTRA_OP_THREADS", "4")
-		t.Setenv("TAN_TAGGER_INTER_OP_THREADS", "2")
-		t.Setenv("TAN_TAGGER_THRESHOLD_GENERAL", "")
+		t.Setenv("TAN_ONNX_EXECUTION_PROVIDER", "  CUDA  ")
+		t.Setenv("TAN_ONNX_CUDA_DEVICE_ID", "2")
+		t.Setenv("TAN_ONNX_OPENVINO_DEVICE_TYPE", " GPU ")
+		t.Setenv("TAN_ONNX_INTRA_OP_THREADS", "4")
+		t.Setenv("TAN_ONNX_INTER_OP_THREADS", "2")
 
 		cfg := loadWithHash(t)
-		assert.Equal(t, "/usr/lib/libonnxruntime.so", cfg.Tagger.ONNXRuntimeLibPath)
-		assert.Equal(t, ExecutionProviderCUDA, cfg.Tagger.ExecutionProvider)
-		assert.Equal(t, 2, cfg.Tagger.CUDADeviceID)
-		assert.Equal(t, "GPU", cfg.Tagger.OpenVINODeviceType)
-		assert.Equal(t, 4, cfg.Tagger.IntraOpThreads)
-		assert.Equal(t, 2, cfg.Tagger.InterOpThreads)
-		assert.Nil(t, cfg.Tagger.ThresholdGeneral)
+		assert.Equal(t, "/usr/lib/libonnxruntime.so", cfg.ONNX.ONNXRuntimeLibPath)
+		assert.Equal(t, ExecutionProviderCUDA, cfg.ONNX.ExecutionProvider)
+		assert.Equal(t, 2, cfg.ONNX.CUDADeviceID)
+		assert.Equal(t, "GPU", cfg.ONNX.OpenVINODeviceType)
+		assert.Equal(t, 4, cfg.ONNX.IntraOpThreads)
+		assert.Equal(t, 2, cfg.ONNX.InterOpThreads)
 	})
 
 	t.Run("ignores unprefixed variables except HF_TOKEN", func(t *testing.T) {
@@ -317,23 +296,10 @@ func TestLoadValidation(t *testing.T) {
 	t.Run("invalid execution provider fails", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
-		t.Setenv("TAN_TAGGER_EXECUTION_PROVIDER", "metal")
+		t.Setenv("TAN_ONNX_EXECUTION_PROVIDER", "metal")
 
 		_, err := Load()
 		require.Error(t, err)
-	})
-
-	t.Run("invalid threshold fails", func(t *testing.T) {
-		for _, bad := range []string{"0", "1", "1.2", "-0.1", "NaN", "Inf", "abc"} {
-			t.Run(bad, func(t *testing.T) {
-				clearEnv(t)
-				t.Setenv("TAN_PASSWORD_HASH", validTestHash)
-				t.Setenv("TAN_TAGGER_THRESHOLD_GENERAL", bad)
-
-				_, err := Load()
-				require.Error(t, err)
-			})
-		}
 	})
 
 	t.Run("invalid vector maintenance interval fails", func(t *testing.T) {
@@ -364,25 +330,19 @@ func TestLoadValidation(t *testing.T) {
 		}
 	})
 
-	t.Run("invalid session ttl and max upload bytes fail", func(t *testing.T) {
+	t.Run("invalid session ttl fails", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
 		t.Setenv("TAN_SESSION_TTL", "-1h")
 		_, err := Load()
 		require.Error(t, err)
-
-		clearEnv(t)
-		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
-		t.Setenv("TAN_MAX_UPLOAD_BYTES", "0")
-		_, err = Load()
-		require.Error(t, err)
 	})
 
 	t.Run("negative tagger device or threads fail", func(t *testing.T) {
 		for _, key := range []string{
-			"TAN_TAGGER_CUDA_DEVICE_ID",
-			"TAN_TAGGER_INTRA_OP_THREADS",
-			"TAN_TAGGER_INTER_OP_THREADS",
+			"TAN_ONNX_CUDA_DEVICE_ID",
+			"TAN_ONNX_INTRA_OP_THREADS",
+			"TAN_ONNX_INTER_OP_THREADS",
 		} {
 			t.Run(key, func(t *testing.T) {
 				clearEnv(t)
@@ -400,7 +360,6 @@ func TestLoadValidation(t *testing.T) {
 			"TAN_LISTEN_ADDR",
 			"TAN_COOKIE_NAME",
 			"TAN_STORAGE_DIR",
-			"TAN_TAGGER_MODEL_ID",
 			"TAN_MODEL_CACHE_DIR",
 		} {
 			t.Run(key, func(t *testing.T) {
@@ -412,20 +371,5 @@ func TestLoadValidation(t *testing.T) {
 				require.Error(t, err)
 			})
 		}
-	})
-
-	t.Run("tagger threshold overrides", func(t *testing.T) {
-		clearEnv(t)
-		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
-		t.Setenv("TAN_TAGGER_THRESHOLD_GENERAL", "0.25")
-		t.Setenv("TAN_TAGGER_THRESHOLD_CHARACTER", "0.5")
-
-		cfg, err := Load()
-		require.NoError(t, err)
-		require.NotNil(t, cfg.Tagger.ThresholdGeneral)
-		require.NotNil(t, cfg.Tagger.ThresholdCharacter)
-		assert.InDelta(t, 0.25, *cfg.Tagger.ThresholdGeneral, 1e-9)
-		assert.InDelta(t, 0.5, *cfg.Tagger.ThresholdCharacter, 1e-9)
-		assert.Nil(t, cfg.Tagger.ThresholdStyle)
 	})
 }

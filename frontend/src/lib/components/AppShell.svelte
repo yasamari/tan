@@ -60,6 +60,7 @@
 
 	const subRouteMeta: Record<string, RouteMeta> = {
 		'/admin/jobs': { title: 'ジョブ管理', backHref: '/admin' },
+		'/admin/settings': { title: 'システム設定', backHref: '/admin' },
 		'/settings/appearance': { title: '外観', backHref: '/settings' },
 	};
 

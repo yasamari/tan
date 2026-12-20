@@ -36,6 +36,8 @@ func provideRouter(i do.Injector) (*Router, error) {
 		deps.LibraryService = do.MustInvoke[LibraryService](i)
 		deps.TagService = do.MustInvoke[TagService](i)
 		deps.AdminJobService = do.MustInvoke[jobs.AdminJobService](i)
+		deps.SettingsService = do.MustInvoke[SettingsService](i)
+		deps.EmbeddingStats = do.MustInvoke[EmbeddingStatsProvider](i)
 	}
 	return NewRouter(cfg, deps)
 }

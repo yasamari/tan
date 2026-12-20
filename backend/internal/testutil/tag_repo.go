@@ -260,6 +260,27 @@ func (m *MemoryTagRepo) HasImageEmbedding(_ context.Context, imageID uuid.UUID) 
 	return ok, nil
 }
 
+func (m *MemoryTagRepo) GetEmbeddingModelStats(_ context.Context, currentModelID string) (*db.EmbeddingModelStats, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	seen := make(map[string]struct{})
+	stats := &db.EmbeddingModelStats{
+		ModelIDs: make([]string, 0),
+	}
+	for _, e := range m.embeddings {
+		stats.TotalCount++
+		if _, ok := seen[e.ModelID]; !ok {
+			seen[e.ModelID] = struct{}{}
+			stats.ModelIDs = append(stats.ModelIDs, e.ModelID)
+		}
+		if currentModelID != "" && e.ModelID != currentModelID {
+			stats.MismatchCount++
+		}
+	}
+	sort.Strings(stats.ModelIDs)
+	return stats, nil
+}
+
 func (m *MemoryTagRepo) GetEmbedding(imageID uuid.UUID) (db.ImageEmbedding, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
