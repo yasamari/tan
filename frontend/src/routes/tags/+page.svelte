@@ -29,7 +29,7 @@
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
-		formatTagDisplay,
+		getTagDisplay,
 		isTagCategory,
 		rememberTagCategories,
 		TAG_CATEGORY_META,
@@ -267,10 +267,11 @@
 						}
 					: item,
 			);
+			const updatedTag = editingTag;
 			editDialogOpen = false;
 			editingTag = null;
 			toast.show(
-				`「${formatTagDisplay(updated.name)}」のカテゴリを更新しました`,
+				`「${getTagDisplay(updated.name, updatedTag.translations).label}」のカテゴリを更新しました`,
 			);
 			void loadTags(true);
 		} catch (err: unknown) {
@@ -511,7 +512,7 @@
 	bind:open={editDialogOpen}
 	headline="タグカテゴリを変更"
 	supportingText={editingTag
-		? `タグ「${formatTagDisplay(editingTag.name)}」の表示カテゴリを選択します。`
+		? `タグ「${getTagDisplay(editingTag.name, editingTag.translations).label}」の表示カテゴリを選択します。`
 		: ''}
 	closedby={savingCategory ? 'none' : 'any'}
 >

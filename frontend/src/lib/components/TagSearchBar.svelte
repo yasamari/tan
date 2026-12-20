@@ -13,9 +13,9 @@
 	import { listTags } from '#lib/api/generated/endpoints.ts';
 	import type { TagSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import {
-		formatTagDisplay,
 		getCachedTagCategory,
 		getTagCategoryMeta,
+		getTagDisplay,
 		normalizeTagInput,
 		rememberTagCategories,
 		type SearchTagToken,
@@ -827,6 +827,7 @@
 			<div bind:this={flowElement} class="tag-search-input-flow">
 				{#each tokens as token, idx (token.name)}
 					{@const meta = getTagCategoryMeta(token.category)}
+					{@const display = getTagDisplay(token.name)}
 					<InputChip
 						class={[
 							'tag-search-chip',
@@ -835,11 +836,11 @@
 								: 'tag-search-chip-exclude',
 						]}
 						selected
-						label={`${token.mode === 'exclude' ? '-' : ''}${formatTagDisplay(token.name)}`}
+						label={`${token.mode === 'exclude' ? '-' : ''}${display.label}`}
 						title={token.mode === 'include'
-							? `${formatTagDisplay(token.name)} を含む（クリックで除外に切替）`
-							: `${formatTagDisplay(token.name)} を除外（クリックで含むに切替）`}
-						removeAriaLabel={`${formatTagDisplay(token.name)} を削除`}
+							? `${display.hasTranslation ? `${display.label} (${token.name})` : display.label} を含む（クリックで除外に切替）`
+							: `${display.hasTranslation ? `${display.label} (${token.name})` : display.label} を除外（クリックで含むに切替）`}
+						removeAriaLabel={`${display.label} を削除`}
 						onclick={() => toggleChipMode(idx)}
 						onremove={() => removeChip(idx, { focusInput: expanded })}
 					>
@@ -956,6 +957,7 @@
 								{/if}
 								{#if row.kind === 'tag' && row.tag}
 									{@const meta = getTagCategoryMeta(row.tag.category)}
+									{@const display = getTagDisplay(row.tag.name, row.tag.translations)}
 									<ListItem
 										id={`${uid}-opt-${idx}`}
 										type="button"
@@ -963,8 +965,12 @@
 										aria-selected={idx === activeIndex}
 										softFocus={idx === activeIndex}
 										supportingText={row.mode === 'exclude'
-											? `${meta.label} ・ 検索から除外`
-											: meta.label}
+											? display.hasTranslation
+												? `${display.original} ・ ${meta.label} ・ 検索から除外`
+												: `${meta.label} ・ 検索から除外`
+											: display.hasTranslation
+												? `${display.original} ・ ${meta.label}`
+												: meta.label}
 										end={`${row.tag.image_count} 件`}
 										onpointerdown={(event) => {
 											event.preventDefault();
@@ -985,7 +991,7 @@
 											{#if row.mode === 'exclude'}
 												<span class="exclude-prefix">-</span>
 											{/if}
-											{formatTagDisplay(row.tag.name)}
+											{display.label}
 										</span>
 									</ListItem>
 								{:else if row.kind === 'keyword' && row.keyword}
@@ -995,7 +1001,7 @@
 										role="option"
 										aria-selected={idx === activeIndex}
 										softFocus={idx === activeIndex}
-										supportingText="ファイル名またはタグ名で部分一致検索"
+										supportingText="ファイル名またはタグ名（翻訳・別名を含む）で検索"
 										onpointerdown={(event) => {
 											event.preventDefault();
 										}}

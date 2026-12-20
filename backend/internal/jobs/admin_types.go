@@ -12,15 +12,18 @@ const (
 	TaskImageVariants = "image_variants"
 	TaskImageTagging  = "image_tagging"
 	TaskVectorIndex   = "vector_index_maintenance"
+	TaskTagIndexSync  = "tag_index_sync"
 
 	RunScopeMissing = "missing"
 	RunScopeAll     = "all"
 
-	FailedJobTargetKindImage       = "image"
-	FailedJobTargetKindBulkMissing = "bulk_missing"
-	FailedJobTargetKindBulkAll     = "bulk_all"
-	FailedJobTargetKindIndexCheck  = "index_check"
-	FailedJobTargetKindIndexForce  = "index_force"
+	FailedJobTargetKindImage         = "image"
+	FailedJobTargetKindBulkMissing   = "bulk_missing"
+	FailedJobTargetKindBulkAll       = "bulk_all"
+	FailedJobTargetKindIndexCheck    = "index_check"
+	FailedJobTargetKindIndexForce    = "index_force"
+	FailedJobTargetKindTagIndexCheck = "tag_index_check"
+	FailedJobTargetKindTagIndexForce = "tag_index_force"
 )
 
 var (
@@ -47,6 +50,10 @@ var registeredTasks = []taskDefinition{
 	{
 		id:        TaskVectorIndex,
 		queueName: QueueVectorIndex,
+	},
+	{
+		id:        TaskTagIndexSync,
+		queueName: QueueTagIndex,
 	},
 }
 
@@ -77,6 +84,7 @@ type Overview struct {
 	Tasks       []TaskSummary         `json:"tasks"`
 	FailedJobs  []FailedJobItem       `json:"failed_jobs"`
 	VectorIndex *db.VectorIndexStatus `json:"vector_index,omitempty"`
+	TagIndex    *db.TagIndexSyncState `json:"tag_index,omitempty"`
 }
 
 // AdminService exposes task-centric administrative operations for background jobs.

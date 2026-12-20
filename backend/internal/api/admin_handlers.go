@@ -57,6 +57,14 @@ func registerAdminRoutes(group *huma.Group, adminSvc jobs.AdminJobService, logge
 				NeedsRebuild:    overview.VectorIndex.NeedsRebuild,
 			}
 		}
+		if overview.TagIndex != nil {
+			out.Body.TagIndex = &AdminTagIndexStatusResponse{
+				BundleVersion: overview.TagIndex.BundleVersion,
+				BuiltDate:     overview.TagIndex.BuiltDate,
+				TagCount:      overview.TagIndex.TagCount,
+				SyncedAt:      overview.TagIndex.SyncedAt,
+			}
+		}
 		return out, nil
 	})
 

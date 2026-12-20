@@ -52,6 +52,7 @@
 	let tasks = $derived(overview?.tasks ?? []);
 	let failedJobs = $derived(overview?.failed_jobs ?? []);
 	let vectorIndex = $derived(overview?.vector_index);
+	let tagIndex = $derived(overview?.tag_index);
 	let hasActiveWork = $derived(
 		tasks.some((t) => t.active_count > 0 || t.waiting_count > 0),
 	);
@@ -309,6 +310,7 @@
 						vectorIndex={task.id === 'vector_index_maintenance'
 							? vectorIndex
 							: undefined}
+						tagIndex={task.id === 'tag_index_sync' ? tagIndex : undefined}
 						{busyTaskAction}
 						onRunMissing={handleRunMissing}
 						onRequestRegenerate={(target) => {

@@ -9,9 +9,11 @@
 	import { Icon } from 'noph-ui/icons';
 	import type {
 		AdminJobTaskResponse,
+		AdminTagIndexStatusResponse,
 		AdminVectorIndexStatusResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import {
+		formatBundleBuiltDate,
 		formatOptionalJobDate,
 		getTaskMeta,
 		getTaskStatusBadge,
@@ -20,6 +22,7 @@
 	interface Props {
 		task: AdminJobTaskResponse;
 		vectorIndex?: AdminVectorIndexStatusResponse;
+		tagIndex?: AdminTagIndexStatusResponse;
 		busyTaskAction: string | null;
 		onRunMissing: (task: AdminJobTaskResponse) => void;
 		onRequestRegenerate: (task: AdminJobTaskResponse) => void;
@@ -30,6 +33,7 @@
 	let {
 		task,
 		vectorIndex,
+		tagIndex,
 		busyTaskAction,
 		onRunMissing,
 		onRequestRegenerate,
@@ -129,6 +133,49 @@
 						</span>
 					</span>
 				</div>
+			</div>
+		{/if}
+
+		{#if task.id === 'tag_index_sync'}
+			<div class="vector-index-summary">
+				<div class="vector-index-status">
+					<span class="vector-index-label">同期状態</span>
+					<span
+						class={[
+							'vector-health-badge',
+							!tagIndex && 'vector-health-warn',
+						]}
+					>
+						{#if tagIndex}
+							同期済み
+						{:else}
+							未同期
+						{/if}
+					</span>
+				</div>
+
+				{#if tagIndex}
+					<div class="vector-index-meta">
+						<span class="vector-meta-item">
+							<span class="vector-meta-label">収録タグ</span>
+							<span class="vector-meta-value">
+								{tagIndex.tag_count.toLocaleString('ja-JP')}件
+							</span>
+						</span>
+						<span class="vector-meta-item">
+							<span class="vector-meta-label">データ日付</span>
+							<span class="vector-meta-value">
+								{formatBundleBuiltDate(tagIndex.built_date)}
+							</span>
+						</span>
+						<span class="vector-meta-item">
+							<span class="vector-meta-label">最終同期</span>
+							<span class="vector-meta-value">
+								{formatOptionalJobDate(tagIndex.synced_at)}
+							</span>
+						</span>
+					</div>
+				{/if}
 			</div>
 		{/if}
 

@@ -277,6 +277,11 @@ func (r *BunTagRepository) ListImageTags(ctx context.Context, imageID uuid.UUID)
 		ColumnExpr("t.category AS category").
 		ColumnExpr("it.source AS source").
 		ColumnExpr("it.confidence AS confidence").
+		ColumnExpr(`COALESCE((
+			SELECT jsonb_object_agg(tt.lang, tt.label)
+			FROM tag_translations AS tt
+			WHERE tt.tag_name = LOWER(t.name)
+		), '{}'::jsonb) AS translations`).
 		ColumnExpr("it.created_at AS created_at").
 		ColumnExpr("it.updated_at AS updated_at").
 		Join("JOIN tags AS t ON t.id = it.tag_id").
@@ -466,8 +471,20 @@ base AS MATERIALIZED (
 		sql.WriteString(` AND image_count > 0`)
 	}
 	if qNorm != "" {
-		sql.WriteString(` AND (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\')`)
-		args = append(args, normPattern, rawPattern)
+		sql.WriteString(` AND (
+			name &@ ?
+			OR LOWER(name) LIKE ? ESCAPE '\'
+			OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\'
+			OR EXISTS (
+				SELECT 1 FROM tag_translations AS tt
+				WHERE tt.tag_name = LOWER(tag_stats.name) AND tt.label &@ ?
+			)
+			OR EXISTS (
+				SELECT 1 FROM tag_search_aliases AS tsa
+				WHERE tsa.tag_name = LOWER(tag_stats.name) AND tsa.terms &@ ?
+			)
+		)`)
+		args = append(args, qTrimmed, normPattern, rawPattern, qTrimmed, qTrimmed)
 	}
 	if len(normNames) > 0 {
 		sql.WriteString(` AND LOWER(name) IN (?)`)
@@ -528,6 +545,11 @@ SELECT
         'name', o.name,
         'category', o.category,
         'image_count', o.image_count,
+        'translations', COALESCE((
+          SELECT jsonb_object_agg(tt.lang, tt.label)
+          FROM tag_translations AS tt
+          WHERE tt.tag_name = LOWER(o.name)
+        ), '{}'::jsonb),
         'created_at', o.created_at,
         'updated_at', o.updated_at,
         'sample_images', `)
@@ -578,12 +600,13 @@ SELECT
 	}
 
 	var rawItems []struct {
-		ID           int64     `json:"id"`
-		Name         string    `json:"name"`
-		Category     string    `json:"category"`
-		ImageCount   int64     `json:"image_count"`
-		CreatedAt    time.Time `json:"created_at"`
-		UpdatedAt    time.Time `json:"updated_at"`
+		ID           int64             `json:"id"`
+		Name         string            `json:"name"`
+		Category     string            `json:"category"`
+		ImageCount   int64             `json:"image_count"`
+		Translations map[string]string `json:"translations"`
+		CreatedAt    time.Time         `json:"created_at"`
+		UpdatedAt    time.Time         `json:"updated_at"`
 		SampleImages []struct {
 			ID        uuid.UUID `json:"id"`
 			ThumbHash *string   `json:"thumbhash"`
@@ -612,6 +635,7 @@ SELECT
 			Name:           it.Name,
 			Category:       it.Category,
 			ImageCount:     it.ImageCount,
+			Translations:   it.Translations,
 			SampleImageIDs: sampleIDs,
 			SampleImages:   sampleImages,
 			CreatedAt:      it.CreatedAt,

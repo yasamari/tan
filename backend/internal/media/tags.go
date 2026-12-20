@@ -48,6 +48,7 @@ func (s *TagService) ListTags(ctx context.Context, filter TagListFilter) (*TagLi
 			Name:           item.Name,
 			Category:       item.Category,
 			ImageCount:     item.ImageCount,
+			Translations:   item.Translations,
 			SampleImageIDs: item.SampleImageIDs,
 			SampleImages:   sampleImages,
 			CreatedAt:      item.CreatedAt,

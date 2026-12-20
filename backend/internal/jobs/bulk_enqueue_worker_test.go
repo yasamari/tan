@@ -267,7 +267,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	bulkWorker := NewBulkEnqueueTaskWorker(imgRepo, tagRepo, enqueuer, logger)
 	bulkWorker.pageSize = 1
 
-	admin := NewAdminService(enqueuer, handle, imgRepo, vecRepo, logger)
+	admin := NewAdminService(enqueuer, handle, imgRepo, vecRepo, nil, logger)
 
 	queued, err := admin.RunTask(ctx, TaskImageVariants, RunScopeMissing)
 	require.NoError(t, err)
@@ -278,7 +278,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, queuedAgain)
 
-	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, bulkWorker, logger)
+	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, nil, bulkWorker, logger)
 	require.NoError(t, err)
 	require.NoError(t, runtime.Start(ctx))
 	defer func() { _ = runtime.Stop(context.Background()) }()

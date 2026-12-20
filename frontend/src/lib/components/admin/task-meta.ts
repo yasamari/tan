@@ -69,6 +69,22 @@ const taskMetadata: Record<string, TaskMeta> = {
 		queuedAllToast: 'インデックス再構築を登録しました',
 		alreadyQueuedAllToast: 'インデックス再構築はすでに登録済みです',
 	},
+	tag_index_sync: {
+		title: 'タグ翻訳・エイリアス同期',
+		description:
+			'danbooru-tag-index の日本語翻訳と検索用エイリアスを定期取得して DB に反映します。',
+		icon: 'translate',
+		runMissingLabel: '更新を確認して同期',
+		runAllLabel: '強制再インポート',
+		confirmAllHeadline: 'タグ翻訳を強制再インポートしますか？',
+		confirmAllDescription:
+			'更新チェック（ETag）を無視して最新の index_bundle.bin を再ダウンロードし、翻訳と検索用エイリアスを入れ替えます。',
+		confirmAllButtonLabel: '再インポートする',
+		queuedMissingToast: 'タグ翻訳の同期チェックを登録しました',
+		alreadyQueuedMissingToast: 'タグ翻訳の同期チェックはすでに登録済みです',
+		queuedAllToast: 'タグ翻訳の強制再インポートを登録しました',
+		alreadyQueuedAllToast: 'タグ翻訳の強制再インポートはすでに登録済みです',
+	},
 };
 
 export function getTaskMeta(taskId: string): TaskMeta {
@@ -111,6 +127,10 @@ export function getFailedJobLabel(job: AdminFailedJobResponse): FailedJobLabel {
 			return { primary: '定期最適化チェック', secondary: meta.title };
 		case 'index_force':
 			return { primary: '強制再構築', secondary: meta.title };
+		case 'tag_index_check':
+			return { primary: '定期同期チェック', secondary: meta.title };
+		case 'tag_index_force':
+			return { primary: '強制再インポート', secondary: meta.title };
 		default:
 			return { primary: meta.title, secondary: null };
 	}
@@ -160,4 +180,15 @@ export function formatOptionalJobDate(iso: string): string {
 		return '未実施';
 	}
 	return formatJobDate(iso);
+}
+
+/** Formats a YYYYMMDD integer bundle build date as YYYY/MM/DD. */
+export function formatBundleBuiltDate(builtDate: number): string {
+	if (!builtDate || builtDate < 10000101) {
+		return '不明';
+	}
+	const y = Math.floor(builtDate / 10000);
+	const m = String(Math.floor((builtDate % 10000) / 100)).padStart(2, '0');
+	const d = String(builtDate % 100).padStart(2, '0');
+	return `${y}/${m}/${d}`;
 }

@@ -16,6 +16,7 @@ type AdminService struct {
 	bunDB           *bun.DB
 	imageRepo       db.ImageRepository
 	vectorIndexRepo db.VectorIndexRepository
+	tagIndexRepo    db.TagIndexRepository
 	logger          *slog.Logger
 }
 
@@ -25,6 +26,7 @@ func NewAdminService(
 	handle *db.Handle,
 	imageRepo db.ImageRepository,
 	vectorIndexRepo db.VectorIndexRepository,
+	tagIndexRepo db.TagIndexRepository,
 	logger *slog.Logger,
 ) *AdminService {
 	if logger == nil {
@@ -35,6 +37,7 @@ func NewAdminService(
 		bunDB:           handle.Bun,
 		imageRepo:       imageRepo,
 		vectorIndexRepo: vectorIndexRepo,
+		tagIndexRepo:    tagIndexRepo,
 		logger:          logger,
 	}
 }

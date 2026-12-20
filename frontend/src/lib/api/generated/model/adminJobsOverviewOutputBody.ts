@@ -7,6 +7,7 @@
  */
 import type { AdminFailedJobResponse } from './adminFailedJobResponse.ts';
 import type { AdminJobTaskResponse } from './adminJobTaskResponse.ts';
+import type { AdminTagIndexStatusResponse } from './adminTagIndexStatusResponse.ts';
 import type { AdminVectorIndexStatusResponse } from './adminVectorIndexStatusResponse.ts';
 
 export interface AdminJobsOverviewOutputBody {
@@ -14,6 +15,8 @@ export interface AdminJobsOverviewOutputBody {
   readonly $schema?: string;
   /** @nullable */
   failed_jobs: AdminFailedJobResponse[] | null;
+  /** Current tag translation index sync status */
+  tag_index?: AdminTagIndexStatusResponse;
   /** @nullable */
   tasks: AdminJobTaskResponse[] | null;
   /** Current search index status */

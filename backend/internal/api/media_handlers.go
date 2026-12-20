@@ -56,13 +56,14 @@ type ImageVariantResponse struct {
 
 // ImageTagResponse represents an active tag attached to an image.
 type ImageTagResponse struct {
-	TagID      int64     `json:"tag_id" doc:"Canonical tag ID"`
-	Name       string    `json:"name" doc:"Canonical tag name"`
-	Category   string    `json:"category" doc:"Tag category"`
-	Source     string    `json:"source" doc:"Assignment source (auto or manual_added)"`
-	Confidence *float32  `json:"confidence,omitempty" doc:"Model confidence score when auto-tagged"`
-	CreatedAt  time.Time `json:"created_at" doc:"Tag assignment creation timestamp"`
-	UpdatedAt  time.Time `json:"updated_at" doc:"Tag assignment update timestamp"`
+	TagID        int64             `json:"tag_id" doc:"Canonical tag ID"`
+	Name         string            `json:"name" doc:"Canonical tag name"`
+	Category     string            `json:"category" doc:"Tag category"`
+	Source       string            `json:"source" doc:"Assignment source (auto or manual_added)"`
+	Confidence   *float32          `json:"confidence,omitempty" doc:"Model confidence score when auto-tagged"`
+	Translations map[string]string `json:"translations,omitempty" doc:"Display translations keyed by language code"`
+	CreatedAt    time.Time         `json:"created_at" doc:"Tag assignment creation timestamp"`
+	UpdatedAt    time.Time         `json:"updated_at" doc:"Tag assignment update timestamp"`
 }
 
 // ImageDetailResponse represents full metadata, variants, and tags for a single artwork.
@@ -169,13 +170,14 @@ func toImageTagResponses(tags []media.ImageTag) []ImageTagResponse {
 	out := make([]ImageTagResponse, 0, len(tags))
 	for _, t := range tags {
 		out = append(out, ImageTagResponse{
-			TagID:      t.TagID,
-			Name:       t.Name,
-			Category:   t.Category,
-			Source:     t.Source,
-			Confidence: t.Confidence,
-			CreatedAt:  t.CreatedAt,
-			UpdatedAt:  t.UpdatedAt,
+			TagID:        t.TagID,
+			Name:         t.Name,
+			Category:     t.Category,
+			Source:       t.Source,
+			Confidence:   t.Confidence,
+			Translations: t.Translations,
+			CreatedAt:    t.CreatedAt,
+			UpdatedAt:    t.UpdatedAt,
 		})
 	}
 	return out

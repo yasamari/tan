@@ -31,6 +31,8 @@ func (m *AdminService) RunTask(ctx context.Context, taskID, scope string) (bool,
 		return !res.UniqueSkippedAsDuplicate, nil
 	case TaskVectorIndex:
 		return m.runVectorIndexTask(ctx, scope)
+	case TaskTagIndexSync:
+		return m.runTagIndexSyncTask(ctx, scope)
 	default:
 		return false, ErrUnknownTask
 	}
@@ -41,6 +43,15 @@ func (m *AdminService) runVectorIndexTask(ctx context.Context, scope string) (bo
 	res, err := m.client.Insert(ctx, MaintainVectorIndexArgs{Force: force}, nil)
 	if err != nil {
 		return false, fmt.Errorf("enqueue vector index maintenance job: %w", err)
+	}
+	return !res.UniqueSkippedAsDuplicate, nil
+}
+
+func (m *AdminService) runTagIndexSyncTask(ctx context.Context, scope string) (bool, error) {
+	force := scope == RunScopeAll
+	res, err := m.client.Insert(ctx, SyncTagIndexArgs{Force: force}, nil)
+	if err != nil {
+		return false, fmt.Errorf("enqueue tag index sync job: %w", err)
 	}
 	return !res.UniqueSkippedAsDuplicate, nil
 }

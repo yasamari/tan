@@ -50,6 +50,7 @@
           package = pkgs.postgresql;
           extensions = ps: [
             ps.pgvector
+            ps.pgroonga
             self'.packages.vchord
           ];
           settings = {

@@ -46,13 +46,14 @@ type ImageVariant struct {
 
 // ImageTag is the media-domain view of an active tag attached to an image.
 type ImageTag struct {
-	TagID      int64
-	Name       string
-	Category   string
-	Source     string
-	Confidence *float32
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	TagID        int64
+	Name         string
+	Category     string
+	Source       string
+	Confidence   *float32
+	Translations map[string]string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // ImageSummary is a lightweight media-domain view for library and similarity grids.
@@ -119,6 +120,7 @@ type TagWithStats struct {
 	Name           string
 	Category       string
 	ImageCount     int64
+	Translations   map[string]string
 	SampleImageIDs []uuid.UUID
 	SampleImages   []TagSampleImage
 	CreatedAt      time.Time
@@ -197,13 +199,14 @@ func toImageTags(tags []db.ImageTagWithDetails) []ImageTag {
 	out := make([]ImageTag, 0, len(tags))
 	for _, t := range tags {
 		out = append(out, ImageTag{
-			TagID:      t.TagID,
-			Name:       t.Name,
-			Category:   t.Category,
-			Source:     t.Source,
-			Confidence: t.Confidence,
-			CreatedAt:  t.CreatedAt,
-			UpdatedAt:  t.UpdatedAt,
+			TagID:        t.TagID,
+			Name:         t.Name,
+			Category:     t.Category,
+			Source:       t.Source,
+			Confidence:   t.Confidence,
+			Translations: t.Translations,
+			CreatedAt:    t.CreatedAt,
+			UpdatedAt:    t.UpdatedAt,
 		})
 	}
 	return out

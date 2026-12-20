@@ -37,6 +37,7 @@ func NewJobRuntime(
 	variantWorker *GenerateImageVariantsWorker,
 	tagWorker *TagImageWorker,
 	vectorIndexWorker *MaintainVectorIndexWorker,
+	tagIndexSyncWorker *SyncTagIndexWorker,
 	bulkEnqueueWorker *BulkEnqueueTaskWorker,
 	logger *slog.Logger,
 ) (*JobRuntime, error) {
@@ -73,12 +74,19 @@ func NewJobRuntime(
 		}
 		river.AddWorker(workers, vectorIndexWorker)
 	}
+	if cfg.EnableTagIndexSyncWorker {
+		if tagIndexSyncWorker == nil {
+			return nil, errors.New("tag index sync worker must not be nil when enabled")
+		}
+		river.AddWorker(workers, tagIndexSyncWorker)
+	}
 	if bulkEnqueueWorker != nil && (cfg.EnableImageVariantWorker || cfg.EnableTaggerWorker) {
 		river.AddWorker(workers, bulkEnqueueWorker)
 	}
 	riverCfg.Workers = workers
 
 	queues := make(map[string]river.QueueConfig)
+	var periodicJobs []*river.PeriodicJob
 	if cfg.EnableImageVariantWorker {
 		queues[QueueImageVariants] = river.QueueConfig{MaxWorkers: cfg.ImageVariantConcurrency}
 	}
@@ -87,18 +95,32 @@ func NewJobRuntime(
 	}
 	if cfg.EnableVectorIndexWorker {
 		queues[QueueVectorIndex] = river.QueueConfig{MaxWorkers: 1}
-		riverCfg.PeriodicJobs = []*river.PeriodicJob{
-			river.NewPeriodicJob(
-				river.PeriodicInterval(cfg.VectorIndexMaintenanceInterval),
-				func() (river.JobArgs, *river.InsertOpts) {
-					return MaintainVectorIndexArgs{Force: false}, nil
-				},
-				&river.PeriodicJobOpts{
-					ID:         KindMaintainVectorIndex,
-					RunOnStart: false,
-				},
-			),
-		}
+		periodicJobs = append(periodicJobs, river.NewPeriodicJob(
+			river.PeriodicInterval(cfg.VectorIndexMaintenanceInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return MaintainVectorIndexArgs{Force: false}, nil
+			},
+			&river.PeriodicJobOpts{
+				ID:         KindMaintainVectorIndex,
+				RunOnStart: false,
+			},
+		))
+	}
+	if cfg.EnableTagIndexSyncWorker {
+		queues[QueueTagIndex] = river.QueueConfig{MaxWorkers: 1}
+		periodicJobs = append(periodicJobs, river.NewPeriodicJob(
+			river.PeriodicInterval(cfg.TagIndexSyncInterval),
+			func() (river.JobArgs, *river.InsertOpts) {
+				return SyncTagIndexArgs{Force: false}, nil
+			},
+			&river.PeriodicJobOpts{
+				ID:         KindSyncTagIndex,
+				RunOnStart: false,
+			},
+		))
+	}
+	if len(periodicJobs) > 0 {
+		riverCfg.PeriodicJobs = periodicJobs
 	}
 	riverCfg.Queues = queues
 
@@ -137,6 +159,8 @@ func (r *JobRuntime) Start(ctx context.Context) error {
 		"tagger_concurrency", r.cfg.TaggerConcurrency,
 		"vector_index", r.cfg.EnableVectorIndexWorker,
 		"vector_index_interval", r.cfg.VectorIndexMaintenanceInterval.String(),
+		"tag_index_sync", r.cfg.EnableTagIndexSyncWorker,
+		"tag_index_sync_interval", r.cfg.TagIndexSyncInterval.String(),
 	)
 	return nil
 }

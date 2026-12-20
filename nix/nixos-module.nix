@@ -278,6 +278,7 @@ in
       enable = true;
       extensions = ps: [
         ps.pgvector
+        ps.pgroonga
         (defaultPackages.vchord.override { postgresql = config.services.postgresql.package; })
       ];
       settings.shared_preload_libraries = [ "vchord" ];
@@ -303,7 +304,7 @@ in
         ExecStart =
           let
             pg = config.services.postgresql.package;
-            sql = "CREATE EXTENSION IF NOT EXISTS vchord CASCADE;";
+            sql = "CREATE EXTENSION IF NOT EXISTS vchord CASCADE; CREATE EXTENSION IF NOT EXISTS pgroonga;";
           in
           "${pg}/bin/psql -v ON_ERROR_STOP=1 -d ${lib.escapeShellArg cfg.database.name} -c ${lib.escapeShellArg sql}";
       };

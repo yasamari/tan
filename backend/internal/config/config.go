@@ -82,11 +82,15 @@ type WorkerConfig struct {
 	TaggerConcurrency              int           `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
 	EnableVectorIndexWorker        bool          `envconfig:"TAN_ENABLE_VECTOR_INDEX_WORKER" default:"true"`
 	VectorIndexMaintenanceInterval time.Duration `envconfig:"TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL" default:"6h"`
+	EnableTagIndexSyncWorker       bool          `envconfig:"TAN_ENABLE_TAG_INDEX_SYNC_WORKER" default:"true"`
+	TagIndexSyncInterval           time.Duration `envconfig:"TAN_TAG_INDEX_SYNC_INTERVAL" default:"24h"`
+	TagIndexBundleURL              string        `envconfig:"TAN_TAG_INDEX_BUNDLE_URL" default:"https://di.jannchie.com/index_bundle.bin"`
+	TagIndexJaSupplementURL        string        `envconfig:"TAN_TAG_INDEX_JA_SUPPLEMENT_URL" default:"https://raw.githubusercontent.com/Jannchie/pictoria/main/server/data/tag.ja.json"`
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
 func (c WorkerConfig) HasWorkers() bool {
-	return c.EnableImageVariantWorker || c.EnableTaggerWorker || c.EnableVectorIndexWorker
+	return c.EnableImageVariantWorker || c.EnableTaggerWorker || c.EnableVectorIndexWorker || c.EnableTagIndexSyncWorker
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
@@ -150,6 +154,8 @@ func (c *Config) normalize() {
 	c.ONNX.ONNXRuntimeLibPath = strings.TrimSpace(c.ONNX.ONNXRuntimeLibPath)
 	c.ONNX.ExecutionProvider = strings.ToLower(strings.TrimSpace(c.ONNX.ExecutionProvider))
 	c.ONNX.OpenVINODeviceType = strings.TrimSpace(c.ONNX.OpenVINODeviceType)
+	c.Worker.TagIndexBundleURL = strings.TrimSpace(c.Worker.TagIndexBundleURL)
+	c.Worker.TagIndexJaSupplementURL = strings.TrimSpace(c.Worker.TagIndexJaSupplementURL)
 }
 
 func normalizeStringList(values []string) []string {
@@ -223,6 +229,9 @@ func (c Config) Validate() error {
 	}
 	if c.Worker.EnableVectorIndexWorker && c.Worker.VectorIndexMaintenanceInterval <= 0 {
 		return errors.New("TAN_VECTOR_INDEX_MAINTENANCE_INTERVAL must be positive")
+	}
+	if c.Worker.EnableTagIndexSyncWorker && c.Worker.TagIndexSyncInterval <= 0 {
+		return errors.New("TAN_TAG_INDEX_SYNC_INTERVAL must be positive")
 	}
 	if c.NeedsDB() {
 		if err := validatePort(c.DB.Port); err != nil {

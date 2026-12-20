@@ -5,6 +5,7 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
+import type { ImageTagResponseTranslations } from './imageTagResponseTranslations.ts';
 
 export interface ImageTagResponse {
   /** Tag category */
@@ -19,6 +20,8 @@ export interface ImageTagResponse {
   source: string;
   /** Canonical tag ID */
   tag_id: number;
+  /** Display translations keyed by language code */
+  translations?: ImageTagResponseTranslations;
   /** Tag assignment update timestamp */
   updated_at: string;
 }

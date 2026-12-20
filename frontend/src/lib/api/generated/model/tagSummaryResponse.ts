@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { TagSampleImageResponse } from './tagSampleImageResponse.ts';
+import type { TagSummaryResponseTranslations } from './tagSummaryResponseTranslations.ts';
 
 export interface TagSummaryResponse {
   /** Tag category */
@@ -22,6 +23,8 @@ export interface TagSummaryResponse {
   sample_image_ids: string[];
   /** Up to 4 sample images with optional ThumbHash placeholders */
   sample_images: TagSampleImageResponse[];
+  /** Display translations keyed by language code */
+  translations?: TagSummaryResponseTranslations;
   /** Last updated timestamp */
   updated_at: string;
 }

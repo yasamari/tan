@@ -152,6 +152,7 @@ type TagWithStats struct {
 	Name           string    `bun:"name"`
 	Category       string    `bun:"category"`
 	ImageCount     int64     `bun:"image_count"`
+	Translations   map[string]string
 	SampleImageIDs []uuid.UUID
 	SampleImages   []TagSampleImage
 	CreatedAt      time.Time `bun:"created_at"`
@@ -385,9 +386,20 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 				JOIN tags t ON t.id = it.tag_id
 				WHERE it.image_id = i.id
 					AND it.source <> ?
-					AND t.name ILIKE ? ESCAPE '\'
+					AND (
+						t.name &@ ?
+						OR t.name ILIKE ? ESCAPE '\'
+						OR EXISTS (
+							SELECT 1 FROM tag_translations tt
+							WHERE tt.tag_name = LOWER(t.name) AND tt.label &@ ?
+						)
+						OR EXISTS (
+							SELECT 1 FROM tag_search_aliases tsa
+							WHERE tsa.tag_name = LOWER(t.name) AND tsa.terms &@ ?
+						)
+					)
 			)
-		)`, filePattern, TagSourceManualRemoved, tagPattern)
+		)`, filePattern, TagSourceManualRemoved, trimmed, tagPattern, trimmed, trimmed)
 	}
 
 	switch tagged {

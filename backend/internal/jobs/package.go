@@ -17,6 +17,7 @@ var Package = do.Package(
 	do.Lazy(provideGenerateImageVariantsWorker),
 	do.Lazy(provideTagImageWorker),
 	do.Lazy(provideMaintainVectorIndexWorker),
+	do.Lazy(provideSyncTagIndexWorker),
 	do.Lazy(provideBulkEnqueueTaskWorker),
 	do.Lazy(provideJobEnqueuer),
 	do.Lazy(provideJobRuntime),
@@ -48,6 +49,13 @@ func provideMaintainVectorIndexWorker(i do.Injector) (*MaintainVectorIndexWorker
 	return NewMaintainVectorIndexWorker(vectorIndexRepo, logger), nil
 }
 
+func provideSyncTagIndexWorker(i do.Injector) (*SyncTagIndexWorker, error) {
+	cfg := do.MustInvoke[config.Config](i)
+	tagIndexRepo := do.MustInvoke[db.TagIndexRepository](i)
+	logger := do.MustInvoke[*slog.Logger](i)
+	return NewSyncTagIndexWorker(tagIndexRepo, nil, cfg.Worker.TagIndexBundleURL, cfg.Worker.TagIndexJaSupplementURL, logger), nil
+}
+
 func provideBulkEnqueueTaskWorker(i do.Injector) (*BulkEnqueueTaskWorker, error) {
 	repo := do.MustInvoke[db.ImageRepository](i)
 	tagRepo := do.MustInvoke[db.TagRepository](i)
@@ -68,11 +76,12 @@ func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 	logger := do.MustInvoke[*slog.Logger](i)
 
 	var (
-		variantWorker     *GenerateImageVariantsWorker
-		tagWorker         *TagImageWorker
-		vectorIndexWorker *MaintainVectorIndexWorker
-		bulkEnqueueWorker *BulkEnqueueTaskWorker
-		err               error
+		variantWorker      *GenerateImageVariantsWorker
+		tagWorker          *TagImageWorker
+		vectorIndexWorker  *MaintainVectorIndexWorker
+		tagIndexSyncWorker *SyncTagIndexWorker
+		bulkEnqueueWorker  *BulkEnqueueTaskWorker
+		err                error
 	)
 	if cfg.Worker.EnableImageVariantWorker {
 		variantWorker, err = do.Invoke[*GenerateImageVariantsWorker](i)
@@ -92,6 +101,12 @@ func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 			return nil, err
 		}
 	}
+	if cfg.Worker.EnableTagIndexSyncWorker {
+		tagIndexSyncWorker, err = do.Invoke[*SyncTagIndexWorker](i)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if cfg.Worker.EnableImageVariantWorker || cfg.Worker.EnableTaggerWorker {
 		bulkEnqueueWorker, err = do.Invoke[*BulkEnqueueTaskWorker](i)
 		if err != nil {
@@ -105,6 +120,7 @@ func provideJobRuntime(i do.Injector) (*JobRuntime, error) {
 		variantWorker,
 		tagWorker,
 		vectorIndexWorker,
+		tagIndexSyncWorker,
 		bulkEnqueueWorker,
 		logger,
 	)
@@ -115,6 +131,7 @@ func provideAdminService(i do.Injector) (*AdminService, error) {
 	handle := do.MustInvoke[*db.Handle](i)
 	repo := do.MustInvoke[db.ImageRepository](i)
 	vectorIndexRepo := do.MustInvoke[db.VectorIndexRepository](i)
+	tagIndexRepo := do.MustInvoke[db.TagIndexRepository](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewAdminService(enqueuer, handle, repo, vectorIndexRepo, logger), nil
+	return NewAdminService(enqueuer, handle, repo, vectorIndexRepo, tagIndexRepo, logger), nil
 }

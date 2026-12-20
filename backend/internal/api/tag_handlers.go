@@ -32,6 +32,7 @@ type TagSummaryResponse struct {
 	Name           string                   `json:"name" doc:"Canonical tag name"`
 	Category       string                   `json:"category" doc:"Tag category"`
 	ImageCount     int64                    `json:"image_count" doc:"Active image count"`
+	Translations   map[string]string        `json:"translations,omitempty" doc:"Display translations keyed by language code"`
 	SampleImageIDs []string                 `json:"sample_image_ids" nullable:"false" doc:"Up to 4 sample image IDs"`
 	SampleImages   []TagSampleImageResponse `json:"sample_images" nullable:"false" doc:"Up to 4 sample images with optional ThumbHash placeholders"`
 	CreatedAt      time.Time                `json:"created_at" doc:"Creation timestamp"`
@@ -109,6 +110,7 @@ func registerTagRoutes(group *huma.Group, tagSvc TagService, logger *slog.Logger
 				Name:           item.Name,
 				Category:       item.Category,
 				ImageCount:     item.ImageCount,
+				Translations:   item.Translations,
 				SampleImageIDs: samples,
 				SampleImages:   sampleImages,
 				CreatedAt:      item.CreatedAt,

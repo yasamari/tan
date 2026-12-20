@@ -22,8 +22,8 @@
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
-		formatTagDisplay,
 		getTagCategoryMeta,
+		getTagDisplay,
 		normalizeTagInput,
 		rememberTagCategories,
 		TAG_CATEGORY_META,
@@ -104,14 +104,21 @@
 				limit: 10,
 			});
 			if (seq !== suggestionSeq) return;
+			rememberTagCategories(res.items);
 			const attached = new Set(tags.map((t) => t.name.toLowerCase()));
 			suggestions = res.items
 				.filter((item) => !attached.has(item.name.toLowerCase()))
-				.map((item) => ({
-					label: formatTagDisplay(item.name),
-					value: item.name,
-					supportingText: `${getTagCategoryMeta(item.category).label} ・ ${item.image_count} 件`,
-				}));
+				.map((item) => {
+					const d = getTagDisplay(item.name, item.translations);
+					const catLabel = getTagCategoryMeta(item.category).label;
+					return {
+						label: d.label,
+						value: item.name,
+						supportingText: d.hasTranslation
+							? `${d.original} ・ ${catLabel} ・ ${item.image_count} 件`
+							: `${catLabel} ・ ${item.image_count} 件`,
+					};
+				});
 		} catch {
 			if (seq === suggestionSeq) {
 				suggestions = [];
@@ -136,7 +143,7 @@
 			newTagName = '';
 			newTagCategory = '';
 			autocompleteOpen = false;
-			toast.show(`タグ「${formatTagDisplay(normalized)}」を追加しました`);
+			toast.show(`タグ「${getTagDisplay(normalized).label}」を追加しました`);
 		} catch (err: unknown) {
 			if (err instanceof ApiError && err.status === 401) {
 				auth.clearSession();
@@ -157,7 +164,7 @@
 		try {
 			const res = await removeImageTag(imageId, tag.tag_id);
 			onTagsUpdated(res.tags);
-			toast.show(`タグ「${formatTagDisplay(tag.name)}」を削除しました`);
+			toast.show(`タグ「${getTagDisplay(tag.name, tag.translations).label}」を削除しました`);
 		} catch (err: unknown) {
 			if (err instanceof ApiError && err.status === 401) {
 				auth.clearSession();
@@ -259,12 +266,14 @@
 						{#if editMode}
 							<ChipSet>
 								{#each group.items as tag (tag.tag_id)}
+									{@const display = getTagDisplay(tag.name, tag.translations)}
 									<InputChip
 										class={['edit-tag-chip', group.meta.toneClass]}
 										selected
 										disabled={removingTagId === tag.tag_id}
-										label={formatTagDisplay(tag.name)}
-										removeAriaLabel={`${formatTagDisplay(tag.name)} を削除`}
+										label={display.label}
+										title={display.hasTranslation ? tag.name : undefined}
+										removeAriaLabel={`${display.label} を削除`}
 										onremove={() => void handleRemoveTag(tag)}
 									>
 										{#snippet icon()}
@@ -276,15 +285,20 @@
 						{:else}
 							<div class="tag-pill-list">
 								{#each group.items as tag (tag.tag_id)}
+									{@const display = getTagDisplay(tag.name, tag.translations)}
+									{@const sourceLabel =
+										tag.source === 'auto' && tag.confidence != null
+											? `自動付与 (${Math.round(tag.confidence * 100)}%)`
+											: '手動追加'}
 									<a
 										href={buildLibrarySearchUrl({ tags: [tag.name] })}
 										class={['tag-pill', group.meta.toneClass]}
-										title={tag.source === 'auto' && tag.confidence != null
-											? `自動付与 (${Math.round(tag.confidence * 100)}%)`
-											: '手動追加'}
+										title={display.hasTranslation
+											? `${tag.name} · ${sourceLabel}`
+											: sourceLabel}
 									>
 										<span class="tag-pill-name">
-											{formatTagDisplay(tag.name)}
+											{display.label}
 										</span>
 										{#if tag.source === 'auto' && tag.confidence != null}
 											<span class="tag-confidence">

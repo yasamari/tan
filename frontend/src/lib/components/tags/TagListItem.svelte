@@ -6,8 +6,8 @@
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
 		buildLibrarySearchUrl,
-		formatTagDisplay,
 		getTagCategoryMeta,
+		getTagDisplay,
 	} from '#lib/tags/tag-meta.ts';
 
 	let {
@@ -36,7 +36,8 @@
 	let src = $derived(sample ? imageFileUrl(sample.id, 'thumbnail') : '');
 	let placeholderUrl = $derived(thumbHashToDataUrl(sample?.thumbhash));
 	let searchHref = $derived(buildLibrarySearchUrl({ tags: [tag.name] }));
-	let displayName = $derived(formatTagDisplay(tag.name));
+	let display = $derived(getTagDisplay(tag.name, tag.translations));
+	let displayName = $derived(display.label);
 </script>
 
 <li class={['tag-item', selected && 'tag-item-selected']} {style}>
@@ -74,7 +75,11 @@
 		<span class="tag-item-text">
 			<span class="tag-item-name" title={tag.name}>{displayName}</span>
 			<span class="tag-item-meta">
-				{meta.label} · {tag.image_count.toLocaleString()} 件
+				{#if display.hasTranslation}
+					{display.original} · {meta.label} · {tag.image_count.toLocaleString()} 件
+				{:else}
+					{meta.label} · {tag.image_count.toLocaleString()} 件
+				{/if}
 			</span>
 		</span>
 	</a>

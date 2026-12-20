@@ -30,11 +30,19 @@ type AdminVectorIndexStatusResponse struct {
 	NeedsRebuild    bool      `json:"needs_rebuild" doc:"Whether optimization is recommended"`
 }
 
+type AdminTagIndexStatusResponse struct {
+	BundleVersion int       `json:"bundle_version" doc:"Imported DBIX bundle format version"`
+	BuiltDate     int       `json:"built_date" doc:"Upstream bundle build date (YYYYMMDD)"`
+	TagCount      int       `json:"tag_count" doc:"Number of tags in the imported bundle"`
+	SyncedAt      time.Time `json:"synced_at" doc:"Timestamp when the bundle was last imported"`
+}
+
 type AdminJobsOverviewOutput struct {
 	Body struct {
 		Tasks       []AdminJobTaskResponse          `json:"tasks"`
 		FailedJobs  []AdminFailedJobResponse        `json:"failed_jobs"`
 		VectorIndex *AdminVectorIndexStatusResponse `json:"vector_index,omitempty" doc:"Current search index status"`
+		TagIndex    *AdminTagIndexStatusResponse    `json:"tag_index,omitempty" doc:"Current tag translation index sync status"`
 	}
 }
 

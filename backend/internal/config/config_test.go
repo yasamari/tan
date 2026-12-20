@@ -174,6 +174,7 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
 		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
+		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -192,6 +193,7 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
 		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
+		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -260,6 +262,7 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
 		t.Setenv("TAN_ENABLE_VECTOR_INDEX_WORKER", "false")
+		t.Setenv("TAN_ENABLE_TAG_INDEX_SYNC_WORKER", "false")
 
 		_, err := Load()
 		require.Error(t, err)

@@ -70,6 +70,15 @@ func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 					targetKinds[row.ID] = FailedJobTargetKindIndexCheck
 				}
 			}
+		case KindSyncTagIndex:
+			var args SyncTagIndexArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil {
+				if args.Force {
+					targetKinds[row.ID] = FailedJobTargetKindTagIndexForce
+				} else {
+					targetKinds[row.ID] = FailedJobTargetKindTagIndexCheck
+				}
+			}
 		}
 	}
 
@@ -125,10 +134,19 @@ func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 		}
 	}
 
+	var tagIndexState *db.TagIndexSyncState
+	if m.tagIndexRepo != nil {
+		tagIndexState, err = m.tagIndexRepo.GetLatestSyncState(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("load tag index sync state: %w", err)
+		}
+	}
+
 	return &Overview{
 		Tasks:       tasks,
 		FailedJobs:  failedJobs,
 		VectorIndex: vectorIndexStatus,
+		TagIndex:    tagIndexState,
 	}, nil
 }
 
