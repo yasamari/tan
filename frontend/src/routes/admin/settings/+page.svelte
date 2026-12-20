@@ -3,6 +3,7 @@
 		Button,
 		Card,
 		Dialog,
+		IconButton,
 		LoadingIndicator,
 		SegmentedButton,
 		Slider,
@@ -370,20 +371,27 @@
 									}}
 								/>
 							</div>
-							{#if isDefaultVal}
-								<span class="threshold-value is-default">
-									既定 ({DEFAULT_DISPLAY_THRESHOLD.toFixed(2)})
-								</span>
-							{:else}
-								<button
-									type="button"
-									class="threshold-value is-custom"
-									title="クリックして既定値に戻す"
-									onclick={() => resetThresholdToDefault(cat.key)}
-								>
-									{rawVal.toFixed(2)}
-								</button>
-							{/if}
+							<div class="threshold-actions">
+								{#if isDefaultVal}
+									<span class="threshold-value is-default">
+										既定 ({DEFAULT_DISPLAY_THRESHOLD.toFixed(2)})
+									</span>
+								{:else}
+									<IconButton
+										size="xs"
+										variant="text"
+										type="button"
+										aria-label="{cat.label}のしきい値を既定値に戻す"
+										title="既定値に戻す"
+										onclick={() => resetThresholdToDefault(cat.key)}
+									>
+										<Icon>restart_alt</Icon>
+									</IconButton>
+									<span class="threshold-value is-custom">
+										{rawVal.toFixed(2)}
+									</span>
+								{/if}
+							</div>
 						</div>
 					{/each}
 				</div>
@@ -690,10 +698,10 @@
 
 	.threshold-row {
 		display: grid;
-		grid-template-columns: 7.5rem minmax(0, 1fr) 5.75rem;
+		grid-template-columns: 7.5rem minmax(0, 1fr) 6.5rem;
 		align-items: center;
-		gap: 1rem;
-		padding: 0.5rem 0;
+		gap: 0.75rem;
+		padding: 0.4rem 0;
 	}
 
 	.threshold-row + .threshold-row {
@@ -710,8 +718,14 @@
 		min-width: 0;
 	}
 
+	.threshold-actions {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: 0.25rem;
+	}
+
 	.threshold-value {
-		justify-self: end;
 		font-size: 0.8125rem;
 		font-variant-numeric: tabular-nums;
 		white-space: nowrap;
@@ -721,20 +735,8 @@
 		color: var(--np-color-on-surface-variant);
 	}
 
-	button.threshold-value.is-custom {
-		border: 0;
-		padding: 0.15rem 0.35rem;
-		border-radius: 0.375rem;
-		background: transparent;
+	.threshold-value.is-custom {
 		color: var(--np-color-on-surface);
-		font: inherit;
-		font-size: 0.8125rem;
-		font-variant-numeric: tabular-nums;
-		cursor: pointer;
-	}
-
-	button.threshold-value.is-custom:hover {
-		background: var(--np-color-surface-container-highest);
 	}
 
 	.upload-selector {
