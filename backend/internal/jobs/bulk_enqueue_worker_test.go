@@ -228,7 +228,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 
 	imgRepo := db.NewImageRepository(handle.Bun)
 	tagRepo := db.NewTagRepository(handle.Bun)
-	vecRepo := db.NewVectorIndexRepository(handle.Pool)
+	vecRepo := db.NewVectorIndexRepository(handle.Bun)
 	store, err := storage.NewLocalStorage(t.TempDir())
 	require.NoError(t, err)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))

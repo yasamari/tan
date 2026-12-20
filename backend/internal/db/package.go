@@ -21,7 +21,7 @@ var Package = do.Package(
 	do.Lazy(provideVectorIndexRepository),
 	do.Bind[*BunVectorIndexRepository, VectorIndexRepository](),
 	do.Lazy(provideTagIndexRepository),
-	do.Bind[*PgxTagIndexRepository, TagIndexRepository](),
+	do.Bind[*BunTagIndexRepository, TagIndexRepository](),
 )
 
 func provideHandle(i do.Injector) (*Handle, error) {
@@ -48,10 +48,10 @@ func provideTagRepository(i do.Injector) (*BunTagRepository, error) {
 
 func provideVectorIndexRepository(i do.Injector) (*BunVectorIndexRepository, error) {
 	h := do.MustInvoke[*Handle](i)
-	return NewVectorIndexRepository(h.Pool), nil
+	return NewVectorIndexRepository(h.Bun), nil
 }
 
-func provideTagIndexRepository(i do.Injector) (*PgxTagIndexRepository, error) {
+func provideTagIndexRepository(i do.Injector) (*BunTagIndexRepository, error) {
 	h := do.MustInvoke[*Handle](i)
-	return NewTagIndexRepository(h.Pool), nil
+	return NewTagIndexRepository(h.Bun), nil
 }

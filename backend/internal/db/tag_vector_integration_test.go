@@ -35,7 +35,7 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 
 	imgRepo := NewImageRepository(handle.Bun)
 	tagRepo := NewTagRepository(handle.Bun)
-	vecRepo := NewVectorIndexRepository(handle.Pool)
+	vecRepo := NewVectorIndexRepository(handle.Bun)
 
 	img1ID, err := uuid.NewV7()
 	require.NoError(t, err)
