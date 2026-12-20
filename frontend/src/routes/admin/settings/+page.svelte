@@ -11,10 +11,10 @@
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { onMount } from 'svelte';
+	import { slide } from 'svelte/transition';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
 		getAdminSettings,
-		resetAdminTaggerSettings,
 		resetAdminUploadSettings,
 		updateAdminTaggerSettings,
 		updateAdminUploadSettings,
@@ -30,6 +30,9 @@
 	type ThresholdKey = keyof AdminTaggerThresholdsDTO;
 	type UploadPreset = '10' | '25' | '50' | '100' | 'custom';
 
+	const DEFAULT_MODEL_ID = 'yasamari/pixai-tagger-v1.0-onnx';
+	const DEFAULT_MODEL_REVISION = 'main';
+	const DEFAULT_MODEL_FILE = 'model.onnx';
 	const DEFAULT_DISPLAY_THRESHOLD = 0.2;
 	const UPLOAD_PRESET_MB = [10, 25, 50, 100] as const;
 	const BYTES_PER_MB = 1024 * 1024;
@@ -55,6 +58,10 @@
 	let loading = $state(true);
 	let loadError = $state('');
 
+	let modelOpen = $state(false);
+	let thresholdsOpen = $state(false);
+	let uploadOpen = $state(false);
+
 	let modelId = $state('');
 	let modelRevision = $state('');
 	let modelFile = $state('');
@@ -70,15 +77,17 @@
 	let selectedUploadPreset = $state<UploadPreset>('50');
 	let customUploadMB = $state('50');
 
-	let savingTagger = $state(false);
-	let resettingTagger = $state(false);
+	let savingModel = $state(false);
+	let savingThresholds = $state(false);
 	let savingUpload = $state(false);
 	let resettingUpload = $state(false);
 
-	let resetTaggerDialogOpen = $state(false);
+	let resetModelDialogOpen = $state(false);
+	let resetThresholdsDialogOpen = $state(false);
 	let resetUploadDialogOpen = $state(false);
 
-	let taggerError = $state('');
+	let modelError = $state('');
+	let thresholdsError = $state('');
 	let uploadError = $state('');
 
 	let effectiveUploadBytes = $derived.by(() => {
@@ -90,15 +99,39 @@
 		return Number(selectedUploadPreset) * BYTES_PER_MB;
 	});
 
-	let taggerDirty = $derived.by(() => {
+	let modelIsCustom = $derived.by(() => {
 		if (!data) return false;
-		if (
+		return (
+			data.tagger.model_id !== DEFAULT_MODEL_ID ||
+			data.tagger.model_revision !== DEFAULT_MODEL_REVISION ||
+			data.tagger.model_file !== DEFAULT_MODEL_FILE
+		);
+	});
+
+	let modelDirty = $derived.by(() => {
+		if (!data) return false;
+		return (
 			modelId.trim() !== data.tagger.model_id ||
-			(modelRevision.trim() || 'main') !== data.tagger.model_revision ||
-			(modelFile.trim() || 'model.onnx') !== data.tagger.model_file
-		) {
-			return true;
-		}
+			(modelRevision.trim() || DEFAULT_MODEL_REVISION) !==
+				data.tagger.model_revision ||
+			(modelFile.trim() || DEFAULT_MODEL_FILE) !== data.tagger.model_file
+		);
+	});
+
+	let customThresholdCount = $derived.by(() => {
+		return thresholdCategories.filter((cat) => thresholds[cat.key] !== null)
+			.length;
+	});
+
+	let savedCustomThresholdCount = $derived.by(() => {
+		if (!data) return 0;
+		return thresholdCategories.filter(
+			(cat) => data!.tagger.thresholds[cat.key] !== null,
+		).length;
+	});
+
+	let thresholdsDirty = $derived.by(() => {
+		if (!data) return false;
 		return thresholdCategories.some(
 			(cat) => thresholds[cat.key] !== data!.tagger.thresholds[cat.key],
 		);
@@ -108,6 +141,28 @@
 		if (!data) return false;
 		if (effectiveUploadBytes === null) return true;
 		return effectiveUploadBytes !== data.upload.max_upload_bytes;
+	});
+
+	let modelSummary = $derived.by(() => {
+		if (!data) return '';
+		const shortName =
+			data.tagger.model_id.split('/').pop() || data.tagger.model_id;
+		return `${shortName} · ${data.tagger.model_revision}`;
+	});
+
+	let thresholdsSummary = $derived.by(() => {
+		if (thresholdsOpen) {
+			return '上げるほど確実なタグのみ付与されます';
+		}
+		if (savedCustomThresholdCount === 0) {
+			return 'すべて既定値';
+		}
+		return `カスタム ${savedCustomThresholdCount} 件`;
+	});
+
+	let uploadSummary = $derived.by(() => {
+		if (!data) return '';
+		return `${formatMB(data.upload.max_upload_bytes)} MB`;
 	});
 
 	function formatMB(bytes: number): string {
@@ -185,48 +240,104 @@
 		};
 	}
 
-	async function saveTagger() {
-		if (savingTagger) return;
-		taggerError = '';
+	async function saveModel() {
+		if (savingModel || !data) return;
+		modelError = '';
 		const trimmedModelId = modelId.trim();
 		if (!trimmedModelId) {
-			taggerError = 'モデル ID は必須です';
+			modelError = 'モデル ID は必須です';
 			return;
 		}
 
-		savingTagger = true;
+		savingModel = true;
 		try {
 			const resp = await updateAdminTaggerSettings({
 				model_id: trimmedModelId,
 				model_revision: modelRevision.trim(),
 				model_file: modelFile.trim(),
-				thresholds,
+				thresholds: data.tagger.thresholds,
 			});
 			applyResponse(resp);
-			toast.show('自動タグ付け設定を保存しました');
+			toast.show('AIモデル設定を保存しました');
 		} catch (err: unknown) {
-			taggerError = handleApiError(err, '自動タグ付け設定の保存に失敗しました');
+			modelError = handleApiError(err, 'AIモデル設定の保存に失敗しました');
 		} finally {
-			savingTagger = false;
+			savingModel = false;
 		}
 	}
 
-	async function confirmResetTagger() {
-		if (resettingTagger) return;
-		resettingTagger = true;
-		taggerError = '';
+	async function confirmResetModel() {
+		if (savingModel || !data) return;
+		savingModel = true;
+		modelError = '';
 		try {
-			const resp = await resetAdminTaggerSettings();
+			const resp = await updateAdminTaggerSettings({
+				model_id: DEFAULT_MODEL_ID,
+				model_revision: DEFAULT_MODEL_REVISION,
+				model_file: DEFAULT_MODEL_FILE,
+				thresholds: data.tagger.thresholds,
+			});
 			applyResponse(resp);
-			resetTaggerDialogOpen = false;
-			toast.show('自動タグ付け設定をデフォルトに戻しました');
+			resetModelDialogOpen = false;
+			toast.show('AIモデル設定をデフォルトに戻しました');
 		} catch (err: unknown) {
-			taggerError = handleApiError(
+			modelError = handleApiError(err, 'AIモデル設定のリセットに失敗しました');
+		} finally {
+			savingModel = false;
+		}
+	}
+
+	async function saveThresholds() {
+		if (savingThresholds || !data) return;
+		thresholdsError = '';
+		savingThresholds = true;
+		try {
+			const resp = await updateAdminTaggerSettings({
+				model_id: data.tagger.model_id,
+				model_revision: data.tagger.model_revision,
+				model_file: data.tagger.model_file,
+				thresholds,
+			});
+			applyResponse(resp);
+			toast.show('検出のしきい値を保存しました');
+		} catch (err: unknown) {
+			thresholdsError = handleApiError(
 				err,
-				'自動タグ付け設定のリセットに失敗しました',
+				'検出のしきい値の保存に失敗しました',
 			);
 		} finally {
-			resettingTagger = false;
+			savingThresholds = false;
+		}
+	}
+
+	async function confirmResetThresholds() {
+		if (savingThresholds || !data) return;
+		savingThresholds = true;
+		thresholdsError = '';
+		try {
+			const resp = await updateAdminTaggerSettings({
+				model_id: data.tagger.model_id,
+				model_revision: data.tagger.model_revision,
+				model_file: data.tagger.model_file,
+				thresholds: {
+					general: null,
+					character: null,
+					copyright: null,
+					style: null,
+					meta: null,
+					rating: null,
+				},
+			});
+			applyResponse(resp);
+			resetThresholdsDialogOpen = false;
+			toast.show('検出のしきい値をすべて既定値に戻しました');
+		} catch (err: unknown) {
+			thresholdsError = handleApiError(
+				err,
+				'検出のしきい値のリセットに失敗しました',
+			);
+		} finally {
+			savingThresholds = false;
 		}
 	}
 
@@ -309,197 +420,321 @@
 			</Card>
 		{/if}
 
-		<section class="settings-card" aria-labelledby="tagger-heading">
-			<div class="card-header">
-				<div>
-					<h2 id="tagger-heading" class="card-title">自動タグ付け</h2>
-					<p class="card-subtitle">画像のタグ付けに使うAIモデルと精度</p>
-				</div>
-				<span class="source-badge" class:is-custom={!data.tagger.is_default}>
-					{data.tagger.is_default ? 'デフォルト' : 'カスタム'}
+		<!-- AIモデル -->
+		<section class="accordion-card" aria-labelledby="model-heading">
+			<button
+				type="button"
+				class="accordion-trigger"
+				aria-expanded={modelOpen}
+				aria-controls="model-panel"
+				onclick={() => {
+					modelOpen = !modelOpen;
+				}}
+			>
+				<span class="trigger-icon" aria-hidden="true">
+					<Icon>memory</Icon>
 				</span>
-			</div>
+				<span class="trigger-text">
+					<span id="model-heading" class="trigger-title">AIモデル</span>
+					<span class="trigger-subtitle">{modelSummary}</span>
+				</span>
+				{#if modelIsCustom}
+					<span class="source-badge is-custom">カスタム</span>
+				{/if}
+				<span class="trigger-chevron" class:is-open={modelOpen} aria-hidden="true">
+					<Icon>expand_more</Icon>
+				</span>
+			</button>
 
-			<div class="model-fields">
-				<TextField
-					label="モデル ID"
-					variant="filled"
-					bind:value={modelId}
-				/>
-				<div class="two-col">
-					<TextField
-						label="リビジョン"
-						variant="filled"
-						bind:value={modelRevision}
-					/>
-					<TextField
-						label="モデルファイル"
-						variant="filled"
-						bind:value={modelFile}
-					/>
-				</div>
-			</div>
-
-			<div class="threshold-section">
-				<div class="threshold-header">
-					<h3 class="subsection-title">検出のしきい値</h3>
-					<p class="subsection-desc">上げるほど確実なタグのみ付与されます</p>
-				</div>
-
-				<div class="threshold-list">
-					{#each thresholdCategories as cat (cat.key)}
-						{@const rawVal = thresholds[cat.key]}
-						{@const isDefaultVal = rawVal === null || rawVal === undefined}
-						<div class="threshold-row">
-							<span class="threshold-label">{cat.label}</span>
-							<div class="threshold-slider">
-								<Slider
-									size="s"
-									min={0.05}
-									max={0.95}
-									step={0.01}
-									value={isDefaultVal ? DEFAULT_DISPLAY_THRESHOLD : rawVal}
-									aria-label={cat.label}
-									format={(v) => v.toFixed(2)}
-									oninput={(e) => {
-										const next = Number(
-											(e.currentTarget as HTMLInputElement).value,
-										);
-										if (Number.isFinite(next)) {
-											setThreshold(cat.key, next);
-										}
-									}}
-								/>
-							</div>
-							<div class="threshold-actions">
-								{#if isDefaultVal}
-									<span class="threshold-value is-default">
-										既定 ({DEFAULT_DISPLAY_THRESHOLD.toFixed(2)})
-									</span>
-								{:else}
-									<IconButton
-										size="xs"
-										variant="text"
-										type="button"
-										aria-label="{cat.label}のしきい値を既定値に戻す"
-										title="既定値に戻す"
-										onclick={() => resetThresholdToDefault(cat.key)}
-									>
-										<Icon>restart_alt</Icon>
-									</IconButton>
-									<span class="threshold-value is-custom">
-										{rawVal.toFixed(2)}
-									</span>
-								{/if}
-							</div>
+			{#if modelOpen}
+				<div
+					id="model-panel"
+					class="accordion-panel"
+					transition:slide={{ duration: 220 }}
+				>
+					<div class="model-fields">
+						<TextField
+							label="モデル ID"
+							variant="filled"
+							bind:value={modelId}
+						/>
+						<div class="two-col">
+							<TextField
+								label="リビジョン"
+								variant="filled"
+								bind:value={modelRevision}
+							/>
+							<TextField
+								label="モデルファイル"
+								variant="filled"
+								bind:value={modelFile}
+							/>
 						</div>
-					{/each}
+					</div>
+
+					{#if modelError}
+						<p class="error-text" role="alert">{modelError}</p>
+					{/if}
+
+					<div class="action-row">
+						<Button
+							variant="text"
+							type="button"
+							disabled={savingModel || !modelIsCustom}
+							onclick={() => {
+								resetModelDialogOpen = true;
+							}}
+						>
+							デフォルトに戻す
+						</Button>
+						<Button
+							variant="filled"
+							type="button"
+							loading={savingModel}
+							disabled={!modelDirty}
+							onclick={saveModel}
+						>
+							保存
+						</Button>
+					</div>
 				</div>
-			</div>
-
-			{#if taggerError}
-				<p class="error-text" role="alert">{taggerError}</p>
 			{/if}
-
-			<div class="action-row">
-				<Button
-					variant="text"
-					type="button"
-					disabled={savingTagger || resettingTagger || data.tagger.is_default}
-					onclick={() => {
-						resetTaggerDialogOpen = true;
-					}}
-				>
-					デフォルトに戻す
-				</Button>
-				<Button
-					variant="filled"
-					type="button"
-					loading={savingTagger}
-					disabled={resettingTagger || !taggerDirty}
-					onclick={saveTagger}
-				>
-					保存
-				</Button>
-			</div>
 		</section>
 
-		<section class="settings-card" aria-labelledby="upload-heading">
-			<div class="card-header">
-				<div>
-					<h2 id="upload-heading" class="card-title">アップロード上限</h2>
-					<p class="card-subtitle">1ファイルあたりの最大サイズ</p>
+		<!-- 検出のしきい値 -->
+		<section class="accordion-card" aria-labelledby="thresholds-heading">
+			<button
+				type="button"
+				class="accordion-trigger"
+				aria-expanded={thresholdsOpen}
+				aria-controls="thresholds-panel"
+				onclick={() => {
+					thresholdsOpen = !thresholdsOpen;
+				}}
+			>
+				<span class="trigger-icon" aria-hidden="true">
+					<Icon>tune</Icon>
+				</span>
+				<span class="trigger-text">
+					<span id="thresholds-heading" class="trigger-title">検出のしきい値</span>
+					<span class="trigger-subtitle">{thresholdsSummary}</span>
+				</span>
+				{#if savedCustomThresholdCount > 0}
+					<span class="source-badge is-custom">カスタム</span>
+				{/if}
+				<span class="trigger-chevron" class:is-open={thresholdsOpen} aria-hidden="true">
+					<Icon>expand_more</Icon>
+				</span>
+			</button>
+
+			{#if thresholdsOpen}
+				<div
+					id="thresholds-panel"
+					class="accordion-panel"
+					transition:slide={{ duration: 220 }}
+				>
+					<div class="threshold-list">
+						{#each thresholdCategories as cat (cat.key)}
+							{@const rawVal = thresholds[cat.key]}
+							{@const isDefaultVal = rawVal === null || rawVal === undefined}
+							<div class="threshold-row">
+								<span class="threshold-label">{cat.label}</span>
+								<div class="threshold-slider">
+									<Slider
+										size="s"
+										min={0.05}
+										max={0.95}
+										step={0.01}
+										value={isDefaultVal ? DEFAULT_DISPLAY_THRESHOLD : rawVal}
+										aria-label={cat.label}
+										format={(v) => v.toFixed(2)}
+										oninput={(e) => {
+											const next = Number(
+												(e.currentTarget as HTMLInputElement).value,
+											);
+											if (Number.isFinite(next)) {
+												setThreshold(cat.key, next);
+											}
+										}}
+									/>
+								</div>
+								<div class="threshold-actions">
+									{#if isDefaultVal}
+										<span class="threshold-value is-default">
+											既定 ({DEFAULT_DISPLAY_THRESHOLD.toFixed(2)})
+										</span>
+									{:else}
+										<IconButton
+											size="xs"
+											variant="text"
+											type="button"
+											aria-label="{cat.label}のしきい値を既定値に戻す"
+											title="既定値に戻す"
+											onclick={() => resetThresholdToDefault(cat.key)}
+										>
+											<Icon>restart_alt</Icon>
+										</IconButton>
+										<span class="threshold-value is-custom">
+											{rawVal.toFixed(2)}
+										</span>
+									{/if}
+								</div>
+							</div>
+						{/each}
+					</div>
+
+					{#if thresholdsError}
+						<p class="error-text" role="alert">{thresholdsError}</p>
+					{/if}
+
+					<div class="action-row">
+						<Button
+							variant="text"
+							type="button"
+							disabled={savingThresholds ||
+								(savedCustomThresholdCount === 0 && customThresholdCount === 0)}
+							onclick={() => {
+								resetThresholdsDialogOpen = true;
+							}}
+						>
+							デフォルトに戻す
+						</Button>
+						<Button
+							variant="filled"
+							type="button"
+							loading={savingThresholds}
+							disabled={!thresholdsDirty}
+							onclick={saveThresholds}
+						>
+							保存
+						</Button>
+					</div>
 				</div>
+			{/if}
+		</section>
+
+		<!-- アップロード上限 -->
+		<section class="accordion-card" aria-labelledby="upload-heading">
+			<button
+				type="button"
+				class="accordion-trigger"
+				aria-expanded={uploadOpen}
+				aria-controls="upload-panel"
+				onclick={() => {
+					uploadOpen = !uploadOpen;
+				}}
+			>
+				<span class="trigger-icon" aria-hidden="true">
+					<Icon>upload</Icon>
+				</span>
+				<span class="trigger-text">
+					<span id="upload-heading" class="trigger-title">アップロード上限</span>
+					<span class="trigger-subtitle">{uploadSummary}</span>
+				</span>
 				{#if !data.upload.is_default}
 					<span class="source-badge is-custom">カスタム</span>
 				{/if}
-			</div>
+				<span class="trigger-chevron" class:is-open={uploadOpen} aria-hidden="true">
+					<Icon>expand_more</Icon>
+				</span>
+			</button>
 
-			<div class="upload-selector">
-				<SegmentedButton
-					name="max-upload-preset"
-					options={uploadPresetOptions}
-					bind:group={selectedUploadPreset}
-				/>
-			</div>
+			{#if uploadOpen}
+				<div
+					id="upload-panel"
+					class="accordion-panel"
+					transition:slide={{ duration: 220 }}
+				>
+					<div class="upload-selector-desktop">
+						<SegmentedButton
+							name="max-upload-preset"
+							options={uploadPresetOptions}
+							bind:group={selectedUploadPreset}
+						/>
+					</div>
 
-			{#if selectedUploadPreset === 'custom'}
-				<div class="custom-upload-field">
-					<TextField
-						label="最大サイズ (MB)"
-						variant="filled"
-						type="number"
-						step="1"
-						min="1"
-						bind:value={customUploadMB}
-						supportingText={effectiveUploadBytes
-							? `${effectiveUploadBytes.toLocaleString()} bytes`
-							: '1 以上の数値を入力してください'}
-					/>
+					<div
+						class="upload-selector-mobile"
+						role="radiogroup"
+						aria-label="アップロード上限"
+					>
+						{#each uploadPresetOptions as opt (opt.value)}
+							{@const isSelected = selectedUploadPreset === opt.value}
+							<Button
+								size="s"
+								shape="round"
+								variant={isSelected ? 'tonal' : 'outlined'}
+								role="radio"
+								aria-checked={isSelected}
+								type="button"
+								onclick={() => {
+									selectedUploadPreset = opt.value as UploadPreset;
+								}}
+							>
+								{opt.label}
+							</Button>
+						{/each}
+					</div>
+
+					{#if selectedUploadPreset === 'custom'}
+						<div class="custom-upload-field">
+							<TextField
+								label="最大サイズ (MB)"
+								variant="filled"
+								type="number"
+								step="1"
+								min="1"
+								bind:value={customUploadMB}
+								supportingText={effectiveUploadBytes
+									? `${effectiveUploadBytes.toLocaleString()} bytes`
+									: '1 以上の数値を入力してください'}
+							/>
+						</div>
+					{/if}
+
+					{#if uploadError}
+						<p class="error-text" role="alert">{uploadError}</p>
+					{/if}
+
+					<div class="action-row">
+						<Button
+							variant="text"
+							type="button"
+							disabled={savingUpload || resettingUpload || data.upload.is_default}
+							onclick={() => {
+								resetUploadDialogOpen = true;
+							}}
+						>
+							デフォルトに戻す
+						</Button>
+						<Button
+							variant="filled"
+							type="button"
+							loading={savingUpload}
+							disabled={resettingUpload || !uploadDirty}
+							onclick={saveUpload}
+						>
+							保存
+						</Button>
+					</div>
 				</div>
 			{/if}
-
-			{#if uploadError}
-				<p class="error-text" role="alert">{uploadError}</p>
-			{/if}
-
-			<div class="action-row">
-				<Button
-					variant="text"
-					type="button"
-					disabled={savingUpload || resettingUpload || data.upload.is_default}
-					onclick={() => {
-						resetUploadDialogOpen = true;
-					}}
-				>
-					デフォルトに戻す
-				</Button>
-				<Button
-					variant="filled"
-					type="button"
-					loading={savingUpload}
-					disabled={resettingUpload || !uploadDirty}
-					onclick={saveUpload}
-				>
-					保存
-				</Button>
-			</div>
 		</section>
 	{/if}
 </div>
 
 <Dialog
-	bind:open={resetTaggerDialogOpen}
-	headline="自動タグ付け設定をリセットしますか？"
-	supportingText="モデル選択としきい値のオーバーライドを削除し、全インスタンスをデフォルト設定へ戻します。"
+	bind:open={resetModelDialogOpen}
+	headline="AIモデル設定をリセットしますか？"
+	supportingText="モデル ID・リビジョン・モデルファイルをデフォルト値に戻します（しきい値は維持されます）。"
 >
 	{#snippet actions()}
 		<Button
 			variant="text"
 			type="button"
-			disabled={resettingTagger}
+			disabled={savingModel}
 			onclick={() => {
-				resetTaggerDialogOpen = false;
+				resetModelDialogOpen = false;
 			}}
 		>
 			キャンセル
@@ -507,8 +742,35 @@
 		<Button
 			variant="filled"
 			type="button"
-			loading={resettingTagger}
-			onclick={confirmResetTagger}
+			loading={savingModel}
+			onclick={confirmResetModel}
+		>
+			リセット
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	bind:open={resetThresholdsDialogOpen}
+	headline="検出のしきい値をリセットしますか？"
+	supportingText="全カテゴリのしきい値をモデル既定値に戻します（AIモデル設定は維持されます）。"
+>
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			disabled={savingThresholds}
+			onclick={() => {
+				resetThresholdsDialogOpen = false;
+			}}
+		>
+			キャンセル
+		</Button>
+		<Button
+			variant="filled"
+			type="button"
+			loading={savingThresholds}
+			onclick={confirmResetThresholds}
 		>
 			リセット
 		</Button>
@@ -547,7 +809,7 @@
 		max-width: 820px;
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
+		gap: 0.875rem;
 		padding: 0.5rem 0 2.5rem;
 	}
 
@@ -606,39 +868,87 @@
 		margin-top: 0.25rem;
 	}
 
-	.settings-card {
+	.accordion-card {
+		border-radius: 1.25rem;
+		background: var(--np-color-surface-container-low);
+		overflow: hidden;
+	}
+
+	.accordion-trigger {
+		width: 100%;
+		display: flex;
+		align-items: center;
+		gap: 1rem;
+		padding: 1.125rem 1.25rem;
+		border: 0;
+		background: transparent;
+		color: inherit;
+		text-align: left;
+		cursor: pointer;
+	}
+
+	.accordion-trigger:hover {
+		background: color-mix(in srgb, var(--np-color-on-surface) 4%, transparent);
+	}
+
+	.trigger-icon {
+		flex-shrink: 0;
+		width: 2.5rem;
+		height: 2.5rem;
+		border-radius: 9999px;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		background: var(--np-color-surface-container-highest);
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.trigger-text {
+		flex: 1;
+		min-width: 0;
 		display: flex;
 		flex-direction: column;
-		gap: 1.25rem;
-		padding: 1.5rem;
-		border-radius: 1.5rem;
-		background: var(--np-color-surface-container-low);
+		gap: 0.125rem;
 	}
 
-	.card-header {
-		display: flex;
-		align-items: flex-start;
-		justify-content: space-between;
-		gap: 1rem;
-	}
-
-	.card-title {
-		margin: 0;
-		font-size: 1.1875rem;
+	.trigger-title {
+		font-size: 1.0625rem;
 		font-weight: 600;
 		line-height: 1.35;
 		color: var(--np-color-on-surface);
 	}
 
-	.card-subtitle {
-		margin: 0.2rem 0 0;
-		font-size: 0.875rem;
+	.trigger-subtitle {
+		font-size: 0.8125rem;
 		color: var(--np-color-on-surface-variant);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.trigger-chevron {
+		flex-shrink: 0;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--np-color-on-surface-variant);
+		transition: transform 0.2s ease;
+	}
+
+	.trigger-chevron.is-open {
+		transform: rotate(180deg);
+	}
+
+	.accordion-panel {
+		display: flex;
+		flex-direction: column;
+		gap: 1.125rem;
+		padding: 0.25rem 1.25rem 1.25rem;
 	}
 
 	.source-badge {
 		flex-shrink: 0;
-		padding: 0.25rem 0.75rem;
+		padding: 0.2rem 0.65rem;
 		border-radius: 9999px;
 		font-size: 0.75rem;
 		font-weight: 500;
@@ -661,32 +971,6 @@
 		display: grid;
 		grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
 		gap: 0.875rem;
-	}
-
-	.threshold-section {
-		display: flex;
-		flex-direction: column;
-		gap: 0.75rem;
-		padding-top: 0.25rem;
-	}
-
-	.threshold-header {
-		display: flex;
-		flex-direction: column;
-		gap: 0.125rem;
-	}
-
-	.subsection-title {
-		margin: 0;
-		font-size: 0.9375rem;
-		font-weight: 600;
-		color: var(--np-color-on-surface);
-	}
-
-	.subsection-desc {
-		margin: 0;
-		font-size: 0.8125rem;
-		color: var(--np-color-on-surface-variant);
 	}
 
 	.threshold-list {
@@ -739,13 +1023,19 @@
 		color: var(--np-color-on-surface);
 	}
 
-	.upload-selector {
+	.upload-selector-desktop {
 		display: flex;
 		width: 100%;
 	}
 
-	.upload-selector :global(> *) {
+	.upload-selector-desktop :global(> *) {
 		width: 100%;
+	}
+
+	.upload-selector-mobile {
+		display: none;
+		flex-wrap: wrap;
+		gap: 0.5rem;
 	}
 
 	.custom-upload-field {
@@ -760,8 +1050,13 @@
 	}
 
 	@media (max-width: 599px) {
-		.settings-card {
-			padding: 1.125rem;
+		.accordion-trigger {
+			padding: 1rem;
+			gap: 0.75rem;
+		}
+
+		.accordion-panel {
+			padding: 0.25rem 1rem 1rem;
 		}
 
 		.threshold-row {
@@ -773,6 +1068,14 @@
 		.threshold-slider {
 			grid-column: 1 / -1;
 			order: 3;
+		}
+
+		.upload-selector-desktop {
+			display: none;
+		}
+
+		.upload-selector-mobile {
+			display: flex;
 		}
 	}
 </style>
