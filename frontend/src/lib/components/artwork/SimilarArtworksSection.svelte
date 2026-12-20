@@ -13,11 +13,13 @@
 		imageId,
 		detailHasEmbedding,
 		eager = false,
+		compact = false,
 		onLoaded,
 	}: {
 		imageId: string;
 		detailHasEmbedding: boolean;
 		eager?: boolean;
+		compact?: boolean;
 		onLoaded?: (imageId: string) => void;
 	} = $props();
 
@@ -29,6 +31,27 @@
 	let sectionElement = $state<HTMLElement | undefined>(undefined);
 	let shouldLoad = $state(false);
 	let trackedImageId = '';
+	let gridWidth = $state(0);
+
+	let minColumnWidth = $derived(compact ? 150 : 185);
+	let columnGap = $derived(compact ? 12 : 14);
+	let columnCount = $derived.by(() => {
+		if (gridWidth <= 0) return compact ? 2 : 4;
+		return Math.max(
+			1,
+			Math.floor((gridWidth + columnGap) / (minColumnWidth + columnGap)),
+		);
+	});
+	let columns = $derived.by(() => {
+		const cols: SimilarImageResponse[][] = Array.from(
+			{ length: columnCount },
+			() => [],
+		);
+		items.forEach((item, index) => {
+			cols[index % columnCount]?.push(item);
+		});
+		return cols;
+	});
 
 	$effect(() => {
 		const id = imageId;
@@ -141,14 +164,22 @@
 				</div>
 			</Card>
 		{:else}
-			<div class="similar-masonry">
-				{#each items as item (item.id)}
-					<div class="similar-item">
-						<ImageCard
-							{item}
-							similarity={item.similarity}
-							navContext={similarNavContext}
-						/>
+			<div
+				bind:clientWidth={gridWidth}
+				class="similar-masonry"
+				style={`gap: ${columnGap}px;`}
+			>
+				{#each columns as column, colIndex (colIndex)}
+					<div class="similar-column" style={`gap: ${columnGap}px;`}>
+						{#each column as item (item.id)}
+							<div class="similar-item">
+								<ImageCard
+									{item}
+									similarity={item.similarity}
+									navContext={similarNavContext}
+								/>
+							</div>
+						{/each}
 					</div>
 				{/each}
 			</div>
@@ -209,12 +240,20 @@
 	}
 
 	.similar-masonry {
-		columns: 185px;
-		column-gap: 0.875rem;
+		display: flex;
+		align-items: flex-start;
+		width: 100%;
+		min-width: 0;
+	}
+
+	.similar-column {
+		flex: 1 1 0;
+		display: flex;
+		flex-direction: column;
+		min-width: 0;
 	}
 
 	.similar-item {
-		break-inside: avoid;
-		margin-bottom: 0.875rem;
+		min-width: 0;
 	}
 </style>

@@ -594,6 +594,7 @@
 					imageId={detail.id}
 					detailHasEmbedding={detail.has_embedding}
 					eager={pendingScrollRestore?.imageId === detail.id}
+					compact
 					onLoaded={(loadedId) => {
 						similarLoadedId = loadedId;
 					}}
@@ -678,11 +679,6 @@
 
 	.sheet-similar-section {
 		padding: 0.75rem 1rem 0.5rem;
-	}
-
-	.sheet-similar-section :global(.similar-masonry) {
-		columns: 150px;
-		column-gap: 0.75rem;
 	}
 
 	.artwork-loading {
