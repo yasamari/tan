@@ -14,6 +14,7 @@
 	import { uploadImage } from '#lib/api/generated/endpoints.ts';
 	import type { ImageResponse } from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { uploadProgress } from '#lib/events/upload-progress.svelte.ts';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
@@ -172,6 +173,7 @@
 				item.status = 'done';
 				item.result = res;
 				uploadedNow += 1;
+				uploadProgress.trackUpload(res.id, item.file.name);
 			} catch (err: unknown) {
 				if (err instanceof ApiError && err.status === 401) {
 					authFailed = true;

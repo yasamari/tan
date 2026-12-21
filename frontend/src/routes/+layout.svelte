@@ -12,6 +12,8 @@
 	import { onMount } from 'svelte';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import AppShell from '#lib/components/AppShell.svelte';
+	import { eventStream } from '#lib/events/stream.svelte.ts';
+	import { uploadProgress } from '#lib/events/upload-progress.svelte.ts';
 	import { theme } from '#lib/theme/theme.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
@@ -77,6 +79,23 @@
 	const publicPaths = new Set(['/login']);
 	let currentPath = $derived(page.url.pathname);
 	let isPublicRoute = $derived(publicPaths.has(currentPath));
+
+	$effect(() => {
+		if (!auth.initialized) return;
+
+		if (auth.isAuthenticated) {
+			eventStream.connect();
+		} else {
+			eventStream.disconnect();
+			uploadProgress.reset();
+		}
+
+		return () => {
+			if (!auth.isAuthenticated) {
+				eventStream.disconnect();
+			}
+		};
+	});
 
 	$effect(() => {
 		if (!auth.initialized) return;

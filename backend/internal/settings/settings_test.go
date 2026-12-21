@@ -75,7 +75,7 @@ func TestTaggerSettingsValidation(t *testing.T) {
 
 func TestServiceLifecycleAndCallbacks(t *testing.T) {
 	repo := newMemoryRepo()
-	svc := NewService(repo, nil, nil)
+	svc := NewService(repo, nil)
 
 	var seen []Snapshot
 	svc.OnChange(func(snap Snapshot) {

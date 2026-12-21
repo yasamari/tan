@@ -20,6 +20,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
@@ -66,6 +67,7 @@ type testHarness struct {
 	ImageRepo   *testutil.MemoryImageRepo
 	TagRepo     *testutil.MemoryTagRepo
 	SettingsSvc *settings.Service
+	EventHub    *events.Hub
 }
 
 type fakePinger struct{}
@@ -104,7 +106,8 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	imageRepo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
 	settingsRepo := newMemorySettingsRepo()
-	settingsSvc := settings.NewService(settingsRepo, nil, logger)
+	settingsSvc := settings.NewService(settingsRepo, logger)
+	eventHub := events.NewHub(logger)
 
 	inj := do.New(
 		do.Eager(cfg),
@@ -120,6 +123,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	do.OverrideValue[db.Transactor](inj, imageRepo)
 	do.OverrideValue[*settings.Service](inj, settingsSvc)
 	do.OverrideValue[api.SettingsService](inj, settingsSvc)
+	do.OverrideValue[*events.Hub](inj, eventHub)
 	do.OverrideValue[api.EmbeddingStatsProvider](inj, tagRepo)
 	do.OverrideValue[api.Pinger](inj, fakePinger{})
 	do.OverrideValue[media.VariantJobEnqueuer](inj, &fakeVariantEnqueuer{})
@@ -149,6 +153,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 		ImageRepo:   imageRepo,
 		TagRepo:     tagRepo,
 		SettingsSvc: settingsSvc,
+		EventHub:    eventHub,
 	}
 }
 

@@ -22,7 +22,6 @@ func provideRepository(i do.Injector) (*BunRepository, error) {
 
 func provideService(i do.Injector) (*Service, error) {
 	repo := do.MustInvoke[Repository](i)
-	h := do.MustInvoke[*db.Handle](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewService(repo, h.Pool, logger), nil
+	return NewService(repo, logger), nil
 }

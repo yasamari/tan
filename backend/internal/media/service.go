@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/storage"
 )
@@ -51,6 +52,12 @@ type ImageService struct {
 	processor      imaging.Processor
 	maxUploadBytes func() int64
 	enqueuer       VariantJobEnqueuer
+	notifier       events.Notifier
+}
+
+// SetNotifier attaches an optional PostgreSQL event notifier for upload lifecycle events.
+func (s *ImageService) SetNotifier(notifier events.Notifier) {
+	s.notifier = notifier
 }
 
 // NewImageService constructs an ImageService.
@@ -134,7 +141,20 @@ func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image,
 		if err := s.repo.CreateImage(ctx, img); err != nil {
 			return err
 		}
-		return s.enqueuer.EnqueueImageVariants(ctx, img.ID)
+		if err := s.enqueuer.EnqueueImageVariants(ctx, img.ID); err != nil {
+			return err
+		}
+		if s.notifier != nil {
+			if err := s.notifier.NotifyImageEvent(ctx, events.ImageEvent{
+				Type:      events.EventImageUploaded,
+				ImageID:   img.ID,
+				Filename:  img.OriginalFilename,
+				Timestamp: img.CreatedAt,
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
 	})
 	if err != nil {
 		_ = s.store.Delete(stored.key)

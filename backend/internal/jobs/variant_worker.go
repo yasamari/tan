@@ -14,6 +14,7 @@ import (
 	"go.n16f.net/thumbhash"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/storage"
 )
@@ -65,7 +66,35 @@ type GenerateImageVariantsWorker struct {
 	tagEnqueuer TagJobEnqueuer
 	store       storage.Store
 	processor   imaging.Processor
+	notifier    events.Notifier
 	logger      *slog.Logger
+}
+
+// SetNotifier attaches an optional PostgreSQL event notifier for variant progress events.
+func (w *GenerateImageVariantsWorker) SetNotifier(notifier events.Notifier) {
+	w.notifier = notifier
+}
+
+func (w *GenerateImageVariantsWorker) emitEvent(ctx context.Context, ev events.ImageEvent) {
+	if w.notifier == nil {
+		return
+	}
+	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.notifier.NotifyImageEvent(notifyCtx, ev); err != nil {
+		w.logger.Warn("failed to emit image variant event", "image_id", ev.ImageID, "type", ev.Type, "error", err)
+	}
+}
+
+func isTerminalJobError(job *river.Job[GenerateImageVariantsArgs], err error) bool {
+	if err == nil {
+		return false
+	}
+	var cancelErr *river.JobCancelError
+	if errors.As(err, &cancelErr) {
+		return true
+	}
+	return job != nil && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts
 }
 
 // NewGenerateImageVariantsWorker constructs a GenerateImageVariantsWorker.
@@ -100,7 +129,7 @@ func (w *GenerateImageVariantsWorker) Timeout(*river.Job[GenerateImageVariantsAr
 
 // Work loads the original image, renders all configured WebP variants atomically,
 // upserts corresponding image_variants rows in PostgreSQL, and enqueues tagging if missing.
-func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[GenerateImageVariantsArgs]) error {
+func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[GenerateImageVariantsArgs]) (retErr error) {
 	img, err := w.repo.GetImageByID(ctx, job.Args.ImageID)
 	if err != nil {
 		if errors.Is(err, db.ErrNotFound) {
@@ -109,8 +138,27 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		return fmt.Errorf("load image %s: %w", job.Args.ImageID, err)
 	}
 
+	w.emitEvent(ctx, events.ImageEvent{
+		Type:     events.EventImageVariantsStarted,
+		ImageID:  img.ID,
+		Filename: img.OriginalFilename,
+		Attempt:  job.Attempt,
+	})
+	defer func() {
+		if retErr != nil && isTerminalJobError(job, retErr) {
+			w.emitEvent(ctx, events.ImageEvent{
+				Type:     events.EventImageVariantsFailed,
+				ImageID:  img.ID,
+				Filename: img.OriginalFilename,
+				Attempt:  job.Attempt,
+				Error:    retErr.Error(),
+			})
+		}
+	}()
+
 	specs := imaging.DefaultVariantSpecs()
 	hasPreview := false
+	hasThumbHash := false
 	var thumbKey, previewKey string
 	for _, spec := range specs {
 		if err := ctx.Err(); err != nil {
@@ -144,6 +192,7 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 		if err := w.updateThumbHash(ctx, img.ID, hashKey); err != nil {
 			return err
 		}
+		hasThumbHash = true
 	}
 
 	if hasPreview && w.tagRepo != nil {
@@ -157,6 +206,14 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 			}
 		}
 	}
+
+	w.emitEvent(ctx, events.ImageEvent{
+		Type:         events.EventImageVariantsReady,
+		ImageID:      img.ID,
+		Filename:     img.OriginalFilename,
+		Attempt:      job.Attempt,
+		HasThumbHash: hasThumbHash,
+	})
 
 	w.logger.Info("generated image variants", "image_id", img.ID, "job_id", job.ID, "variants", len(specs))
 	return nil

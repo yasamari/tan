@@ -13,6 +13,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
@@ -33,6 +34,7 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		do.Eager(logger),
 		imaging.Package,
 		db.Package,
+		events.Package,
 		settings.Package,
 		storage.Package,
 		ml.Package,

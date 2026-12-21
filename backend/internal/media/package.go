@@ -4,6 +4,7 @@ import (
 	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
@@ -24,7 +25,11 @@ func provideImageService(i do.Injector) (*ImageService, error) {
 	processor := do.MustInvoke[imaging.Processor](i)
 	settingsSvc := do.MustInvoke[*settings.Service](i)
 	enqueuer := do.MustInvoke[VariantJobEnqueuer](i)
-	return NewImageService(repo, tagRepo, tx, store, processor, settingsSvc.MaxUploadBytes, enqueuer), nil
+	svc := NewImageService(repo, tagRepo, tx, store, processor, settingsSvc.MaxUploadBytes, enqueuer)
+	if notifier, err := do.Invoke[events.Notifier](i); err == nil {
+		svc.SetNotifier(notifier)
+	}
+	return svc, nil
 }
 
 func provideLibraryService(i do.Injector) (*LibraryService, error) {

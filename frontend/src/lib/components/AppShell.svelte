@@ -12,6 +12,7 @@
 	import { Icon } from 'noph-ui/icons';
 	import { type Snippet, untrack } from 'svelte';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
+	import UploadProgressPanel from '#lib/components/UploadProgressPanel.svelte';
 	import { selectionMode } from '#lib/ui/selection-mode.svelte.ts';
 	import { page } from '$app/state';
 
@@ -287,6 +288,7 @@
 {/if}
 
 <UploadDialog bind:open={uploadDialogOpen} />
+<UploadProgressPanel withBottomBar={showBottomBar} />
 
 <style>
 	.shell {
@@ -351,5 +353,16 @@
 		inset-inline: 0;
 		inset-block-end: 0;
 		z-index: 12;
+	}
+
+	.shell-bottom-bar :global(.np-navigation-bar-item) {
+		padding-inline: 0.125rem;
+	}
+
+	.shell-bottom-bar :global(.np-navigation-bar-item-label) {
+		white-space: nowrap;
+		font-size: 0.6875rem;
+		line-height: 1rem;
+		letter-spacing: -0.02em;
 	}
 </style>

@@ -8,6 +8,7 @@ import (
 
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 	"github.com/yasamari/tan/backend/internal/settings"
@@ -85,6 +86,7 @@ type RouterDeps struct {
 	AdminJobService jobs.AdminJobService
 	SettingsService SettingsService
 	EmbeddingStats  EmbeddingStatsProvider
+	EventHub        *events.Hub
 	AuthRateLimiter *RateLimiter
 	Logger          *slog.Logger
 }

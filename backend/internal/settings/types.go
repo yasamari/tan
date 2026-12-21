@@ -7,6 +7,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/yasamari/tan/backend/internal/events"
 )
 
 const (
@@ -14,7 +16,7 @@ const (
 	KeyUpload      = "upload"
 	KeyVectorIndex = "vector_index"
 	KeyTagIndex    = "tag_index"
-	NotifyChannel  = "app_settings_changed"
+	NotifyChannel  = events.ChannelAppSettingsChanged
 
 	DefaultTaggerModelID               = "yasamari/pixai-tagger-v1.0-onnx"
 	DefaultTaggerModelRevision         = "main"

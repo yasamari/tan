@@ -101,6 +101,10 @@ func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		registerTagRoutes(authed, deps.TagService, deps.Logger)
 		registerAdminRoutes(admin, deps.AdminJobService, deps.Logger)
 		registerAdminSettingsRoutes(admin, deps.SettingsService, deps.EmbeddingStats, deps.Logger)
+
+		if deps.EventHub != nil {
+			mux.Handle("/api/v1/events", newEventsHandler(deps.AuthService, cfg.Auth.CookieName, deps.EventHub, deps.Logger))
+		}
 	}
 
 	if cfg.HTTP.EnableFrontend && cfg.HTTP.StaticDir != "" {

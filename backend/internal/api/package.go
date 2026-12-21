@@ -8,6 +8,7 @@ import (
 	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/config"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/jobs"
 )
 
@@ -38,6 +39,7 @@ func provideRouter(i do.Injector) (*Router, error) {
 		deps.AdminJobService = do.MustInvoke[jobs.AdminJobService](i)
 		deps.SettingsService = do.MustInvoke[SettingsService](i)
 		deps.EmbeddingStats = do.MustInvoke[EmbeddingStatsProvider](i)
+		deps.EventHub = do.MustInvoke[*events.Hub](i)
 	}
 	return NewRouter(cfg, deps)
 }

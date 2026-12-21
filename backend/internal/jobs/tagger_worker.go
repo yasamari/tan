@@ -12,6 +12,7 @@ import (
 	"github.com/riverqueue/river/rivertype"
 
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/tagger"
 )
@@ -55,9 +56,37 @@ type TagImageWorker struct {
 	river.WorkerDefaults[TagImageArgs]
 	repo    db.ImageRepository
 	tagRepo db.TagRepository
-	store   storage.Store
-	tagger  tagger.Tagger
-	logger  *slog.Logger
+	store    storage.Store
+	tagger   tagger.Tagger
+	notifier events.Notifier
+	logger   *slog.Logger
+}
+
+// SetNotifier attaches an optional PostgreSQL event notifier for tagging progress events.
+func (w *TagImageWorker) SetNotifier(notifier events.Notifier) {
+	w.notifier = notifier
+}
+
+func (w *TagImageWorker) emitEvent(ctx context.Context, ev events.ImageEvent) {
+	if w.notifier == nil {
+		return
+	}
+	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := w.notifier.NotifyImageEvent(notifyCtx, ev); err != nil {
+		w.logger.Warn("failed to emit image tagging event", "image_id", ev.ImageID, "type", ev.Type, "error", err)
+	}
+}
+
+func isTerminalTagJobError(job *river.Job[TagImageArgs], err error) bool {
+	if err == nil {
+		return false
+	}
+	var cancelErr *river.JobCancelError
+	if errors.As(err, &cancelErr) {
+		return true
+	}
+	return job != nil && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts
 }
 
 // NewTagImageWorker constructs a TagImageWorker.
@@ -87,7 +116,7 @@ func (w *TagImageWorker) Timeout(*river.Job[TagImageArgs]) time.Duration {
 
 // Work loads the image's preview variant, runs tagger inference, and persists tags + embedding
 // while preserving any manual tag additions or removals.
-func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs]) error {
+func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs]) (retErr error) {
 	if w.tagger == nil {
 		return errors.New("tagger service is not configured")
 	}
@@ -99,6 +128,24 @@ func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs])
 		}
 		return fmt.Errorf("load image %s: %w", job.Args.ImageID, err)
 	}
+
+	w.emitEvent(ctx, events.ImageEvent{
+		Type:     events.EventImageTaggingStarted,
+		ImageID:  img.ID,
+		Filename: img.OriginalFilename,
+		Attempt:  job.Attempt,
+	})
+	defer func() {
+		if retErr != nil && isTerminalTagJobError(job, retErr) {
+			w.emitEvent(ctx, events.ImageEvent{
+				Type:     events.EventImageTaggingFailed,
+				ImageID:  img.ID,
+				Filename: img.OriginalFilename,
+				Attempt:  job.Attempt,
+				Error:    retErr.Error(),
+			})
+		}
+	}()
 
 	preview, err := w.repo.GetImageVariant(ctx, img.ID, db.VariantKindPreview)
 	if err != nil {
@@ -144,6 +191,14 @@ func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs])
 	}); err != nil {
 		return fmt.Errorf("save tagging result for %s: %w", img.ID, err)
 	}
+
+	w.emitEvent(ctx, events.ImageEvent{
+		Type:     events.EventImageTaggingReady,
+		ImageID:  img.ID,
+		Filename: img.OriginalFilename,
+		Attempt:  job.Attempt,
+		TagCount: len(tagInputs),
+	})
 
 	w.logger.Info(
 		"tagged image",

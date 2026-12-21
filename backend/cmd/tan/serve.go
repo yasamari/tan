@@ -16,6 +16,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/app"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/settings"
@@ -93,8 +94,23 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		if _, err := settingsSvc.Reload(ctx); err != nil {
 			return fmt.Errorf("load app settings: %w", err)
 		}
-		if err := settingsSvc.StartListener(ctx); err != nil {
-			return fmt.Errorf("start app settings listener: %w", err)
+
+		eventListener, err := do.Invoke[*events.Listener](injector)
+		if err != nil {
+			return fmt.Errorf("init event listener: %w", err)
+		}
+		settingsSvc.RegisterListener(eventListener)
+
+		if cfg.HTTP.EnableAPI {
+			eventHub, err := do.Invoke[*events.Hub](injector)
+			if err != nil {
+				return fmt.Errorf("init event hub: %w", err)
+			}
+			eventListener.Subscribe(events.ChannelImageEvents, eventHub.HandleImageEvent)
+		}
+
+		if err := eventListener.Start(ctx); err != nil {
+			return fmt.Errorf("start postgres event listener: %w", err)
 		}
 	}
 

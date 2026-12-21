@@ -10,37 +10,28 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/samber/do/v2"
+	"github.com/yasamari/tan/backend/internal/events"
 )
 
-var _ do.ShutdownerWithContextAndError = (*Service)(nil)
-
 // Service manages globally shared settings with an in-memory atomic snapshot
-// synchronized across instances via PostgreSQL LISTEN/NOTIFY.
+// synchronized across instances via PostgreSQL LISTEN/NOTIFY through events.Listener.
 type Service struct {
 	repo   Repository
-	pool   *pgxpool.Pool
 	logger *slog.Logger
 
 	current atomic.Pointer[Snapshot]
 
 	mu        sync.RWMutex
 	listeners []func(Snapshot)
-
-	lifeMu sync.Mutex
-	cancel context.CancelFunc
-	done   chan struct{}
 }
 
 // NewService constructs a Service initialized with built-in defaults.
-func NewService(repo Repository, pool *pgxpool.Pool, logger *slog.Logger) *Service {
+func NewService(repo Repository, logger *slog.Logger) *Service {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	s := &Service{
 		repo:   repo,
-		pool:   pool,
 		logger: logger,
 	}
 	def := DefaultSnapshot()
@@ -321,105 +312,25 @@ func (s *Service) apply(snap Snapshot) {
 	}
 }
 
-// StartListener starts a background goroutine that listens for PostgreSQL NOTIFY messages
-// on NotifyChannel and reloads settings on each notification and reconnect.
-func (s *Service) StartListener(ctx context.Context) error {
-	if s.pool == nil {
-		return nil
+// RegisterListener subscribes settings reload handling on the shared PostgreSQL event listener.
+func (s *Service) RegisterListener(listener *events.Listener) {
+	if listener == nil {
+		return
 	}
-	s.lifeMu.Lock()
-	defer s.lifeMu.Unlock()
-	if s.cancel != nil {
-		return nil
-	}
-	listenCtx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	s.cancel = cancel
-	s.done = done
-	go s.runListener(listenCtx, done)
-	return nil
-}
-
-func (s *Service) runListener(ctx context.Context, done chan struct{}) {
-	defer close(done)
-
-	backoff := time.Second
-	const maxBackoff = 30 * time.Second
-
-	for {
-		if ctx.Err() != nil {
-			return
-		}
-		err := s.listenOnce(ctx)
-		if ctx.Err() != nil {
-			return
-		}
-		if err != nil {
-			s.logger.Warn("app_settings listener disconnected, reconnecting", "error", err, "backoff", backoff.String())
-		}
-		timer := time.NewTimer(backoff)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-		if backoff < maxBackoff {
-			backoff *= 2
-			if backoff > maxBackoff {
-				backoff = maxBackoff
-			}
-		}
-	}
-}
-
-func (s *Service) listenOnce(ctx context.Context) error {
-	conn, err := s.pool.Acquire(ctx)
-	if err != nil {
-		return fmt.Errorf("acquire listen connection: %w", err)
-	}
-	defer conn.Release()
-
-	if _, err := conn.Exec(ctx, "LISTEN "+NotifyChannel); err != nil {
-		return fmt.Errorf("listen %s: %w", NotifyChannel, err)
-	}
-
+	listener.Subscribe(events.ChannelAppSettingsChanged, func(ctx context.Context, payload string) {
+		s.logger.Info("app_settings change notification received", "channel", events.ChannelAppSettingsChanged, "payload", payload)
+		s.reloadWithTimeout(ctx, "failed to reload app_settings after notification")
+	})
 	// Reload on every (re)connect so notifications missed during disconnect are not lost.
-	if _, err := s.Reload(ctx); err != nil && ctx.Err() == nil {
-		s.logger.Warn("failed to reload app_settings on listener connect", "error", err)
-	}
-
-	for {
-		note, err := conn.Conn().WaitForNotification(ctx)
-		if err != nil {
-			return err
-		}
-		s.logger.Info("app_settings change notification received", "channel", note.Channel, "payload", note.Payload)
-		reloadCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		if _, err := s.Reload(reloadCtx); err != nil && ctx.Err() == nil {
-			s.logger.Warn("failed to reload app_settings after notification", "error", err)
-		}
-		cancel()
-	}
+	listener.OnConnect(func(ctx context.Context) {
+		s.reloadWithTimeout(ctx, "failed to reload app_settings on listener connect")
+	})
 }
 
-// Shutdown stops the background LISTEN goroutine if running.
-func (s *Service) Shutdown(ctx context.Context) error {
-	s.lifeMu.Lock()
-	cancel := s.cancel
-	done := s.done
-	s.cancel = nil
-	s.done = nil
-	s.lifeMu.Unlock()
-
-	if cancel == nil {
-		return nil
-	}
-	cancel()
-	select {
-	case <-done:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
+func (s *Service) reloadWithTimeout(ctx context.Context, warnMsg string) {
+	reloadCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := s.Reload(reloadCtx); err != nil && ctx.Err() == nil {
+		s.logger.Warn(warnMsg, "error", err)
 	}
 }

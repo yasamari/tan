@@ -7,6 +7,7 @@ import (
 
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
+	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/settings"
 	"github.com/yasamari/tan/backend/internal/storage"
@@ -32,7 +33,11 @@ func provideGenerateImageVariantsWorker(i do.Injector) (*GenerateImageVariantsWo
 	processor := do.MustInvoke[imaging.Processor](i)
 	enqueuer := do.MustInvoke[*JobEnqueuer](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewGenerateImageVariantsWorker(repo, store, processor, tagRepo, enqueuer, logger), nil
+	w := NewGenerateImageVariantsWorker(repo, store, processor, tagRepo, enqueuer, logger)
+	if notifier, err := do.Invoke[events.Notifier](i); err == nil {
+		w.SetNotifier(notifier)
+	}
+	return w, nil
 }
 
 func provideTagImageWorker(i do.Injector) (*TagImageWorker, error) {
@@ -41,7 +46,11 @@ func provideTagImageWorker(i do.Injector) (*TagImageWorker, error) {
 	store := do.MustInvoke[storage.Store](i)
 	taggerSvc := do.MustInvoke[tagger.Tagger](i)
 	logger := do.MustInvoke[*slog.Logger](i)
-	return NewTagImageWorker(repo, tagRepo, store, taggerSvc, logger), nil
+	w := NewTagImageWorker(repo, tagRepo, store, taggerSvc, logger)
+	if notifier, err := do.Invoke[events.Notifier](i); err == nil {
+		w.SetNotifier(notifier)
+	}
+	return w, nil
 }
 
 func provideMaintainVectorIndexWorker(i do.Injector) (*MaintainVectorIndexWorker, error) {
