@@ -98,8 +98,12 @@ func (m *MemoryTagRepo) SaveAutoTaggingResult(_ context.Context, params db.SaveA
 		return err
 	}
 	if m.imageRepo != nil {
-		if _, err := m.imageRepo.GetImageByID(context.Background(), params.ImageID); err != nil {
+		img, err := m.imageRepo.GetImageByID(context.Background(), params.ImageID)
+		if err != nil {
 			return err
+		}
+		if img.DeletedAt != nil {
+			return db.ErrNotFound
 		}
 	}
 
@@ -156,8 +160,12 @@ func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, 
 		return fmt.Errorf("invalid tag category %q", category)
 	}
 	if m.imageRepo != nil {
-		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
+		img, err := m.imageRepo.GetImageByID(context.Background(), imageID)
+		if err != nil {
 			return err
+		}
+		if img.DeletedAt != nil {
+			return db.ErrNotFound
 		}
 	}
 
@@ -185,8 +193,12 @@ func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, 
 
 func (m *MemoryTagRepo) RemoveManualImageTagByID(_ context.Context, imageID uuid.UUID, tagID int64) error {
 	if m.imageRepo != nil {
-		if _, err := m.imageRepo.GetImageByID(context.Background(), imageID); err != nil {
+		img, err := m.imageRepo.GetImageByID(context.Background(), imageID)
+		if err != nil {
 			return err
+		}
+		if img.DeletedAt != nil {
+			return db.ErrNotFound
 		}
 	}
 
@@ -261,13 +273,27 @@ func (m *MemoryTagRepo) HasImageEmbedding(_ context.Context, imageID uuid.UUID) 
 }
 
 func (m *MemoryTagRepo) GetEmbeddingModelStats(_ context.Context, currentModelID string) (*db.EmbeddingModelStats, error) {
+	activeIDs := map[uuid.UUID]struct{}{}
+	hasRepo := m.imageRepo != nil
+	if hasRepo {
+		for _, img := range m.imageRepo.Images() {
+			if img.DeletedAt == nil {
+				activeIDs[img.ID] = struct{}{}
+			}
+		}
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	seen := make(map[string]struct{})
 	stats := &db.EmbeddingModelStats{
 		ModelIDs: make([]string, 0),
 	}
-	for _, e := range m.embeddings {
+	for id, e := range m.embeddings {
+		if hasRepo {
+			if _, ok := activeIDs[id]; !ok {
+				continue
+			}
+		}
 		stats.TotalCount++
 		if _, ok := seen[e.ModelID]; !ok {
 			seen[e.ModelID] = struct{}{}
@@ -308,6 +334,9 @@ func (m *MemoryTagRepo) listPreviewIDs(ctx context.Context, afterID *uuid.UUID, 
 	defer m.mu.Unlock()
 	var ids []uuid.UUID
 	for _, img := range allImages {
+		if img.DeletedAt != nil {
+			continue
+		}
 		if afterID != nil && *afterID != uuid.Nil && img.ID.String() <= afterID.String() {
 			continue
 		}
@@ -364,6 +393,12 @@ func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*d
 
 	imagesByTag := make(map[int64][]uuid.UUID)
 	for imgID, perImg := range m.imageTags {
+		if m.imageRepo != nil {
+			img, ok := imageMeta[imgID]
+			if !ok || img.DeletedAt != nil {
+				continue
+			}
+		}
 		for tagID, it := range perImg {
 			if it.Source == db.TagSourceManualRemoved {
 				continue

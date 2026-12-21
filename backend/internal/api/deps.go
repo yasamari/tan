@@ -25,17 +25,21 @@ type AuthService interface {
 	Authenticate(ctx context.Context, rawToken string) (*auth.AuthenticatedSession, error)
 }
 
-// ImageService defines upload, lookup, deletion, and per-image tag operations required by the HTTP API.
+// ImageService defines upload, lookup, deletion, trash management, and per-image tag operations required by the HTTP API.
 type ImageService interface {
 	Upload(ctx context.Context, params media.UploadParams) (*media.Image, error)
 	GetImageDetail(ctx context.Context, imageID uuid.UUID) (*media.ImageDetail, error)
 	OpenImageFile(ctx context.Context, imageID uuid.UUID, variantKind string) (*media.OpenedImageFile, error)
 	DeleteImage(ctx context.Context, imageID uuid.UUID) error
+	RestoreImage(ctx context.Context, imageID uuid.UUID) error
+	PermanentlyDeleteImage(ctx context.Context, imageID uuid.UUID) error
+	EmptyTrash(ctx context.Context) (int64, error)
 }
 
-// LibraryService defines library listing and similarity operations required by the HTTP API.
+// LibraryService defines library listing, trash listing, and similarity operations required by the HTTP API.
 type LibraryService interface {
 	ListImages(ctx context.Context, params media.ListImagesParams) (*media.LibraryPage, string, error)
+	ListTrashedImages(ctx context.Context, cursor string, limit int) (*media.TrashPage, string, error)
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) (*media.SimilarImagesResult, error)
 }
 

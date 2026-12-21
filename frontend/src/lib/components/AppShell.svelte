@@ -25,6 +25,7 @@
 	interface RouteMeta {
 		title: string;
 		backHref?: string;
+		wide?: boolean;
 	}
 
 	const baseNavItems: NavItem[] = [
@@ -63,6 +64,7 @@
 		'/admin/jobs': { title: 'ジョブ管理', backHref: '/admin' },
 		'/admin/settings': { title: 'システム設定', backHref: '/admin' },
 		'/settings/appearance': { title: '外観', backHref: '/settings' },
+		'/trash': { title: 'ゴミ箱', backHref: '/settings', wide: true },
 	};
 
 	type Breakpoint = 'compact' | 'medium' | 'expanded';
@@ -236,9 +238,13 @@
 			{/if}
 
 			<main class={['shell-content', showBottomBar && 'with-bottom-bar']}>
-				<div class="shell-content-inner">
+				{#if routeMeta.wide}
 					{@render children()}
-				</div>
+				{:else}
+					<div class="shell-content-inner">
+						{@render children()}
+					</div>
+				{/if}
 			</main>
 		{:else}
 			<main

@@ -318,13 +318,80 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *simResp.Items[0].ThumbHash)
 	assert.Greater(t, simResp.Items[0].Similarity, simResp.Items[1].Similarity)
 
-	// Delete image (204) and file disappears from storage
+	// Soft-delete image (204): file remains in storage and moves to trash
 	userReader, err := store.Open(userImg.StoragePath)
 	require.NoError(t, err)
 	require.NoError(t, userReader.Close())
 
 	okDel := doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, cookie)
 	assert.Equal(t, http.StatusNoContent, okDel.Code)
+
+	// File still exists on storage and can still be served for trash thumbnails
+	userReader, err = store.Open(userImg.StoragePath)
+	require.NoError(t, err)
+	require.NoError(t, userReader.Close())
+
+	// Detail endpoint returns 404 for trashed image
+	assert.Equal(t, http.StatusNotFound, doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
+
+	// Library list excludes trashed image
+	listRec := doJSON(t, h, http.MethodGet, "/api/v1/images", nil, cookie)
+	require.Equal(t, http.StatusOK, listRec.Code)
+	var listResp struct {
+		Items []api.ImageSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	for _, item := range listResp.Items {
+		assert.NotEqual(t, userImg.ID.String(), item.ID)
+	}
+
+	// Similar images excludes trashed image
+	simAfterTrash := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String()+"/similar", nil, cookie)
+	require.Equal(t, http.StatusOK, simAfterTrash.Code)
+	var simAfterResp struct {
+		Items []api.SimilarImageResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(simAfterTrash.Body.Bytes(), &simAfterResp))
+	for _, item := range simAfterResp.Items {
+		assert.NotEqual(t, userImg.ID.String(), item.ID)
+	}
+
+	// Trash list includes trashed image
+	trashRec := doJSON(t, h, http.MethodGet, "/api/v1/trash/images", nil, cookie)
+	require.Equal(t, http.StatusOK, trashRec.Code, trashRec.Body.String())
+	var trashResp struct {
+		Items      []api.TrashedImageResponse `json:"items"`
+		TotalCount int64                      `json:"total_count"`
+	}
+	require.NoError(t, json.Unmarshal(trashRec.Body.Bytes(), &trashResp))
+	assert.Equal(t, int64(1), trashResp.TotalCount)
+	require.Len(t, trashResp.Items, 1)
+	assert.Equal(t, userImg.ID.String(), trashResp.Items[0].ID)
+
+	// Permanently deleting an active image returns 404
+	assert.Equal(t, http.StatusNotFound, doJSON(t, h, http.MethodDelete, "/api/v1/trash/images/"+adminImg.ID.String(), nil, cookie).Code)
+
+	// Restore image (204) -> reappears in library and leaves trash
+	restoreRec := doJSON(t, h, http.MethodPost, "/api/v1/trash/images/"+userImg.ID.String()+"/restore", nil, cookie)
+	assert.Equal(t, http.StatusNoContent, restoreRec.Code)
+	assert.Equal(t, http.StatusOK, doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
+
+	// Trash both userImg and adminImg, permanently delete userImg, then empty trash
+	require.Equal(t, http.StatusNoContent, doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
+	require.Equal(t, http.StatusNoContent, doJSON(t, h, http.MethodDelete, "/api/v1/images/"+adminImg.ID.String(), nil, cookie).Code)
+
+	permDelRec := doJSON(t, h, http.MethodDelete, "/api/v1/trash/images/"+userImg.ID.String(), nil, cookie)
+	assert.Equal(t, http.StatusNoContent, permDelRec.Code)
 	_, err = store.Open(userImg.StoragePath)
+	assert.ErrorIs(t, err, storage.ErrBlobNotFound)
+
+	emptyRec := doJSON(t, h, http.MethodDelete, "/api/v1/trash/images", nil, cookie)
+	require.Equal(t, http.StatusOK, emptyRec.Code, emptyRec.Body.String())
+	var emptyResp struct {
+		DeletedCount int64 `json:"deleted_count"`
+	}
+	require.NoError(t, json.Unmarshal(emptyRec.Body.Bytes(), &emptyResp))
+	assert.Equal(t, int64(1), emptyResp.DeletedCount)
+	_, err = store.Open(adminImg.StoragePath)
 	assert.ErrorIs(t, err, storage.ErrBlobNotFound)
 }

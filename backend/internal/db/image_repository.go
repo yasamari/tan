@@ -20,7 +20,12 @@ type ImageRepository interface {
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error)
+	ListTrashedImages(ctx context.Context, filter TrashFilter) (*TrashPage, error)
 	GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error)
+	TrashImage(ctx context.Context, id uuid.UUID) error
+	RestoreImage(ctx context.Context, id uuid.UUID) error
+	DeleteTrashedImage(ctx context.Context, id uuid.UUID) error
+	EmptyTrash(ctx context.Context) (int64, []string, error)
 	DeleteImage(ctx context.Context, id uuid.UUID) error
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error)
 }
@@ -119,6 +124,7 @@ func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, re
 		Model((*Image)(nil)).
 		Column("i.id").
 		Join("LEFT JOIN image_variants AS iv ON iv.image_id = i.id AND iv.kind IN (?)", bun.In(requiredKinds)).
+		Where("i.deleted_at IS NULL").
 		Group("i.id", "i.thumbhash").
 		Having("COUNT(DISTINCT iv.kind) < ? OR i.thumbhash IS NULL OR i.thumbhash = ''", len(requiredKinds)).
 		Order("i.id ASC").
@@ -143,6 +149,7 @@ func (r *BunImageRepository) ListAllImageIDs(ctx context.Context, afterID *uuid.
 	q := r.conn(ctx).NewSelect().
 		Model((*Image)(nil)).
 		Column("id").
+		Where("deleted_at IS NULL").
 		Order("id ASC").
 		Limit(int64(limit))
 

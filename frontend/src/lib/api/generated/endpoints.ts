@@ -12,6 +12,7 @@ import type {
   AdminSettingsResponse,
   CancelWaitingAdminTaskOutputBody,
   ClearFailedAdminTaskOutputBody,
+  EmptyTrashOutputBody,
   GetImageFileParams,
   HealthOutputBody,
   ImageDetailResponse,
@@ -23,6 +24,8 @@ import type {
   ListSimilarImagesParams,
   ListTagsOutputBody,
   ListTagsParams,
+  ListTrashedImagesOutputBody,
+  ListTrashedImagesParams,
   LoginInputBody,
   LoginOutputBody,
   MeOutputBody,
@@ -735,8 +738,8 @@ export const getDeleteImageUrl = (id: string,) => {
 }
 
 /**
- * Deletes an image and its generated variants.
- * @summary Delete artwork
+ * Soft-deletes an artwork by moving it to the trash.
+ * @summary Move artwork to trash
  */
 export const deleteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
 
@@ -954,6 +957,113 @@ export const updateTag = async (id: number,
   {
     ...options,
     ...jsonRequestOptions('PATCH', updateTagInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getEmptyTrashUrl = () => {
+
+
+
+
+  return `/api/v1/trash/images`
+}
+
+/**
+ * Permanently deletes all images currently in the trash along with their stored files and variants.
+ * @summary Empty trash
+ */
+export const emptyTrash = async ( options?: Parameters<typeof customFetch>[1]): Promise<EmptyTrashOutputBody> => {
+
+  return customFetch<EmptyTrashOutputBody>(getEmptyTrashUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getListTrashedImagesUrl = (params?: ListTrashedImagesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/trash/images?${stringifiedParams}` : `/api/v1/trash/images`
+}
+
+/**
+ * Lists soft-deleted images currently in the trash ordered by most recently deleted.
+ * @summary List trashed images
+ */
+export const listTrashedImages = async (params?: ListTrashedImagesParams, options?: Parameters<typeof customFetch>[1]): Promise<ListTrashedImagesOutputBody> => {
+
+  return customFetch<ListTrashedImagesOutputBody>(getListTrashedImagesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getPermanentlyDeleteImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/trash/images/${id}`
+}
+
+/**
+ * Permanently deletes a trashed image, its database records, and all stored files and variants.
+ * @summary Permanently delete trashed image
+ */
+export const permanentlyDeleteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getPermanentlyDeleteImageUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getRestoreImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/trash/images/${id}/restore`
+}
+
+/**
+ * Restores a soft-deleted image back to the active library.
+ * @summary Restore trashed image
+ */
+export const restoreImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getRestoreImageUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
   }
 );}
 

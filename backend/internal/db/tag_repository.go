@@ -122,7 +122,7 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		exists, err := tx.NewSelect().
 			Model((*Image)(nil)).
-			Where("id = ?", params.ImageID).
+			Where("id = ? AND deleted_at IS NULL", params.ImageID).
 			Exists(ctx)
 		if err != nil {
 			return fmt.Errorf("check image existence: %w", err)
@@ -229,7 +229,7 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		exists, err := tx.NewSelect().
 			Model((*Image)(nil)).
-			Where("id = ?", imageID).
+			Where("id = ? AND deleted_at IS NULL", imageID).
 			Exists(ctx)
 		if err != nil {
 			return fmt.Errorf("check image existence: %w", err)
@@ -315,11 +315,13 @@ func (r *BunTagRepository) GetEmbeddingModelStats(ctx context.Context, currentMo
 	}
 	var rows []modelCountRow
 	err := r.conn(ctx).NewSelect().
-		Model((*ImageEmbedding)(nil)).
-		Column("model_id").
+		TableExpr("image_embeddings AS ie").
+		Column("ie.model_id").
 		ColumnExpr("COUNT(*) AS count").
-		Group("model_id").
-		OrderExpr("model_id ASC").
+		Join("JOIN images AS i ON i.id = ie.image_id").
+		Where("i.deleted_at IS NULL").
+		Group("ie.model_id").
+		OrderExpr("ie.model_id ASC").
 		Scan(ctx, &rows)
 	if err != nil {
 		return nil, fmt.Errorf("query embedding model stats: %w", err)
@@ -351,7 +353,7 @@ func (r *BunTagRepository) ListImageIDsMissingTagging(ctx context.Context, after
 		Column("i.id").
 		Join("INNER JOIN image_variants AS iv ON iv.image_id = i.id AND iv.kind = ?", VariantKindPreview).
 		Join("LEFT JOIN image_embeddings AS ie ON ie.image_id = i.id").
-		Where("ie.image_id IS NULL").
+		Where("i.deleted_at IS NULL AND ie.image_id IS NULL").
 		Order("i.id ASC").
 		Limit(int64(limit))
 
@@ -376,6 +378,7 @@ func (r *BunTagRepository) ListImageIDsWithPreview(ctx context.Context, afterID 
 		Model((*Image)(nil)).
 		Column("i.id").
 		Join("INNER JOIN image_variants AS iv ON iv.image_id = i.id AND iv.kind = ?", VariantKindPreview).
+		Where("i.deleted_at IS NULL").
 		Order("i.id ASC").
 		Limit(int64(limit))
 
@@ -394,7 +397,7 @@ func (r *BunTagRepository) RemoveManualImageTagByID(ctx context.Context, imageID
 	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		imageExists, err := tx.NewSelect().
 			Model((*Image)(nil)).
-			Where("id = ?", imageID).
+			Where("id = ? AND deleted_at IS NULL", imageID).
 			Exists(ctx)
 		if err != nil {
 			return fmt.Errorf("check image existence: %w", err)
@@ -458,9 +461,10 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
 	args := make([]any, 0, 16)
 	sql.WriteString(`WITH tag_stats AS MATERIALIZED (
   SELECT t.id, t.name, t.category, t.created_at, t.updated_at,
-         COUNT(it.image_id)::bigint AS image_count
+         COUNT(i.id)::bigint AS image_count
   FROM tags AS t
   LEFT JOIN image_tags AS it ON it.tag_id = t.id AND it.source <> ?
+  LEFT JOIN images AS i ON i.id = it.image_id AND i.deleted_at IS NULL
   GROUP BY t.id
 ),
 base AS MATERIALIZED (
@@ -561,7 +565,7 @@ SELECT
                    ROW_NUMBER() OVER (ORDER BY i.created_at DESC, i.id DESC) AS rn
             FROM image_tags AS it
             JOIN images AS i ON i.id = it.image_id
-            WHERE it.tag_id = o.id AND it.source <> ?
+            WHERE it.tag_id = o.id AND it.source <> ? AND i.deleted_at IS NULL
             ORDER BY i.created_at DESC, i.id DESC
             LIMIT 4
           ) AS s

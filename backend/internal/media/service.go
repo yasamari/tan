@@ -386,19 +386,38 @@ func (s *ImageService) OpenImageFile(ctx context.Context, imageID uuid.UUID, var
 	}, nil
 }
 
-// DeleteImage deletes DB records and best-effort deletes files on disk.
+// DeleteImage soft-deletes an image by moving it to the trash (sets deleted_at = NOW()).
 func (s *ImageService) DeleteImage(ctx context.Context, imageID uuid.UUID) error {
+	if err := s.repo.TrashImage(ctx, imageID); err != nil {
+		return mapNotFoundDirect(err)
+	}
+	return nil
+}
+
+// RestoreImage restores a trashed image back to the active library.
+func (s *ImageService) RestoreImage(ctx context.Context, imageID uuid.UUID) error {
+	if err := s.repo.RestoreImage(ctx, imageID); err != nil {
+		return mapNotFoundDirect(err)
+	}
+	return nil
+}
+
+// PermanentlyDeleteImage deletes a trashed image's DB record and best-effort deletes files on disk.
+func (s *ImageService) PermanentlyDeleteImage(ctx context.Context, imageID uuid.UUID) error {
 	img, err := s.repo.GetImageByID(ctx, imageID)
 	if err != nil {
 		return mapNotFoundDirect(err)
 	}
+	if img.DeletedAt == nil {
+		return ErrNotFound
+	}
 
 	variants, err := s.repo.ListImageVariants(ctx, imageID)
 	if err != nil {
-		return fmt.Errorf("list variants before delete: %w", err)
+		return fmt.Errorf("list variants before permanent delete: %w", err)
 	}
 
-	if err := s.repo.DeleteImage(ctx, imageID); err != nil {
+	if err := s.repo.DeleteTrashedImage(ctx, imageID); err != nil {
 		return mapNotFoundDirect(err)
 	}
 
@@ -407,6 +426,18 @@ func (s *ImageService) DeleteImage(ctx context.Context, imageID uuid.UUID) error
 		_ = s.store.Delete(v.StoragePath)
 	}
 	return nil
+}
+
+// EmptyTrash permanently deletes all trashed images from the DB and best-effort deletes files on disk.
+func (s *ImageService) EmptyTrash(ctx context.Context) (int64, error) {
+	deletedCount, paths, err := s.repo.EmptyTrash(ctx)
+	if err != nil {
+		return 0, err
+	}
+	for _, p := range paths {
+		_ = s.store.Delete(p)
+	}
+	return deletedCount, nil
 }
 
 // AddImageTag attaches a manual tag to an image and returns the updated active tag list.

@@ -48,6 +48,15 @@
 					<Icon>chevron_right</Icon>
 				{/snippet}
 			</ListItem>
+			<ListItem href="/trash" supportingText="削除した作品の復元・完全削除">
+				{#snippet start()}
+					<Icon>delete</Icon>
+				{/snippet}
+				ゴミ箱
+				{#snippet end()}
+					<Icon>chevron_right</Icon>
+				{/snippet}
+			</ListItem>
 		</List>
 	</section>
 

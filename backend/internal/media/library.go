@@ -62,6 +62,38 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 	return &LibraryPage{Items: items}, nextCursor, nil
 }
 
+// ListTrashedImages returns a paginated page of trashed images, total trashed count, and next cursor.
+func (s *LibraryService) ListTrashedImages(ctx context.Context, cursorRaw string, limit int) (*TrashPage, string, error) {
+	cursor, err := db.DecodeTrashCursor(cursorRaw)
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: %w", ErrInvalidCursor, err)
+	}
+
+	dbPage, err := s.repo.ListTrashedImages(ctx, db.TrashFilter{
+		Cursor: cursor,
+		Limit:  limit,
+	})
+	if err != nil {
+		return nil, "", err
+	}
+
+	nextCursor, err := db.EncodeTrashCursor(dbPage.NextCursor)
+	if err != nil {
+		return nil, "", err
+	}
+	items := make([]TrashedImage, 0, len(dbPage.Items))
+	for _, item := range dbPage.Items {
+		items = append(items, TrashedImage{
+			ImageSummary: toImageSummary(item.LibraryImageItem),
+			DeletedAt:    item.DeletedAt,
+		})
+	}
+	return &TrashPage{
+		Items:      items,
+		TotalCount: dbPage.TotalCount,
+	}, nextCursor, nil
+}
+
 // ListSimilarImages returns visually similar images for imageID.
 func (s *LibraryService) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) (*SimilarImagesResult, error) {
 	items, hasEmbedding, err := s.repo.ListSimilarImages(ctx, imageID, limit)

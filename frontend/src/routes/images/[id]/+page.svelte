@@ -358,7 +358,7 @@
 			deleteDialogOpen = false;
 			libraryEvents.removeImageId(deletedId);
 			libraryEvents.notifyChanged();
-			toast.show('作品を削除しました');
+			toast.show('作品をゴミ箱に移動しました');
 			await goto(backHref, { replaceState: true });
 		} catch (err: unknown) {
 			if (err instanceof ApiError && err.status === 401) {
@@ -367,7 +367,9 @@
 				return;
 			}
 			toast.show(
-				err instanceof ApiError ? err.detail : '作品の削除に失敗しました',
+				err instanceof ApiError
+					? err.detail
+					: '作品のゴミ箱への移動に失敗しました',
 			);
 		} finally {
 			deleting = false;
@@ -448,8 +450,8 @@
 				</IconButton>
 				<IconButton
 					type="button"
-					aria-label="作品を削除"
-					title="作品を削除"
+					aria-label="ゴミ箱に移動"
+					title="ゴミ箱に移動"
 					onclick={() => {
 						deleteDialogOpen = true;
 					}}
@@ -469,7 +471,7 @@
 			<EmptyState
 				icon="hide_image"
 				headline="作品が見つかりません"
-				description="この作品は削除されたか、URLが正しくありません。"
+				description="この作品はゴミ箱に移動されたか削除されたか、URLが正しくありません。"
 			>
 				{#snippet action()}
 					<Button variant="tonal" href={backHref}>ライブラリへ戻る</Button>
@@ -543,9 +545,9 @@
 
 <Dialog
 	bind:open={deleteDialogOpen}
-	headline="作品を削除しますか？"
+	headline="作品をゴミ箱に移動しますか？"
 	supportingText={detail
-		? `「${detail.original_filename}」および生成済みバリアント・タグ情報を完全に削除します。この操作は取り消せません。`
+		? `「${detail.original_filename}」をゴミ箱に移動します。ゴミ箱から復元するか、完全に削除できます。`
 		: ''}
 	closedby={deleting ? 'none' : 'any'}
 >
@@ -564,11 +566,11 @@
 			variant="filled"
 			type="button"
 			loading={deleting}
-			loadingAriaLabel="削除中"
+			loadingAriaLabel="移動中"
 			disabled={deleting}
 			onclick={() => void confirmDelete()}
 		>
-			削除する
+			ゴミ箱に移動
 		</Button>
 	{/snippet}
 </Dialog>

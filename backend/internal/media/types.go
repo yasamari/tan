@@ -87,6 +87,18 @@ type LibraryPage struct {
 	Items []ImageSummary
 }
 
+// TrashedImage pairs a library image summary with its deletion timestamp.
+type TrashedImage struct {
+	ImageSummary
+	DeletedAt time.Time
+}
+
+// TrashPage holds a page of trashed images and the total trashed count.
+type TrashPage struct {
+	Items      []TrashedImage
+	TotalCount int64
+}
+
 // SimilarImage pairs a library image summary with its cosine similarity score.
 type SimilarImage struct {
 	ImageSummary

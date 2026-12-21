@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { createWindowVirtualizer } from '@tanstack/svelte-virtual';
-	import { onMount, untrack } from 'svelte';
+	import { onMount, type Snippet, untrack } from 'svelte';
 	import type { ImageSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
 	import type {
@@ -27,6 +27,7 @@
 		initialScrollMargin = 0,
 		initialScrollY,
 		onLayoutMetrics,
+		renderItem,
 	}: {
 		items: ImageSummaryResponse[];
 		density?: MasonryDensity;
@@ -38,6 +39,7 @@
 		initialScrollMargin?: number;
 		initialScrollY?: number;
 		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
+		renderItem?: Snippet<[ImageSummaryResponse]>;
 	} = $props();
 
 	let gridElement = $state<HTMLDivElement | undefined>(undefined);
@@ -187,7 +189,11 @@
 				class="masonry-item"
 				style={`width: ${columnWidth}px; height: ${virtualItem.size}px; transform: translate3d(${left}px, ${top}px, 0);`}
 			>
-				<ImageCard {item} fillHeight {navContext} />
+				{#if renderItem}
+					{@render renderItem(item)}
+				{:else}
+					<ImageCard {item} fillHeight {navContext} />
+				{/if}
 			</div>
 		{/if}
 	{/each}

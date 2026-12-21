@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -169,7 +170,10 @@ func (m *MemoryImageRepo) listImageVariantsLocked(imageID uuid.UUID) []db.ImageV
 
 func (m *MemoryImageRepo) sortedIDsLocked() []uuid.UUID {
 	ids := make([]uuid.UUID, 0, len(m.images))
-	for id := range m.images {
+	for id, img := range m.images {
+		if img == nil || img.DeletedAt != nil {
+			continue
+		}
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool {
@@ -254,6 +258,9 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	tagRepo := m.tagRepo
 	imgs := make([]*db.Image, 0, len(m.images))
 	for _, img := range m.images {
+		if img.DeletedAt != nil {
+			continue
+		}
 		cp := *img
 		imgs = append(imgs, &cp)
 	}
@@ -393,6 +400,95 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	}, nil
 }
 
+func (m *MemoryImageRepo) ListTrashedImages(ctx context.Context, filter db.TrashFilter) (*db.TrashPage, error) {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return nil, err
+	}
+	tagRepo := m.tagRepo
+	imgs := make([]*db.Image, 0, len(m.images))
+	for _, img := range m.images {
+		if img.DeletedAt == nil {
+			continue
+		}
+		cp := *img
+		imgs = append(imgs, &cp)
+	}
+	variantsCopy := make(map[uuid.UUID]map[string]db.ImageVariant, len(m.variants))
+	for imgID, byKind := range m.variants {
+		cpMap := make(map[string]db.ImageVariant, len(byKind))
+		for k, v := range byKind {
+			cpMap[k] = v
+		}
+		variantsCopy[imgID] = cpMap
+	}
+	m.mu.Unlock()
+
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 60
+	}
+	if limit > 120 {
+		limit = 120
+	}
+
+	totalCount := int64(len(imgs))
+	matched := make([]db.TrashImageItem, 0, len(imgs))
+	for _, img := range imgs {
+		var tags []db.ImageTagWithDetails
+		if tagRepo != nil {
+			var err error
+			tags, err = tagRepo.ListImageTags(ctx, img.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		matched = append(matched, db.TrashImageItem{
+			LibraryImageItem: buildLibraryItem(img, variantsCopy[img.ID], tags),
+			DeletedAt:        *img.DeletedAt,
+		})
+	}
+
+	sort.Slice(matched, func(i, j int) bool {
+		if !matched[i].DeletedAt.Equal(matched[j].DeletedAt) {
+			return matched[i].DeletedAt.After(matched[j].DeletedAt)
+		}
+		return matched[i].ID.String() > matched[j].ID.String()
+	})
+
+	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
+		filtered := matched[:0]
+		for _, item := range matched {
+			if !item.DeletedAt.Equal(filter.Cursor.DeletedAt) {
+				if item.DeletedAt.Before(filter.Cursor.DeletedAt) {
+					filtered = append(filtered, item)
+				}
+			} else if item.ID.String() < filter.Cursor.ID.String() {
+				filtered = append(filtered, item)
+			}
+		}
+		matched = filtered
+	}
+
+	var nextCursor *db.TrashCursor
+	if len(matched) > limit {
+		matched = matched[:limit]
+		last := matched[len(matched)-1]
+		nextCursor = &db.TrashCursor{
+			ID:        last.ID,
+			DeletedAt: last.DeletedAt.UTC(),
+		}
+	}
+
+	return &db.TrashPage{
+		Items:      matched,
+		TotalCount: totalCount,
+		NextCursor: nextCursor,
+	}, nil
+}
+
 func (m *MemoryImageRepo) GetImageDetail(_ context.Context, id uuid.UUID) (*db.ImageDetailRecord, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -400,13 +496,118 @@ func (m *MemoryImageRepo) GetImageDetail(_ context.Context, id uuid.UUID) (*db.I
 		return nil, m.Err
 	}
 	img, ok := m.images[id]
-	if !ok {
+	if !ok || img.DeletedAt != nil {
 		return nil, db.ErrNotFound
 	}
 	return &db.ImageDetailRecord{
 		Image:    *img,
-		Variants:         m.listImageVariantsLocked(id),
+		Variants: m.listImageVariantsLocked(id),
 	}, nil
+}
+
+func (m *MemoryImageRepo) TrashImage(_ context.Context, id uuid.UUID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	img, ok := m.images[id]
+	if !ok || img.DeletedAt != nil {
+		return db.ErrNotFound
+	}
+	now := time.Now().UTC()
+	img.DeletedAt = &now
+	return nil
+}
+
+func (m *MemoryImageRepo) RestoreImage(_ context.Context, id uuid.UUID) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	img, ok := m.images[id]
+	if !ok || img.DeletedAt == nil {
+		return db.ErrNotFound
+	}
+	img.DeletedAt = nil
+	return nil
+}
+
+func (m *MemoryImageRepo) DeleteTrashedImage(_ context.Context, id uuid.UUID) error {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return err
+	}
+	img, ok := m.images[id]
+	if !ok || img.DeletedAt == nil {
+		m.mu.Unlock()
+		return db.ErrNotFound
+	}
+	delete(m.images, id)
+	delete(m.variants, id)
+	for i, oid := range m.order {
+		if oid == id {
+			m.order = append(m.order[:i], m.order[i+1:]...)
+			break
+		}
+	}
+	tagRepo := m.tagRepo
+	m.mu.Unlock()
+
+	if tagRepo != nil {
+		tagRepo.deleteImageData(id)
+	}
+	return nil
+}
+
+func (m *MemoryImageRepo) EmptyTrash(_ context.Context) (int64, []string, error) {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return 0, nil, err
+	}
+	var ids []uuid.UUID
+	var paths []string
+	for id, img := range m.images {
+		if img.DeletedAt == nil {
+			continue
+		}
+		ids = append(ids, id)
+		paths = append(paths, img.StoragePath)
+		for _, v := range m.variants[id] {
+			paths = append(paths, v.StoragePath)
+		}
+	}
+	if len(ids) == 0 {
+		m.mu.Unlock()
+		return 0, nil, nil
+	}
+	idSet := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		idSet[id] = struct{}{}
+		delete(m.images, id)
+		delete(m.variants, id)
+	}
+	filteredOrder := m.order[:0]
+	for _, oid := range m.order {
+		if _, removed := idSet[oid]; !removed {
+			filteredOrder = append(filteredOrder, oid)
+		}
+	}
+	m.order = filteredOrder
+	tagRepo := m.tagRepo
+	m.mu.Unlock()
+
+	if tagRepo != nil {
+		for _, id := range ids {
+			tagRepo.deleteImageData(id)
+		}
+	}
+	return int64(len(ids)), paths, nil
 }
 
 func (m *MemoryImageRepo) DeleteImage(_ context.Context, id uuid.UUID) error {
@@ -451,13 +652,17 @@ func (m *MemoryImageRepo) ListSimilarImages(ctx context.Context, imageID uuid.UU
 		m.mu.Unlock()
 		return nil, false, err
 	}
-	if _, ok := m.images[imageID]; !ok {
+	img, ok := m.images[imageID]
+	if !ok || img.DeletedAt != nil {
 		m.mu.Unlock()
 		return nil, false, db.ErrNotFound
 	}
 	tagRepo := m.tagRepo
 	imgs := make(map[uuid.UUID]*db.Image, len(m.images))
 	for id, img := range m.images {
+		if img.DeletedAt != nil {
+			continue
+		}
 		cp := *img
 		imgs[id] = &cp
 	}

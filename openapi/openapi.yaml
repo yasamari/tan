@@ -414,6 +414,22 @@ components:
       required:
         - deleted_count
       type: object
+    EmptyTrashOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/EmptyTrashOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        deleted_count:
+          description: Number of images permanently deleted
+          format: int64
+          type: integer
+      required:
+        - deleted_count
+      type: object
     ErrorDetail:
       additionalProperties: false
       properties:
@@ -826,6 +842,31 @@ components:
         - category_counts
         - has_more
       type: object
+    ListTrashedImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ListTrashedImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: Images currently in the trash
+          items:
+            $ref: "#/components/schemas/TrashedImageResponse"
+          type: array
+        next_cursor:
+          description: Opaque cursor for fetching the next page
+          type: string
+        total_count:
+          description: Total number of images currently in the trash
+          format: int64
+          type: integer
+      required:
+        - items
+        - total_count
+      type: object
     LoginInputBody:
       additionalProperties: false
       properties:
@@ -1094,6 +1135,74 @@ components:
         - sample_images
         - created_at
         - updated_at
+      type: object
+    TrashedImageResponse:
+      additionalProperties: false
+      properties:
+        created_at:
+          description: Upload timestamp
+          format: date-time
+          type: string
+        deleted_at:
+          description: Timestamp when the image was moved to trash
+          format: date-time
+          type: string
+        has_preview:
+          description: Whether a WebP preview variant is available
+          type: boolean
+        has_thumbnail:
+          description: Whether a WebP thumbnail variant is available
+          type: boolean
+        height:
+          description: Image height in pixels if known
+          format: int64
+          type: integer
+        id:
+          description: Image ID
+          format: uuid
+          type: string
+        mime_type:
+          description: Detected MIME type
+          type: string
+        original_filename:
+          description: Sanitized original filename
+          type: string
+        rating:
+          description: Primary rating tag if assigned
+          type: string
+        size_bytes:
+          description: File size in bytes
+          format: int64
+          type: integer
+        tag_count:
+          description: Count of active tags attached to this image
+          format: int64
+          type: integer
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
+        thumbnail_height:
+          description: Thumbnail height in pixels if generated
+          format: int64
+          type: integer
+        thumbnail_width:
+          description: Thumbnail width in pixels if generated
+          format: int64
+          type: integer
+        width:
+          description: Image width in pixels if known
+          format: int64
+          type: integer
+      required:
+        - deleted_at
+        - id
+        - original_filename
+        - mime_type
+        - size_bytes
+        - created_at
+        - has_thumbnail
+        - has_preview
+        - tag_count
       type: object
     UpdateAdminTagIndexSettingsInputBody:
       additionalProperties: false
@@ -1947,7 +2056,7 @@ paths:
         - Images
   /api/v1/images/{id}:
     delete:
-      description: Deletes an image and its generated variants.
+      description: Soft-deletes an artwork by moving it to the trash.
       operationId: deleteImage
       parameters:
         - description: Image ID
@@ -1969,7 +2078,7 @@ paths:
           description: Error
       security:
         - sessionCookie: []
-      summary: Delete artwork
+      summary: Move artwork to trash
       tags:
         - Images
     get:
@@ -2310,3 +2419,119 @@ paths:
       summary: Update tag category
       tags:
         - Tags
+  /api/v1/trash/images:
+    delete:
+      description: Permanently deletes all images currently in the trash along with their stored files and variants.
+      operationId: emptyTrash
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/EmptyTrashOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Empty trash
+      tags:
+        - Trash
+    get:
+      description: Lists soft-deleted images currently in the trash ordered by most recently deleted.
+      operationId: listTrashedImages
+      parameters:
+        - description: Opaque pagination cursor
+          explode: false
+          in: query
+          name: cursor
+          schema:
+            description: Opaque pagination cursor
+            type: string
+        - description: Maximum items per page
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 60
+            description: Maximum items per page
+            format: int64
+            maximum: 120
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListTrashedImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: List trashed images
+      tags:
+        - Trash
+  /api/v1/trash/images/{id}:
+    delete:
+      description: Permanently deletes a trashed image, its database records, and all stored files and variants.
+      operationId: permanentlyDeleteImage
+      parameters:
+        - description: Image ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Image ID
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Permanently delete trashed image
+      tags:
+        - Trash
+  /api/v1/trash/images/{id}/restore:
+    post:
+      description: Restores a soft-deleted image back to the active library.
+      operationId: restoreImage
+      parameters:
+        - description: Image ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Image ID
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Restore trashed image
+      tags:
+        - Trash

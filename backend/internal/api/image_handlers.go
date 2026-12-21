@@ -216,8 +216,8 @@ func registerImageRoutes(
 		OperationID:   "deleteImage",
 		Method:        http.MethodDelete,
 		Path:          "/images/{id}",
-		Summary:       "Delete artwork",
-		Description:   "Deletes an image and its generated variants.",
+		Summary:       "Move artwork to trash",
+		Description:   "Soft-deletes an artwork by moving it to the trash.",
 		Tags:          []string{"Images"},
 		DefaultStatus: http.StatusNoContent,
 	}, func(ctx context.Context, input *ImageIDInput) (*struct{}, error) {

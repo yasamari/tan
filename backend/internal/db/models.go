@@ -64,8 +64,9 @@ type Image struct {
 	SHA256           string    `bun:",notnull"`
 	Width            *int      `bun:","`
 	Height           *int      `bun:","`
-	ThumbHash        *string   `bun:"thumbhash"`
-	CreatedAt        time.Time `bun:",notnull,default:current_timestamp"`
+	ThumbHash        *string    `bun:"thumbhash"`
+	CreatedAt        time.Time  `bun:",notnull,default:current_timestamp"`
+	DeletedAt        *time.Time `bun:"deleted_at"`
 }
 
 // ImageVariant represents a generated image derivative (e.g. thumbnail or preview).

@@ -1,0 +1,574 @@
+<script lang="ts">
+	import { Button, Dialog, IconButton, LoadingIndicator } from 'noph-ui';
+	import { Icon } from 'noph-ui/icons';
+	import { ApiError } from '#lib/api/custom-fetch.ts';
+	import {
+		emptyTrash,
+		listTrashedImages,
+		permanentlyDeleteImage,
+		restoreImage,
+	} from '#lib/api/generated/endpoints.ts';
+	import type {
+		ImageSummaryResponse,
+		TrashedImageResponse,
+	} from '#lib/api/generated/model/index.ts';
+	import {
+		formatDateTime,
+		formatDimensions,
+		imageFileUrl,
+	} from '#lib/api/media-url.ts';
+	import { auth } from '#lib/auth/auth.svelte.ts';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import MasonryGrid from '#lib/components/MasonryGrid.svelte';
+	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
+	import { libraryEvents } from '#lib/library/events.svelte.ts';
+	import { toast } from '#lib/ui/toast.svelte.ts';
+	import { goto } from '$app/navigation';
+
+	const PAGE_LIMIT = 60;
+
+	let items = $state<TrashedImageResponse[]>([]);
+	let totalCount = $state(0);
+	let nextCursor = $state<string | undefined>(undefined);
+	let loading = $state(true);
+	let loadingMore = $state(false);
+	let errorMessage = $state('');
+
+	let busyIds = $state<Record<string, boolean>>({});
+	let failedIds = $state<Record<string, boolean>>({});
+	let loadedIds = $state<Record<string, boolean>>({});
+	let deleteTarget = $state<TrashedImageResponse | null>(null);
+	let deleteDialogOpen = $state(false);
+	let deletingSingle = $state(false);
+
+	let emptyDialogOpen = $state(false);
+	let emptying = $state(false);
+
+	let loadSeq = 0;
+
+	let itemById = $derived.by(() => {
+		const map = new Map<string, TrashedImageResponse>();
+		for (const item of items) {
+			map.set(item.id, item);
+		}
+		return map;
+	});
+
+	async function handleError(err: unknown, fallback: string): Promise<string> {
+		if (err instanceof ApiError && err.status === 401) {
+			auth.clearSession();
+			await goto('/login', { replaceState: true });
+			return '';
+		}
+		return err instanceof ApiError ? err.detail : fallback;
+	}
+
+	async function loadInitial(seq: number) {
+		loading = true;
+		errorMessage = '';
+		try {
+			const res = await listTrashedImages({ limit: PAGE_LIMIT });
+			if (seq !== loadSeq) return;
+			items = res.items;
+			totalCount = res.total_count;
+			nextCursor = res.next_cursor;
+		} catch (err: unknown) {
+			if (seq !== loadSeq) return;
+			errorMessage = await handleError(err, 'ゴミ箱の読み込みに失敗しました');
+		} finally {
+			if (seq === loadSeq) {
+				loading = false;
+			}
+		}
+	}
+
+	async function loadMore() {
+		if (!nextCursor || loadingMore) return;
+		loadingMore = true;
+		const seq = loadSeq;
+		try {
+			const res = await listTrashedImages({
+				cursor: nextCursor,
+				limit: PAGE_LIMIT,
+			});
+			if (seq !== loadSeq) return;
+			const existing = new Set(items.map((item) => item.id));
+			items = [...items, ...res.items.filter((item) => !existing.has(item.id))];
+			totalCount = res.total_count;
+			nextCursor = res.next_cursor;
+		} catch (err: unknown) {
+			const msg = await handleError(err, '追加読み込みに失敗しました');
+			if (msg) toast.show(msg);
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	$effect(() => {
+		const seq = ++loadSeq;
+		void loadInitial(seq);
+	});
+
+	function setBusy(id: string, busy: boolean) {
+		if (busy) {
+			busyIds = { ...busyIds, [id]: true };
+		} else {
+			const next = { ...busyIds };
+			delete next[id];
+			busyIds = next;
+		}
+	}
+
+	async function handleRestore(item: TrashedImageResponse) {
+		if (busyIds[item.id] || emptying) return;
+		setBusy(item.id, true);
+		try {
+			await restoreImage(item.id);
+			items = items.filter((entry) => entry.id !== item.id);
+			totalCount = Math.max(0, totalCount - 1);
+			libraryEvents.notifyChanged();
+			toast.show('作品を復元しました');
+		} catch (err: unknown) {
+			const msg = await handleError(err, '作品の復元に失敗しました');
+			if (msg) toast.show(msg);
+		} finally {
+			setBusy(item.id, false);
+		}
+	}
+
+	function openDeleteDialog(item: TrashedImageResponse) {
+		if (busyIds[item.id] || emptying) return;
+		deleteTarget = item;
+		deleteDialogOpen = true;
+	}
+
+	async function confirmPermanentDelete() {
+		if (!deleteTarget || deletingSingle) return;
+		const target = deleteTarget;
+		deletingSingle = true;
+		setBusy(target.id, true);
+		try {
+			await permanentlyDeleteImage(target.id);
+			items = items.filter((entry) => entry.id !== target.id);
+			totalCount = Math.max(0, totalCount - 1);
+			deleteDialogOpen = false;
+			deleteTarget = null;
+			toast.show('作品を完全に削除しました');
+		} catch (err: unknown) {
+			const msg = await handleError(err, '完全削除に失敗しました');
+			if (msg) toast.show(msg);
+		} finally {
+			deletingSingle = false;
+			setBusy(target.id, false);
+		}
+	}
+
+	async function confirmEmptyTrash() {
+		if (emptying) return;
+		emptying = true;
+		try {
+			const res = await emptyTrash();
+			items = [];
+			totalCount = 0;
+			nextCursor = undefined;
+			emptyDialogOpen = false;
+			toast.show(
+				res.deleted_count > 0
+					? `${res.deleted_count} 件の作品を完全に削除しました`
+					: 'ゴミ箱はすでに空です',
+			);
+		} catch (err: unknown) {
+			const msg = await handleError(err, 'ゴミ箱を空にできませんでした');
+			if (msg) toast.show(msg);
+		} finally {
+			emptying = false;
+		}
+	}
+
+	function markLoaded(id: string, src: string) {
+		libraryEvents.markUrlLoaded(src);
+		if (!loadedIds[id]) {
+			loadedIds = { ...loadedIds, [id]: true };
+		}
+	}
+
+	function markFailed(id: string) {
+		if (!failedIds[id]) {
+			failedIds = { ...failedIds, [id]: true };
+		}
+	}
+</script>
+
+{#snippet trashCard(summary: ImageSummaryResponse)}
+	{@const item = itemById.get(summary.id)}
+	{#if item}
+		{@const src = imageFileUrl(item.id, 'thumbnail')}
+		{@const placeholder = thumbHashToDataUrl(item.thumbhash)}
+		{@const isLoaded =
+			Boolean(loadedIds[item.id]) || libraryEvents.hasLoadedUrl(src)}
+		{@const isFailed = Boolean(failedIds[item.id])}
+		{@const isBusy = Boolean(busyIds[item.id]) || emptying}
+		<div class={['trash-card', isBusy && 'trash-card-busy']}>
+			{#if !isFailed}
+				{#if placeholder}
+					<div
+						class={['card-placeholder', isLoaded && 'card-placeholder-hidden']}
+						aria-hidden="true"
+						style:background-image={`url("${placeholder}")`}
+					></div>
+				{/if}
+				<img
+					{src}
+					alt={item.original_filename}
+					loading="lazy"
+					decoding="async"
+					class={['card-img', isLoaded && 'card-img-loaded']}
+					onload={() => markLoaded(item.id, src)}
+					onerror={() => markFailed(item.id)}
+				>
+			{:else}
+				<div class="card-fallback" aria-hidden="true">
+					<Icon>broken_image</Icon>
+				</div>
+			{/if}
+
+			<div class="card-actions">
+				<IconButton
+					type="button"
+					variant="filled"
+					aria-label="復元"
+					title="復元"
+					disabled={isBusy}
+					onclick={() => void handleRestore(item)}
+				>
+					<Icon>restore_from_trash</Icon>
+				</IconButton>
+				<IconButton
+					type="button"
+					variant="filled"
+					aria-label="完全削除"
+					title="完全削除"
+					disabled={isBusy}
+					onclick={() => openDeleteDialog(item)}
+				>
+					<Icon>delete_forever</Icon>
+				</IconButton>
+			</div>
+
+			<div class="card-overlay">
+				<span class="card-filename" title={item.original_filename}>
+					{item.original_filename}
+				</span>
+				<div class="card-meta">
+					<span>{formatDimensions(item.width, item.height)}</span>
+					<span>{formatDateTime(item.deleted_at)}</span>
+				</div>
+			</div>
+		</div>
+	{/if}
+{/snippet}
+
+<div class="trash-page">
+	{#if !loading && totalCount > 0}
+		<div class="trash-toolbar">
+			<Button
+				variant="tonal"
+				type="button"
+				disabled={emptying}
+				onclick={() => {
+					emptyDialogOpen = true;
+				}}
+			>
+				{#snippet start()}
+					<Icon>delete_forever</Icon>
+				{/snippet}
+				ゴミ箱を空にする
+			</Button>
+		</div>
+	{/if}
+
+	{#if loading}
+		<div class="trash-loading">
+			<LoadingIndicator contained aria-label="ゴミ箱を読み込み中" />
+		</div>
+	{:else if errorMessage}
+		<div class="trash-error" role="alert">
+			<p>{errorMessage}</p>
+			<Button
+				variant="tonal"
+				type="button"
+				onclick={() => void loadInitial(++loadSeq)}
+			>
+				再試行
+			</Button>
+		</div>
+	{:else if items.length === 0}
+		<EmptyState
+			icon="delete"
+			headline="ゴミ箱は空です"
+			description="削除した作品はここに移動され、復元または完全削除できます。"
+		>
+			{#snippet action()}
+				<Button variant="tonal" href="/">ライブラリへ戻る</Button>
+			{/snippet}
+		</EmptyState>
+	{:else}
+		<MasonryGrid
+			{items}
+			hasMore={Boolean(nextCursor)}
+			{loadingMore}
+			onLoadMore={() => void loadMore()}
+			renderItem={trashCard}
+		/>
+
+		{#if loadingMore}
+			<div class="trash-loading-more">
+				<LoadingIndicator contained aria-label="追加読み込み中" />
+			</div>
+		{/if}
+	{/if}
+</div>
+
+<Dialog
+	bind:open={deleteDialogOpen}
+	headline="完全に削除しますか？"
+	supportingText={deleteTarget
+		? `「${deleteTarget.original_filename}」およびストレージ上のファイル・バリアント・タグ情報を完全に削除します。この操作は取り消せません。`
+		: ''}
+	closedby={deletingSingle ? 'none' : 'any'}
+>
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			disabled={deletingSingle}
+			onclick={() => {
+				deleteDialogOpen = false;
+			}}
+		>
+			キャンセル
+		</Button>
+		<Button
+			variant="filled"
+			type="button"
+			loading={deletingSingle}
+			loadingAriaLabel="削除中"
+			disabled={deletingSingle}
+			onclick={() => void confirmPermanentDelete()}
+		>
+			完全削除する
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	bind:open={emptyDialogOpen}
+	headline="ゴミ箱を空にしますか？"
+	supportingText={`ゴミ箱内の ${totalCount} 件の作品およびストレージ上のファイル・バリアント・タグ情報をすべて完全に削除します。この操作は取り消せません。`}
+	closedby={emptying ? 'none' : 'any'}
+>
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			disabled={emptying}
+			onclick={() => {
+				emptyDialogOpen = false;
+			}}
+		>
+			キャンセル
+		</Button>
+		<Button
+			variant="filled"
+			type="button"
+			loading={emptying}
+			loadingAriaLabel="削除中"
+			disabled={emptying}
+			onclick={() => void confirmEmptyTrash()}
+		>
+			空にする
+		</Button>
+	{/snippet}
+</Dialog>
+
+<style>
+	.trash-page {
+		display: flex;
+		flex-direction: column;
+		gap: 0.875rem;
+	}
+
+	.trash-toolbar {
+		display: flex;
+		justify-content: flex-end;
+	}
+
+	.trash-loading,
+	.trash-loading-more {
+		display: flex;
+		justify-content: center;
+		padding: 3rem 1rem;
+	}
+
+	.trash-loading-more {
+		padding: 1.5rem 1rem;
+	}
+
+	.trash-error {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.75rem;
+		padding: 3rem 1rem;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.trash-error p {
+		margin: 0;
+	}
+
+	.trash-card {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		overflow: hidden;
+		border-radius: var(--np-shape-corner-medium);
+		background-color: var(--np-color-surface-container-high);
+		color: #fff;
+		isolation: isolate;
+		transition: box-shadow var(--np-motion-expressive-fast-effects);
+	}
+
+	.trash-card:hover {
+		box-shadow: var(--np-elevation-1);
+	}
+
+	.trash-card-busy {
+		opacity: 0.65;
+	}
+
+	.card-placeholder {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		background-size: cover;
+		background-position: center;
+		pointer-events: none;
+		opacity: 1;
+		transition: opacity var(--np-motion-expressive-default-effects);
+		transition-delay: 120ms;
+	}
+
+	.card-placeholder-hidden {
+		opacity: 0;
+	}
+
+	.card-img {
+		position: relative;
+		z-index: 1;
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		opacity: 0;
+		transform: scale(1);
+		transition:
+			opacity var(--np-motion-expressive-default-effects),
+			transform var(--np-motion-expressive-fast-spatial);
+	}
+
+	.card-img-loaded {
+		opacity: 1;
+	}
+
+	.trash-card:hover .card-img-loaded,
+	.trash-card:focus-within .card-img-loaded {
+		transform: scale(1.025);
+	}
+
+	.card-fallback {
+		width: 100%;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: var(--np-color-on-surface-variant);
+		--np-icon-size: 2rem;
+	}
+
+	.card-actions {
+		position: absolute;
+		inset-block-start: 0.5rem;
+		inset-inline-end: 0.5rem;
+		z-index: 3;
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		opacity: 0;
+		transition: opacity var(--np-motion-expressive-fast-effects);
+		--np-icon-button-container-color: rgba(11, 15, 18, 0.72);
+		--np-icon-button-icon-color: #f7fafe;
+	}
+
+	.trash-card:hover .card-actions,
+	.trash-card:focus-within .card-actions {
+		opacity: 1;
+	}
+
+	@media (hover: none) {
+		.card-actions {
+			opacity: 1;
+		}
+	}
+
+	.card-overlay {
+		position: absolute;
+		inset-inline: 0;
+		inset-block-end: 0;
+		z-index: 2;
+		display: flex;
+		flex-direction: column;
+		gap: 0.2rem;
+		padding: 1.75rem 0.75rem 0.625rem;
+		background: linear-gradient(
+			to top,
+			rgba(11, 15, 18, 0.82) 0%,
+			rgba(11, 15, 18, 0.42) 55%,
+			transparent 100%
+		);
+		opacity: 0;
+		transition: opacity var(--np-motion-expressive-fast-effects);
+		pointer-events: none;
+	}
+
+	.trash-card:hover .card-overlay,
+	.trash-card:focus-within .card-overlay {
+		opacity: 1;
+	}
+
+	@media (hover: none) {
+		.card-overlay {
+			opacity: 1;
+			padding-top: 1.25rem;
+		}
+	}
+
+	.card-filename {
+		font-size: 0.8125rem;
+		font-weight: 500;
+		line-height: 1.2;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		color: #f7fafe;
+	}
+
+	.card-meta {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-size: 0.6875rem;
+		color: rgba(247, 250, 254, 0.85);
+	}
+</style>
