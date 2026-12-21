@@ -15,7 +15,13 @@
 		uploadProgress,
 	} from '#lib/events/upload-progress.svelte.ts';
 
-	let { withBottomBar = false }: { withBottomBar?: boolean } = $props();
+	let {
+		withBottomBar = false,
+		placement = 'bottom',
+	}: {
+		withBottomBar?: boolean;
+		placement?: 'top' | 'bottom';
+	} = $props();
 
 	let headerTitle = $derived.by(() => {
 		if (uploadProgress.activeCount > 0) {
@@ -82,6 +88,7 @@
 		class={[
 			'progress-float',
 			withBottomBar && 'with-bottom-bar',
+			placement === 'top' && 'is-top',
 			uploadProgress.expanded && 'is-expanded',
 		]}
 		aria-label="アップロード処理の進捗"
@@ -433,8 +440,90 @@
 		}
 	}
 
+	@keyframes progress-panel-enter-top {
+		from {
+			opacity: 0;
+			transform: translateY(-0.5rem) scale(0.95);
+		}
+		to {
+			opacity: 1;
+			transform: translateY(0) scale(1);
+		}
+	}
+
+	.progress-float.is-top {
+		inset-inline-start: 1rem;
+		inset-inline-end: 1rem;
+		inset-block-start: calc(4.5rem + env(safe-area-inset-top));
+		inset-block-end: auto;
+		width: auto;
+		max-width: calc(100vw - 2rem);
+		transform-origin: top center;
+	}
+
+	.progress-float.is-top:not(.is-expanded) {
+		width: fit-content;
+		min-width: min(14rem, calc(100vw - 2rem));
+		inset-inline-end: auto;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.progress-float.is-top {
+			animation: progress-panel-enter-top var(--np-motion-expressive-fast-spatial)
+				both;
+		}
+	}
+
+	.progress-float.is-top :global(.np-card-container.progress-card) {
+		--np-elevated-card-container-shape: var(--np-shape-corner-large);
+		border-radius: var(--np-shape-corner-large);
+	}
+
+	.progress-float.is-top:not(.is-expanded) :global(.np-card-container.progress-card) {
+		min-height: 3rem;
+	}
+
+	.progress-float.is-top:not(.is-expanded) :global(.np-card-container.progress-card > .np-card-content) {
+		min-height: 3rem;
+		display: flex;
+		flex-direction: column;
+		justify-content: center;
+		position: relative;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .progress-header {
+		gap: 0;
+		padding: 0 0.25rem 0 0.875rem;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .header-toggle {
+		gap: 0.5rem;
+		padding: 0.25rem 0;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .header-leading {
+		width: 1.25rem;
+		height: 1.25rem;
+		background-color: transparent;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .header-title {
+		font-size: 0.875rem;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .header-subtitle {
+		display: none;
+	}
+
+	.progress-float.is-top:not(.is-expanded) .overall-progress {
+		position: absolute;
+		inset-inline: 0.75rem;
+		inset-block-end: 0.25rem;
+		padding: 0;
+	}
+
 	@media (max-width: 599px) {
-		.progress-float {
+		.progress-float:not(.is-top) {
 			inset-inline-start: 1rem;
 			inset-inline-end: 1rem;
 			inset-block-end: calc(1rem + env(safe-area-inset-bottom));
@@ -442,26 +531,26 @@
 			max-width: calc(100vw - 6rem);
 		}
 
-		.progress-float.with-bottom-bar {
+		.progress-float:not(.is-top).with-bottom-bar {
 			inset-inline-start: 1rem;
 			inset-inline-end: 1rem;
 			inset-block-end: calc(5rem + env(safe-area-inset-bottom));
 		}
 
-		.progress-float.is-expanded {
+		.progress-float:not(.is-top).is-expanded {
 			max-width: calc(100vw - 2rem);
 		}
 
-		.progress-float :global(.np-card-container.progress-card) {
+		.progress-float:not(.is-top) :global(.np-card-container.progress-card) {
 			--np-elevated-card-container-shape: var(--np-shape-corner-large);
 			border-radius: var(--np-shape-corner-large);
 		}
 
-		.progress-float:not(.is-expanded) :global(.np-card-container.progress-card) {
+		.progress-float:not(.is-top):not(.is-expanded) :global(.np-card-container.progress-card) {
 			min-height: 3.5rem;
 		}
 
-		.progress-float:not(.is-expanded) :global(.np-card-container.progress-card > .np-card-content) {
+		.progress-float:not(.is-top):not(.is-expanded) :global(.np-card-container.progress-card > .np-card-content) {
 			min-height: 3.5rem;
 			display: flex;
 			flex-direction: column;
@@ -469,31 +558,31 @@
 			position: relative;
 		}
 
-		.progress-float:not(.is-expanded) .progress-header {
+		.progress-float:not(.is-top):not(.is-expanded) .progress-header {
 			gap: 0;
 			padding: 0 0.25rem 0 0.875rem;
 		}
 
-		.progress-float:not(.is-expanded) .header-toggle {
+		.progress-float:not(.is-top):not(.is-expanded) .header-toggle {
 			gap: 0.5rem;
 			padding: 0.25rem 0;
 		}
 
-		.progress-float:not(.is-expanded) .header-leading {
+		.progress-float:not(.is-top):not(.is-expanded) .header-leading {
 			width: 1.25rem;
 			height: 1.25rem;
 			background-color: transparent;
 		}
 
-		.progress-float:not(.is-expanded) .header-title {
+		.progress-float:not(.is-top):not(.is-expanded) .header-title {
 			font-size: 0.875rem;
 		}
 
-		.progress-float:not(.is-expanded) .header-subtitle {
+		.progress-float:not(.is-top):not(.is-expanded) .header-subtitle {
 			display: none;
 		}
 
-		.progress-float:not(.is-expanded) .overall-progress {
+		.progress-float:not(.is-top):not(.is-expanded) .overall-progress {
 			position: absolute;
 			inset-inline: 0.75rem;
 			inset-block-end: 0.25rem;

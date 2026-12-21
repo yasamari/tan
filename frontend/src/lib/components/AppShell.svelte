@@ -288,7 +288,10 @@
 {/if}
 
 <UploadDialog bind:open={uploadDialogOpen} />
-<UploadProgressPanel withBottomBar={showBottomBar} />
+<UploadProgressPanel
+	withBottomBar={showBottomBar}
+	placement={isArtworkRoute && isArtworkSheetWidth ? 'top' : 'bottom'}
+/>
 
 <style>
 	.shell {
