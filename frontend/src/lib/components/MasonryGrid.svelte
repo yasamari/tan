@@ -115,6 +115,7 @@
 	let prevLanes = untrack(() => lanes);
 	let prevColWidth = untrack(() => columnWidth);
 	let prevGap = untrack(() => gap);
+	let prevScrollMargin = untrack(() => scrollMargin);
 	let prevFirstId = untrack(() => items[0]?.id ?? '');
 	let prevCount = untrack(() => items.length);
 
@@ -130,11 +131,13 @@
 			currentLanes !== prevLanes ||
 			currentGap !== prevGap ||
 			Math.abs(currentColWidth - prevColWidth) >= 0.5;
+		const marginChanged = Math.abs(currentMargin - prevScrollMargin) >= 1;
 		const datasetReplaced = currentFirstId !== prevFirstId || count < prevCount;
 
 		prevLanes = currentLanes;
 		prevGap = currentGap;
 		prevColWidth = currentColWidth;
+		prevScrollMargin = currentMargin;
 		prevFirstId = currentFirstId;
 		prevCount = count;
 
@@ -150,17 +153,25 @@
 				getItemKey: (index) => items[index]?.id ?? index,
 				estimateSize: (index) => estimateItemHeight(index, currentColWidth),
 			});
-			if (layoutChanged || datasetReplaced) {
+			if (layoutChanged || marginChanged || datasetReplaced) {
 				$virtualizer.measure();
 			}
 		});
 	});
 
 	let virtualItems = $derived($virtualizer.getVirtualItems());
+	let maxVisibleEnd = $derived.by(() => {
+		let max = 0;
+		for (const virtualItem of virtualItems) {
+			const end = virtualItem.start - scrollMargin + virtualItem.size;
+			if (end > max) max = end;
+		}
+		return max;
+	});
 	let totalHeight = $derived(
 		items.length === 0
 			? 0
-			: Math.max(0, $virtualizer.getTotalSize() - scrollMargin),
+			: Math.max(0, $virtualizer.getTotalSize() - scrollMargin, maxVisibleEnd),
 	);
 
 	// Prefetch the next page as the user approaches the end of the virtualized masonry list.

@@ -311,9 +311,14 @@
 		position: sticky;
 		top: 0;
 		height: 100dvh;
+		overflow-y: auto;
 		z-index: 9;
 		background-color: var(--np-color-surface-container-low);
 		--np-navigation-rail-container-color: var(--np-color-surface-container-low);
+	}
+
+	.shell-rail-pane :global(.np-navigation-rail) {
+		min-height: 100%;
 	}
 
 	.shell-main-pane {
@@ -334,7 +339,7 @@
 	}
 
 	.shell-compact .shell-content.with-bottom-bar {
-		padding-bottom: 6rem;
+		padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 	}
 
 	.shell-content.shell-content-wide {
@@ -342,7 +347,7 @@
 	}
 
 	.shell-compact .shell-content.shell-content-wide.with-bottom-bar {
-		padding-bottom: 6rem;
+		padding-bottom: calc(6rem + env(safe-area-inset-bottom));
 	}
 
 	.shell-content-inner {
