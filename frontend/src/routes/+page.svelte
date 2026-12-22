@@ -139,6 +139,9 @@
 	let lastRevision = initialCachedView
 		? initialCachedView.revision
 		: untrack(() => libraryEvents.revision);
+	let lastBackgroundRevision = untrack(() => libraryEvents.backgroundRevision);
+	let lastRemovedSeq = untrack(() => libraryEvents.lastRemovedImage?.seq ?? 0);
+	let hasPendingUpdates = $state(false);
 	let usedInitialCache = Boolean(initialCachedView);
 	let lastGridWidth = initialCachedView?.containerWidth ?? 0;
 	let lastGridMargin = initialCachedView?.scrollMargin ?? 0;
@@ -256,7 +259,7 @@
 		});
 	});
 
-	// Refresh when uploads or deletions increment libraryEvents.revision.
+	// Refresh immediately when explicit user actions (upload, delete, restore) change the library.
 	$effect(() => {
 		const rev = libraryEvents.revision;
 		if (rev !== lastRevision) {
@@ -264,6 +267,48 @@
 			void loadInitial(true);
 		}
 	});
+
+	// Remove rejected/deleted images in-place without refetching or losing scroll position.
+	$effect(() => {
+		const removed = libraryEvents.lastRemovedImage;
+		if (!removed || removed.seq === lastRemovedSeq) return;
+		lastRemovedSeq = removed.seq;
+		untrack(() => {
+			if (items.some((item) => item.id === removed.id)) {
+				items = items.filter((item) => item.id !== removed.id);
+			}
+		});
+	});
+
+	// Handle background SSE updates (imports, variant generation, tagging) without disrupting
+	// active searches, custom sorts, loaded pages, or scroll position.
+	$effect(() => {
+		const bgRev = libraryEvents.backgroundRevision;
+		if (bgRev === lastBackgroundRevision) return;
+		lastBackgroundRevision = bgRev;
+
+		const isSafeToAutoRefresh = untrack(
+			() =>
+				!hasActiveFilters &&
+				sort === 'newest' &&
+				items.length <= 60 &&
+				(typeof window === 'undefined' || window.scrollY <= 120),
+		);
+
+		if (isSafeToAutoRefresh) {
+			void loadInitial(true);
+		} else {
+			hasPendingUpdates = true;
+		}
+	});
+
+	function handleManualRefresh() {
+		hasPendingUpdates = false;
+		if (typeof window !== 'undefined' && window.scrollY > 0) {
+			window.scrollTo({ top: 0, behavior: 'smooth' });
+		}
+		void loadInitial(true);
+	}
 
 	function buildApiParams(cursor?: string) {
 		const includeTags = tokens
@@ -289,6 +334,7 @@
 		const seq = ++activeFetchSeq;
 		errorMessage = '';
 		loadingMore = false;
+		hasPendingUpdates = false;
 		if (!keepItemsWhileRefreshing || items.length === 0) {
 			initialLoading = true;
 		}
@@ -467,6 +513,21 @@
 						未タグ
 					</Button>
 				</ButtonGroup>
+
+				{#if hasPendingUpdates}
+					<Button
+						variant="tonal"
+						size="xs"
+						type="button"
+						title="新しい更新を読み込む"
+						onclick={handleManualRefresh}
+					>
+						{#snippet start()}
+							<Icon>refresh</Icon>
+						{/snippet}
+						更新あり
+					</Button>
+				{/if}
 
 				<Button
 					variant={groupBy === 'post' ? 'filled' : 'tonal'}

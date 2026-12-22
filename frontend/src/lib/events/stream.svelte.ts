@@ -98,6 +98,10 @@ class EventStreamClient {
 
 		uploadProgress.applyEvent(parsed);
 
+		if (parsed.type === 'image.validation.rejected' && parsed.image_id) {
+			libraryEvents.removeImageId(parsed.image_id);
+		}
+
 		if (
 			parsed.type === 'image.variants.ready' ||
 			parsed.type === 'image.validation.rejected' ||
@@ -140,7 +144,7 @@ class EventStreamClient {
 			this.refreshTimer = setTimeout(() => {
 				this.refreshTimer = null;
 				this.refreshBurstMode = false;
-				libraryEvents.notifyChanged();
+				libraryEvents.notifyBackgroundChanged();
 			}, IMPORT_BURST_REFRESH_MS);
 			return;
 		}
@@ -151,7 +155,7 @@ class EventStreamClient {
 		this.refreshBurstMode = false;
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = null;
-			libraryEvents.notifyChanged();
+			libraryEvents.notifyBackgroundChanged();
 		}, REFRESH_DEBOUNCE_MS);
 	}
 }

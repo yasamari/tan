@@ -78,10 +78,13 @@ export function isPlainLeftClick(event: MouseEvent): boolean {
 
 class LibraryEventsStore {
 	revision = $state(0);
+	backgroundRevision = $state(0);
+	lastRemovedImage = $state<{ id: string; seq: number } | null>(null);
 	navContext = $state<LibraryNavContext>({
 		imageIds: [],
 		returnUrl: '/',
 	});
+	private removedSeq = 0;
 	private libraryViewCache = new Map<string, LibraryViewCache>();
 	private pendingLibraryScrollRestore = false;
 	private artworkScrollCache = new Map<string, ArtworkScrollSnapshot>();
@@ -89,9 +92,14 @@ class LibraryEventsStore {
 	private similarCache = new Map<string, SimilarArtworksCacheEntry>();
 	private loadedImageUrls = new Set<string>();
 
-	/** Increments the library revision so active views refresh after uploads or deletions. */
+	/** Increments the explicit user-mutation revision (uploads, deletes, restores). */
 	notifyChanged() {
 		this.revision += 1;
+	}
+
+	/** Increments the background SSE revision (imports, variant generation, tagging). */
+	notifyBackgroundChanged() {
+		this.backgroundRevision += 1;
 	}
 
 	/** Saves the currently visible artwork sequence and return URL for detail navigation. */
@@ -102,8 +110,10 @@ class LibraryEventsStore {
 		};
 	}
 
-	/** Removes a deleted image ID from the active detail navigation context. */
+	/** Removes a deleted or rejected image ID from caches and active navigation context. */
 	removeImageId(id: string) {
+		this.removedSeq += 1;
+		this.lastRemovedImage = { id, seq: this.removedSeq };
 		this.artworkScrollCache.delete(id);
 		this.detailCache.delete(id);
 		this.similarCache.delete(id);
