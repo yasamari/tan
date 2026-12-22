@@ -31,6 +31,7 @@ func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 
 	imageIDs := make([]uuid.UUID, 0, len(listRes.Jobs))
 	parsedImageIDs := make(map[int64]uuid.UUID, len(listRes.Jobs))
+	parsedTargets := make(map[int64]string, len(listRes.Jobs))
 	targetKinds := make(map[int64]string, len(listRes.Jobs))
 
 	for _, row := range listRes.Jobs {
@@ -45,12 +46,29 @@ func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 				parsedImageIDs[row.ID] = args.ImageID
 				imageIDs = append(imageIDs, args.ImageID)
 			}
+		case KindValidateImage:
+			targetKinds[row.ID] = FailedJobTargetKindImage
+			var args ValidateImageArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil && args.ImageID != uuid.Nil {
+				parsedImageIDs[row.ID] = args.ImageID
+				imageIDs = append(imageIDs, args.ImageID)
+			}
 		case KindTagImage:
 			targetKinds[row.ID] = FailedJobTargetKindImage
 			var args TagImageArgs
 			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil && args.ImageID != uuid.Nil {
 				parsedImageIDs[row.ID] = args.ImageID
 				imageIDs = append(imageIDs, args.ImageID)
+			}
+		case KindImportMedia:
+			targetKinds[row.ID] = FailedJobTargetKindImport
+			var args ImportMediaArgs
+			if err := json.Unmarshal(row.EncodedArgs, &args); err == nil {
+				if args.TargetURL != "" {
+					parsedTargets[row.ID] = args.TargetURL
+				} else if args.SourceID != nil {
+					parsedTargets[row.ID] = args.SourceID.String()
+				}
 			}
 		case KindBulkEnqueueTask:
 			var args BulkEnqueueTaskArgs
@@ -99,6 +117,8 @@ func (m *AdminService) GetOverview(ctx context.Context) (*Overview, error) {
 			} else {
 				target = imgID.String()
 			}
+		} else if label, ok := parsedTargets[row.ID]; ok {
+			target = label
 		}
 
 		var errMsg, trace string

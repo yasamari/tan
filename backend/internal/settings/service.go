@@ -68,6 +68,21 @@ func (s *Service) TagIndexSettings() TagIndexSettings {
 	return s.Snapshot().TagIndex
 }
 
+// ValidationSettings returns the current effective pre-stage validation and classification settings.
+func (s *Service) ValidationSettings() ValidationSettings {
+	return s.Snapshot().Validation
+}
+
+// ImporterSettings returns the current effective gallery-dl importer settings.
+func (s *Service) ImporterSettings() ImporterSettings {
+	return s.Snapshot().Importer
+}
+
+// TrashSettings returns the current effective trash auto-purge settings.
+func (s *Service) TrashSettings() TrashSettings {
+	return s.Snapshot().Trash
+}
+
 // OnChange registers a callback invoked whenever the settings snapshot changes.
 func (s *Service) OnChange(fn func(Snapshot)) {
 	if fn == nil {
@@ -153,6 +168,54 @@ func (s *Service) Reload(ctx context.Context) (Snapshot, error) {
 			next.TagIndex = tis
 			next.TagIndexIsDefault = false
 			next.TagIndexUpdatedAt = &t
+
+		case KeyValidation:
+			var vs ValidationSettings
+			if err := json.Unmarshal(row.Value, &vs); err != nil {
+				s.logger.Warn("ignoring malformed validation settings in database", "error", err)
+				continue
+			}
+			vs = vs.Normalize()
+			if err := vs.Validate(); err != nil {
+				s.logger.Warn("ignoring invalid validation settings in database", "error", err)
+				continue
+			}
+			t := row.UpdatedAt
+			next.Validation = vs
+			next.ValidationIsDefault = false
+			next.ValidationUpdatedAt = &t
+
+		case KeyImporter:
+			var is ImporterSettings
+			if err := json.Unmarshal(row.Value, &is); err != nil {
+				s.logger.Warn("ignoring malformed importer settings in database", "error", err)
+				continue
+			}
+			is = is.Normalize()
+			if err := is.Validate(); err != nil {
+				s.logger.Warn("ignoring invalid importer settings in database", "error", err)
+				continue
+			}
+			t := row.UpdatedAt
+			next.Importer = is
+			next.ImporterIsDefault = false
+			next.ImporterUpdatedAt = &t
+
+		case KeyTrash:
+			var ts TrashSettings
+			if err := json.Unmarshal(row.Value, &ts); err != nil {
+				s.logger.Warn("ignoring malformed trash settings in database", "error", err)
+				continue
+			}
+			ts = ts.Normalize()
+			if err := ts.Validate(); err != nil {
+				s.logger.Warn("ignoring invalid trash settings in database", "error", err)
+				continue
+			}
+			t := row.UpdatedAt
+			next.Trash = ts
+			next.TrashIsDefault = false
+			next.TrashUpdatedAt = &t
 		}
 	}
 
@@ -295,6 +358,111 @@ func (s *Service) ResetTagIndex(ctx context.Context) (Snapshot, error) {
 	snap.TagIndex = DefaultTagIndexSettings()
 	snap.TagIndexIsDefault = true
 	snap.TagIndexUpdatedAt = nil
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// UpdateValidation validates and persists pre-stage validation/classification settings.
+func (s *Service) UpdateValidation(ctx context.Context, next ValidationSettings) (Snapshot, error) {
+	next = next.Normalize()
+	if err := next.Validate(); err != nil {
+		return s.Snapshot(), err
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("marshal validation settings: %w", err)
+	}
+	updatedAt, err := s.repo.UpsertAndNotify(ctx, KeyValidation, raw)
+	if err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Validation = next
+	snap.ValidationIsDefault = false
+	snap.ValidationUpdatedAt = &updatedAt
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// ResetValidation deletes the DB override for validation settings.
+func (s *Service) ResetValidation(ctx context.Context) (Snapshot, error) {
+	if err := s.repo.DeleteAndNotify(ctx, KeyValidation); err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Validation = DefaultValidationSettings()
+	snap.ValidationIsDefault = true
+	snap.ValidationUpdatedAt = nil
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// UpdateImporter validates and persists gallery-dl importer settings.
+func (s *Service) UpdateImporter(ctx context.Context, next ImporterSettings) (Snapshot, error) {
+	next = next.Normalize()
+	if err := next.Validate(); err != nil {
+		return s.Snapshot(), err
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("marshal importer settings: %w", err)
+	}
+	updatedAt, err := s.repo.UpsertAndNotify(ctx, KeyImporter, raw)
+	if err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Importer = next
+	snap.ImporterIsDefault = false
+	snap.ImporterUpdatedAt = &updatedAt
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// ResetImporter deletes the DB override for importer settings.
+func (s *Service) ResetImporter(ctx context.Context) (Snapshot, error) {
+	if err := s.repo.DeleteAndNotify(ctx, KeyImporter); err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Importer = DefaultImporterSettings()
+	snap.ImporterIsDefault = true
+	snap.ImporterUpdatedAt = nil
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// UpdateTrash validates and persists trash auto-purge settings.
+func (s *Service) UpdateTrash(ctx context.Context, next TrashSettings) (Snapshot, error) {
+	next = next.Normalize()
+	if err := next.Validate(); err != nil {
+		return s.Snapshot(), err
+	}
+	raw, err := json.Marshal(next)
+	if err != nil {
+		return s.Snapshot(), fmt.Errorf("marshal trash settings: %w", err)
+	}
+	updatedAt, err := s.repo.UpsertAndNotify(ctx, KeyTrash, raw)
+	if err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Trash = next
+	snap.TrashIsDefault = false
+	snap.TrashUpdatedAt = &updatedAt
+	s.apply(snap)
+	return snap.Clone(), nil
+}
+
+// ResetTrash deletes the DB override for trash auto-purge settings.
+func (s *Service) ResetTrash(ctx context.Context) (Snapshot, error) {
+	if err := s.repo.DeleteAndNotify(ctx, KeyTrash); err != nil {
+		return s.Snapshot(), err
+	}
+	snap := s.Snapshot()
+	snap.Trash = DefaultTrashSettings()
+	snap.TrashIsDefault = true
+	snap.TrashUpdatedAt = nil
 	s.apply(snap)
 	return snap.Clone(), nil
 }

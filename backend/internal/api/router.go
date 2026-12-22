@@ -100,8 +100,9 @@ func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		registerImageRoutes(authed, deps.ImageService, deps.LibraryService, deps.TagService, deps.Logger)
 		registerTrashRoutes(authed, deps.ImageService, deps.LibraryService, deps.Logger)
 		registerTagRoutes(authed, deps.TagService, deps.Logger)
+		registerImportRoutes(authed, admin, deps.ImportService, deps.Logger)
 		registerAdminRoutes(admin, deps.AdminJobService, deps.Logger)
-		registerAdminSettingsRoutes(admin, deps.SettingsService, deps.EmbeddingStats, deps.Logger)
+		registerAdminSettingsRoutes(admin, deps.SettingsService, deps.ImportService, deps.EmbeddingStats, deps.Logger)
 
 		if deps.EventHub != nil {
 			mux.Handle("/api/v1/events", newEventsHandler(deps.AuthService, cfg.Auth.CookieName, deps.EventHub, deps.Logger))

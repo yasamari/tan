@@ -56,11 +56,17 @@ type batchJobInserter interface {
 // BulkEnqueueTaskWorker paginates target images in keyset batches and enqueues per-image River jobs.
 type BulkEnqueueTaskWorker struct {
 	river.WorkerDefaults[BulkEnqueueTaskArgs]
-	imageRepo db.ImageRepository
-	tagRepo   db.TagRepository
-	inserter  batchJobInserter
-	pageSize  int
-	logger    *slog.Logger
+	imageRepo      db.ImageRepository
+	tagRepo        db.TagRepository
+	validationRepo db.ValidationRepository
+	inserter       batchJobInserter
+	pageSize       int
+	logger         *slog.Logger
+}
+
+// SetValidationRepository attaches an optional ValidationRepository for bulk validation tasks.
+func (w *BulkEnqueueTaskWorker) SetValidationRepository(repo db.ValidationRepository) {
+	w.validationRepo = repo
 }
 
 // NewBulkEnqueueTaskWorker constructs a BulkEnqueueTaskWorker.
@@ -115,7 +121,7 @@ func (w *BulkEnqueueTaskWorker) Work(ctx context.Context, job *river.Job[BulkEnq
 		}
 		if job.Args.Scope == RunScopeMissing {
 			fetch = func(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
-				return w.imageRepo.ListImageIDsMissingVariants(ctx, kinds, afterID, limit)
+				return w.imageRepo.ListImageIDsMissingVariants(ctx, kinds, imaging.CurrentVariantSpecVersion, afterID, limit)
 			}
 		} else {
 			fetch = func(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
@@ -124,6 +130,23 @@ func (w *BulkEnqueueTaskWorker) Work(ctx context.Context, job *river.Job[BulkEnq
 		}
 		makeArgs = func(id uuid.UUID) river.JobArgs {
 			return GenerateImageVariantsArgs{ImageID: id}
+		}
+
+	case TaskImageValidation:
+		if w.validationRepo == nil {
+			return errors.New("validation repository is unavailable")
+		}
+		if job.Args.Scope == RunScopeMissing {
+			fetch = func(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
+				return w.validationRepo.ListImageIDsMissingValidation(ctx, afterID, limit)
+			}
+		} else {
+			fetch = func(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
+				return w.validationRepo.ListImageIDsWithPreviewForValidation(ctx, afterID, limit)
+			}
+		}
+		makeArgs = func(id uuid.UUID) river.JobArgs {
+			return ValidateImageArgs{ImageID: id, EnqueueTagging: job.Args.Scope == RunScopeMissing}
 		}
 
 	case TaskImageTagging:

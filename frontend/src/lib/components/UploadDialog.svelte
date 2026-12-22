@@ -8,10 +8,16 @@
 		LinearProgress,
 		List,
 		ListItem,
+		SegmentedButton,
+		Switch,
+		TextField,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
-	import { uploadImage } from '#lib/api/generated/endpoints.ts';
+	import {
+		submitUrlImport,
+		uploadImage,
+	} from '#lib/api/generated/endpoints.ts';
 	import type { ImageResponse } from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import { uploadProgress } from '#lib/events/upload-progress.svelte.ts';
@@ -19,7 +25,20 @@
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 
+	type DialogMode = 'file' | 'url';
+	type RealClsChoice = 'default' | 'on' | 'off';
 	type QueueStatus = 'pending' | 'uploading' | 'done' | 'error';
+
+	const modeOptions = [
+		{ value: 'file', label: 'ファイル' },
+		{ value: 'url', label: 'URL' },
+	];
+
+	const realClsOptions = [
+		{ value: 'default', label: '既定' },
+		{ value: 'on', label: 'オン' },
+		{ value: 'off', label: 'オフ' },
+	];
 
 	interface UploadQueueItem {
 		id: string;
@@ -34,6 +53,13 @@
 	const TOUCH_MEDIA_QUERY = '(hover: none) and (pointer: coarse)';
 
 	let { open = $bindable(false) }: { open?: boolean } = $props();
+
+	let mode = $state<DialogMode>('file');
+	let urlInput = $state('');
+	let urlRealCls = $state<RealClsChoice>('default');
+	let urlForceReimport = $state(false);
+	let urlSubmitting = $state(false);
+	let urlError = $state('');
 
 	let queue = $state<UploadQueueItem[]>([]);
 	let uploading = $state(false);
@@ -123,11 +149,70 @@
 		queue = [];
 	}
 
+	let parsedUrls = $derived(
+		urlInput
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter((line) => line.length > 0),
+	);
+
 	function closeDialog() {
-		if (uploading) return;
+		if (uploading || urlSubmitting) return;
 		open = false;
+		urlError = '';
 		if (queue.length > 0 && actionableCount === 0) {
 			queue = [];
+		}
+	}
+
+	async function startUrlImport() {
+		if (urlSubmitting || parsedUrls.length === 0) return;
+		urlSubmitting = true;
+		urlError = '';
+
+		const enableRealCls = urlRealCls === 'default' ? null : urlRealCls === 'on';
+		let submitted = 0;
+		const failedLines: string[] = [];
+
+		for (const rawUrl of parsedUrls) {
+			try {
+				const run = await submitUrlImport({
+					url: rawUrl,
+					enable_real_cls: enableRealCls,
+					force_reimport: urlForceReimport,
+				});
+				submitted += 1;
+				uploadProgress.applyImportEvent({
+					type: 'import.started',
+					run_id: run.id,
+					target_url: run.target_url,
+					ts: run.created_at,
+				});
+			} catch (err: unknown) {
+				if (err instanceof ApiError && err.status === 401) {
+					urlSubmitting = false;
+					open = false;
+					auth.clearSession();
+					await goto('/login', { replaceState: true });
+					return;
+				}
+				failedLines.push(
+					`${rawUrl}: ${err instanceof ApiError ? err.detail : '登録に失敗しました'}`,
+				);
+			}
+		}
+
+		urlSubmitting = false;
+		if (failedLines.length === 0) {
+			toast.show(`${submitted} 件の URL 取り込みを開始しました`);
+			urlInput = '';
+			urlForceReimport = false;
+			open = false;
+		} else {
+			urlError = failedLines.join('\n');
+			if (submitted > 0) {
+				toast.show(`${submitted} 件開始しました（一部エラーがあります）`);
+			}
 		}
 	}
 
@@ -220,116 +305,163 @@
 
 <Dialog
 	bind:open
-	headline="画像をアップロード"
-	supportingText="PNG・JPEG・WebP・GIF・AVIF・BMP 形式の画像を保存します。"
-	closedby={uploading ? 'none' : 'any'}
+	headline={mode === 'file' ? '画像をアップロード' : 'URL から取り込む'}
+	supportingText={mode === 'file'
+		? 'PNG・JPEG・WebP・GIF・AVIF・BMP 形式の画像を保存します。'
+		: 'URL を指定して画像を取り込みます。'}
+	closedby={uploading || urlSubmitting ? 'none' : 'any'}
 	class="upload-dialog"
 >
 	<div class="upload-body">
-		<input
-			bind:this={fileInput}
-			type="file"
-			accept={ACCEPT_TYPES}
-			multiple
-			hidden
-			onchange={handleFileChange}
-		>
+		<div class="mode-switch">
+			<SegmentedButton
+				name="upload-dialog-mode"
+				options={modeOptions}
+				bind:group={mode}
+			/>
+		</div>
 
-		{#if isTouchDevice}
-			<div class="touch-picker">
-				<Button
-					variant="tonal"
-					size="m"
+		{#if mode === 'file'}
+			<input
+				bind:this={fileInput}
+				type="file"
+				accept={ACCEPT_TYPES}
+				multiple
+				hidden
+				onchange={handleFileChange}
+			>
+
+			{#if isTouchDevice}
+				<div class="touch-picker">
+					<Button
+						variant="tonal"
+						size="m"
+						type="button"
+						class="touch-select-btn"
+						disabled={uploading}
+						onclick={() => fileInput?.click()}
+					>
+						{#snippet start()}
+							<Icon>add_photo_alternate</Icon>
+						{/snippet}
+						画像を選択
+					</Button>
+					<span class="dropzone-hint"
+						>複数ファイルの同時選択に対応しています</span
+					>
+				</div>
+			{:else}
+				<button
 					type="button"
-					class="touch-select-btn"
+					class={['dropzone', dragActive && 'dropzone-active']}
 					disabled={uploading}
 					onclick={() => fileInput?.click()}
+					ondragover={handleDragOver}
+					ondragleave={handleDragLeave}
+					ondrop={handleDrop}
 				>
-					{#snippet start()}
-						<Icon>add_photo_alternate</Icon>
-					{/snippet}
-					画像を選択
-				</Button>
-				<span class="dropzone-hint"
-					>複数ファイルの同時選択に対応しています</span
-				>
-			</div>
+					<span class="dropzone-icon" aria-hidden="true">
+						<Icon>cloud_upload</Icon>
+					</span>
+					<span class="dropzone-title">
+						クリックして画像を選択、またはここにドロップ
+					</span>
+					<span class="dropzone-hint"
+						>複数ファイルの同時選択に対応しています</span
+					>
+				</button>
+			{/if}
+
+			{#if uploading && queue.length > 0}
+				<LinearProgress
+					value={completedCount}
+					max={queue.length}
+					wavy
+					aria-label="アップロード進捗"
+				/>
+			{/if}
+
+			{#if queue.length > 0}
+				<div class="queue-header">
+					<span class="queue-count">{queue.length} 件選択中</span>
+					{#if !uploading}
+						<Button variant="text" size="xs" type="button" onclick={clearAll}>
+							すべてクリア
+						</Button>
+					{/if}
+				</div>
+
+				<div class="queue-list-scroll">
+					<List>
+						{#each queue as item, idx (item.id)}
+							{#if idx > 0}
+								<Divider />
+							{/if}
+							<ListItem type="text" supportingText={itemSupportingText(item)}>
+								{#snippet start()}
+									{#if item.status === 'uploading'}
+										<CircularProgress
+											indeterminate
+											aria-label="アップロード中"
+										/>
+									{:else if item.status === 'done'}
+										<span class="status-done"><Icon>check_circle</Icon></span>
+									{:else if item.status === 'error'}
+										<span class="status-error"><Icon>error</Icon></span>
+									{:else}
+										<Icon>image</Icon>
+									{/if}
+								{/snippet}
+
+								<span class="file-name">{item.file.name}</span>
+
+								{#snippet end()}
+									{#if !uploading && item.status !== 'uploading'}
+										<IconButton
+											type="button"
+											aria-label={`${item.file.name} を削除`}
+											onclick={() => removeItem(item.id)}
+										>
+											<Icon>close</Icon>
+										</IconButton>
+									{/if}
+								{/snippet}
+							</ListItem>
+						{/each}
+					</List>
+				</div>
+			{/if}
 		{:else}
-			<button
-				type="button"
-				class={['dropzone', dragActive && 'dropzone-active']}
-				disabled={uploading}
-				onclick={() => fileInput?.click()}
-				ondragover={handleDragOver}
-				ondragleave={handleDragLeave}
-				ondrop={handleDrop}
-			>
-				<span class="dropzone-icon" aria-hidden="true">
-					<Icon>cloud_upload</Icon>
-				</span>
-				<span class="dropzone-title">
-					クリックして画像を選択、またはここにドロップ
-				</span>
-				<span class="dropzone-hint"
-					>複数ファイルの同時選択に対応しています</span
-				>
-			</button>
-		{/if}
+			<div class="url-import-form">
+				<TextField
+					label="URL（改行区切りで複数指定可）"
+					variant="filled"
+					type="textarea"
+					rows={3}
+					placeholder="https://example.com/..."
+					bind:value={urlInput}
+				/>
 
-		{#if uploading && queue.length > 0}
-			<LinearProgress
-				value={completedCount}
-				max={queue.length}
-				wavy
-				aria-label="アップロード進捗"
-			/>
-		{/if}
+				<div class="url-option-group">
+					<span class="url-option-label">実写の自動除外</span>
+					<SegmentedButton
+						name="url-real-cls"
+						options={realClsOptions}
+						bind:group={urlRealCls}
+					/>
+				</div>
 
-		{#if queue.length > 0}
-			<div class="queue-header">
-				<span class="queue-count">{queue.length} 件選択中</span>
-				{#if !uploading}
-					<Button variant="text" size="xs" type="button" onclick={clearAll}>
-						すべてクリア
-					</Button>
+				<div class="url-switch-row">
+					<span class="url-option-label">取り込み済みの画像も再取得する</span>
+					<Switch
+						bind:selected={urlForceReimport}
+						aria-label="取り込み済みの画像も再取得する"
+					/>
+				</div>
+
+				{#if urlError}
+					<p class="url-error" role="alert">{urlError}</p>
 				{/if}
-			</div>
-
-			<div class="queue-list-scroll">
-				<List>
-					{#each queue as item, idx (item.id)}
-						{#if idx > 0}
-							<Divider />
-						{/if}
-						<ListItem type="text" supportingText={itemSupportingText(item)}>
-							{#snippet start()}
-								{#if item.status === 'uploading'}
-									<CircularProgress indeterminate aria-label="アップロード中" />
-								{:else if item.status === 'done'}
-									<span class="status-done"><Icon>check_circle</Icon></span>
-								{:else if item.status === 'error'}
-									<span class="status-error"><Icon>error</Icon></span>
-								{:else}
-									<Icon>image</Icon>
-								{/if}
-							{/snippet}
-
-							<span class="file-name">{item.file.name}</span>
-
-							{#snippet end()}
-								{#if !uploading && item.status !== 'uploading'}
-									<IconButton
-										type="button"
-										aria-label={`${item.file.name} を削除`}
-										onclick={() => removeItem(item.id)}
-									>
-										<Icon>close</Icon>
-									</IconButton>
-								{/if}
-							{/snippet}
-						</ListItem>
-					{/each}
-				</List>
 			</div>
 		{/if}
 	</div>
@@ -338,24 +470,40 @@
 		<Button
 			variant="text"
 			type="button"
-			disabled={uploading}
+			disabled={uploading || urlSubmitting}
 			onclick={closeDialog}
 		>
 			閉じる
 		</Button>
-		<Button
-			variant="filled"
-			type="button"
-			loading={uploading}
-			loadingAriaLabel="アップロード中"
-			disabled={uploading || actionableCount === 0}
-			onclick={startUpload}
-		>
-			{#snippet start()}
-				<Icon>upload</Icon>
-			{/snippet}
-			アップロード{actionableCount > 0 ? ` (${actionableCount})` : ''}
-		</Button>
+		{#if mode === 'file'}
+			<Button
+				variant="filled"
+				type="button"
+				loading={uploading}
+				loadingAriaLabel="アップロード中"
+				disabled={uploading || actionableCount === 0}
+				onclick={startUpload}
+			>
+				{#snippet start()}
+					<Icon>upload</Icon>
+				{/snippet}
+				アップロード{actionableCount > 0 ? ` (${actionableCount})` : ''}
+			</Button>
+		{:else}
+			<Button
+				variant="filled"
+				type="button"
+				loading={urlSubmitting}
+				loadingAriaLabel="取り込み開始中"
+				disabled={urlSubmitting || parsedUrls.length === 0}
+				onclick={startUrlImport}
+			>
+				{#snippet start()}
+					<Icon>link</Icon>
+				{/snippet}
+				取り込む{parsedUrls.length > 0 ? ` (${parsedUrls.length})` : ''}
+			</Button>
+		{/if}
 	{/snippet}
 </Dialog>
 
@@ -478,5 +626,46 @@
 	.status-error {
 		display: inline-flex;
 		color: var(--np-color-error);
+	}
+
+	.mode-switch {
+		display: flex;
+		width: 100%;
+	}
+
+	.mode-switch > :global(*) {
+		width: 100%;
+	}
+
+	.url-import-form {
+		display: flex;
+		flex-direction: column;
+		gap: 0.875rem;
+	}
+
+	.url-option-group {
+		display: flex;
+		flex-direction: column;
+		gap: 0.375rem;
+	}
+
+	.url-option-label {
+		font-size: 0.8125rem;
+		font-weight: 500;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.url-switch-row {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.url-error {
+		margin: 0;
+		font-size: 0.8125rem;
+		color: var(--np-color-error);
+		white-space: pre-wrap;
 	}
 </style>

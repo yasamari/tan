@@ -16,6 +16,7 @@ type Notifier interface {
 	Notify(ctx context.Context, channel, payload string) error
 	NotifyJSON(ctx context.Context, channel string, payload any) error
 	NotifyImageEvent(ctx context.Context, ev ImageEvent) error
+	NotifyImportEvent(ctx context.Context, ev ImportEvent) error
 }
 
 // BunNotifier emits PostgreSQL NOTIFY messages, automatically participating in
@@ -64,6 +65,15 @@ func (n *BunNotifier) NotifyImageEvent(ctx context.Context, ev ImageEvent) error
 		return fmt.Errorf("marshal image event %q: %w", ev.Type, err)
 	}
 	return n.Notify(ctx, ChannelImageEvents, string(raw))
+}
+
+func (n *BunNotifier) NotifyImportEvent(ctx context.Context, ev ImportEvent) error {
+	ev.Error = truncateUTF8(strings.TrimSpace(ev.Error), 512)
+	raw, err := MarshalImportEvent(ev)
+	if err != nil {
+		return fmt.Errorf("marshal import event %q: %w", ev.Type, err)
+	}
+	return n.Notify(ctx, ChannelImportEvents, string(raw))
 }
 
 func truncateUTF8(s string, maxBytes int) string {

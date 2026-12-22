@@ -5,8 +5,11 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
+import type { ListTrashedImagesReason } from './listTrashedImagesReason.ts';
 
 export type ListTrashedImagesParams = {
+  /** Filter trashed images by deletion reason */
+  reason?: ListTrashedImagesReason;
   /** Opaque pagination cursor */
   cursor?: string;
   /**

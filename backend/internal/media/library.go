@@ -10,12 +10,13 @@ import (
 	"github.com/yasamari/tan/backend/internal/db"
 )
 
-// ListImagesParams defines filters and keyset cursor pagination for library queries.
+// ListImagesParams defines filters, grouping, and keyset cursor pagination for library queries.
 type ListImagesParams struct {
 	Tags        []string
 	ExcludeTags []string
 	Query       string
 	Tagged      string
+	GroupBy     string
 	Sort        string
 	Cursor      string
 	Limit       int
@@ -43,6 +44,7 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 		ExcludeTags: normalizeDistinctTags(params.ExcludeTags),
 		Query:       strings.TrimSpace(params.Query),
 		Tagged:      params.Tagged,
+		GroupBy:     params.GroupBy,
 		Sort:        params.Sort,
 		Cursor:      cursor,
 		Limit:       params.Limit,
@@ -63,13 +65,14 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 }
 
 // ListTrashedImages returns a paginated page of trashed images, total trashed count, and next cursor.
-func (s *LibraryService) ListTrashedImages(ctx context.Context, cursorRaw string, limit int) (*TrashPage, string, error) {
+func (s *LibraryService) ListTrashedImages(ctx context.Context, reason, cursorRaw string, limit int) (*TrashPage, string, error) {
 	cursor, err := db.DecodeTrashCursor(cursorRaw)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrInvalidCursor, err)
 	}
 
 	dbPage, err := s.repo.ListTrashedImages(ctx, db.TrashFilter{
+		Reason: reason,
 		Cursor: cursor,
 		Limit:  limit,
 	})
@@ -84,8 +87,9 @@ func (s *LibraryService) ListTrashedImages(ctx context.Context, cursorRaw string
 	items := make([]TrashedImage, 0, len(dbPage.Items))
 	for _, item := range dbPage.Items {
 		items = append(items, TrashedImage{
-			ImageSummary: toImageSummary(item.LibraryImageItem),
-			DeletedAt:    item.DeletedAt,
+			ImageSummary:  toImageSummary(item.LibraryImageItem),
+			DeletedAt:     item.DeletedAt,
+			DeletedReason: item.DeletedReason,
 		})
 	}
 	return &TrashPage{

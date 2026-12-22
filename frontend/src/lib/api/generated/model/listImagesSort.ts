@@ -12,6 +12,8 @@ export type ListImagesSort = typeof ListImagesSort[keyof typeof ListImagesSort];
 export const ListImagesSort = {
   newest: 'newest',
   oldest: 'oldest',
+  posted_newest: 'posted_newest',
+  posted_oldest: 'posted_oldest',
   largest: 'largest',
   filename: 'filename',
 } as const;

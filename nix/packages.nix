@@ -16,6 +16,16 @@
 
       onnxruntimeLib = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
 
+      tan-gallery-dl = pkgs.gallery-dl.overridePythonAttrs (old: {
+        dependencies =
+          (old.dependencies or [ ])
+          ++ [
+            pkgs.python3Packages.psycopg
+          ]
+          ++ lib.optional (pkgs.python3Packages ? psycopg-c) pkgs.python3Packages.psycopg-c;
+        pythonImportsCheck = (old.pythonImportsCheck or [ ]) ++ [ "psycopg" ];
+      });
+
       tan-backend = pkgs.buildGoModule {
         pname = "tan-backend";
         inherit version;
@@ -79,7 +89,8 @@
           ln -s "${tan-frontend}" "$out/share/tan/www"
           wrapProgram "$out/bin/tan" \
             --set-default TAN_STATIC_DIR "$out/share/tan/www" \
-            --set-default TAN_ONNXRUNTIME_LIB_PATH "${onnxruntimeLib}"
+            --set-default TAN_ONNXRUNTIME_LIB_PATH "${onnxruntimeLib}" \
+            --set-default TAN_GALLERY_DL_BIN "${lib.getExe tan-gallery-dl}"
         '';
         meta = tan-backend.meta;
       };
@@ -101,6 +112,7 @@
         inherit
           tan-backend
           tan-frontend
+          tan-gallery-dl
           tan
           vchord
           ;

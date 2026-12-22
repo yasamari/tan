@@ -12,10 +12,12 @@ import (
 // TrashedImageResponse represents a soft-deleted image item in the trash view.
 type TrashedImageResponse struct {
 	ImageSummaryResponse
-	DeletedAt time.Time `json:"deleted_at" doc:"Timestamp when the image was moved to trash"`
+	DeletedAt     time.Time `json:"deleted_at" doc:"Timestamp when the image was moved to trash"`
+	DeletedReason *string   `json:"deleted_reason,omitempty" doc:"Reason the image was moved to trash (manual, validation_real, validation_not_painting)"`
 }
 
 type ListTrashedImagesInput struct {
+	Reason string `query:"reason" enum:"all,manual,auto" default:"all" doc:"Filter trashed images by deletion reason"`
 	Cursor string `query:"cursor" doc:"Opaque pagination cursor"`
 	Limit  int    `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
@@ -48,7 +50,7 @@ func registerTrashRoutes(
 		Description: "Lists soft-deleted images currently in the trash ordered by most recently deleted.",
 		Tags:        []string{"Trash"},
 	}, func(ctx context.Context, input *ListTrashedImagesInput) (*ListTrashedImagesOutput, error) {
-		page, nextCursor, err := librarySvc.ListTrashedImages(ctx, input.Cursor, input.Limit)
+		page, nextCursor, err := librarySvc.ListTrashedImages(ctx, input.Reason, input.Cursor, input.Limit)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}
@@ -58,6 +60,7 @@ func registerTrashRoutes(
 			items = append(items, TrashedImageResponse{
 				ImageSummaryResponse: toImageSummaryResponse(item.ImageSummary),
 				DeletedAt:            item.DeletedAt,
+				DeletedReason:        item.DeletedReason,
 			})
 		}
 

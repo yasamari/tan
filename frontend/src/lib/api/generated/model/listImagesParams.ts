@@ -5,6 +5,7 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
+import type { ListImagesGroupBy } from './listImagesGroupBy.ts';
 import type { ListImagesSort } from './listImagesSort.ts';
 import type { ListImagesTagged } from './listImagesTagged.ts';
 
@@ -14,12 +15,14 @@ export type ListImagesParams = {
   /** Exclude images having any of these tags (NOT) */
   exclude_tags?: string[];
   /**
-   * Substring search across filename and active tag names
+   * Search across filename, tags, post title/caption, and author name/handle
    * @maxLength 200
    */
   q?: string;
   /** Filter by tagging status */
   tagged?: ListImagesTagged;
+  /** Stack multi-image posts into a single cover item when set to post */
+  group_by?: ListImagesGroupBy;
   /** Sort order */
   sort?: ListImagesSort;
   /** Opaque pagination cursor */

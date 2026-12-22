@@ -3,6 +3,7 @@ package db
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/uptrace/bun"
@@ -12,20 +13,27 @@ import (
 type ImageRepository interface {
 	CreateImage(ctx context.Context, img *Image) error
 	GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error)
+	GetImageBySHA256(ctx context.Context, sha256 string) (*Image, error)
+	GetImageByPostPage(ctx context.Context, postID uuid.UUID, pageIndex int) (*Image, error)
 	UpdateImageThumbHash(ctx context.Context, imageID uuid.UUID, thumbHash string) error
 	UpsertImageVariant(ctx context.Context, variant *ImageVariant) error
 	GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error)
 	ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error)
-	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
+	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, minSpecVersion int, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error)
 	ListTrashedImages(ctx context.Context, filter TrashFilter) (*TrashPage, error)
 	GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error)
 	TrashImage(ctx context.Context, id uuid.UUID) error
+	TrashImageWithReason(ctx context.Context, id uuid.UUID, reason string) error
 	RestoreImage(ctx context.Context, id uuid.UUID) error
-	DeleteTrashedImage(ctx context.Context, id uuid.UUID) error
+	RestoreImageWithReason(ctx context.Context, id uuid.UUID) (string, error)
+	DeleteTrashedImage(ctx context.Context, id uuid.UUID) ([]string, error)
 	EmptyTrash(ctx context.Context) (int64, []string, error)
+	PurgeExpiredTrash(ctx context.Context, cutoff time.Time, onlyAutoRejected bool) (int64, []string, error)
+	ListDeletedBlobs(ctx context.Context, limit int) ([]string, error)
+	AckDeletedBlobs(ctx context.Context, paths []string) error
 	DeleteImage(ctx context.Context, id uuid.UUID) error
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error)
 }
@@ -47,14 +55,42 @@ func (r *BunImageRepository) conn(ctx context.Context) bun.IDB {
 }
 
 func (r *BunImageRepository) CreateImage(ctx context.Context, img *Image) error {
-	_, err := r.conn(ctx).NewInsert().Model(img).Exec(ctx)
-	return err
+	conn := r.conn(ctx)
+	if _, err := conn.NewInsert().Model(img).Exec(ctx); err != nil {
+		return err
+	}
+	// Clear any pending outbox deletion for this content-addressed path in case an identical
+	// SHA-256 image was permanently deleted earlier and its blob removal had not drained yet.
+	if img.StoragePath != "" {
+		if _, err := conn.NewDelete().
+			Model((*DeletedBlob)(nil)).
+			Where("storage_path = ?", img.StoragePath).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("clear deleted_blobs for recreated original: %w", err)
+		}
+	}
+	return nil
 }
 
 func (r *BunImageRepository) GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error) {
 	return scanOne[Image](ctx, r.conn(ctx).NewSelect().
 		Model((*Image)(nil)).
 		Where("id = ?", id).
+		Limit(1))
+}
+
+func (r *BunImageRepository) GetImageBySHA256(ctx context.Context, sha256 string) (*Image, error) {
+	return scanOne[Image](ctx, r.conn(ctx).NewSelect().
+		Model((*Image)(nil)).
+		Where("sha256 = ?", sha256).
+		Limit(1))
+}
+
+func (r *BunImageRepository) GetImageByPostPage(ctx context.Context, postID uuid.UUID, pageIndex int) (*Image, error) {
+	return scanOne[Image](ctx, r.conn(ctx).NewSelect().
+		Model((*Image)(nil)).
+		Join("JOIN image_posts AS ip ON ip.image_id = i.id").
+		Where("ip.post_id = ? AND ip.page_index = ?", postID, pageIndex).
 		Limit(1))
 }
 
@@ -78,17 +114,32 @@ func (r *BunImageRepository) UpdateImageThumbHash(ctx context.Context, imageID u
 }
 
 func (r *BunImageRepository) UpsertImageVariant(ctx context.Context, variant *ImageVariant) error {
-	_, err := r.conn(ctx).NewInsert().
+	if variant.SpecVersion <= 0 {
+		variant.SpecVersion = 1
+	}
+	conn := r.conn(ctx)
+	if _, err := conn.NewInsert().
 		Model(variant).
 		On("CONFLICT (image_id, kind) DO UPDATE").
+		Set("spec_version = EXCLUDED.spec_version").
 		Set("storage_path = EXCLUDED.storage_path").
 		Set("mime_type = EXCLUDED.mime_type").
 		Set("size_bytes = EXCLUDED.size_bytes").
 		Set("width = EXCLUDED.width").
 		Set("height = EXCLUDED.height").
 		Set("updated_at = EXCLUDED.updated_at").
-		Exec(ctx)
-	return err
+		Exec(ctx); err != nil {
+		return err
+	}
+	if variant.StoragePath != "" {
+		if _, err := conn.NewDelete().
+			Model((*DeletedBlob)(nil)).
+			Where("storage_path = ?", variant.StoragePath).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("clear deleted_blobs for recreated variant: %w", err)
+		}
+	}
+	return nil
 }
 
 func (r *BunImageRepository) GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error) {
@@ -111,9 +162,12 @@ func (r *BunImageRepository) ListImageVariants(ctx context.Context, imageID uuid
 	return variants, nil
 }
 
-func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
+func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, minSpecVersion int, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
 	if len(requiredKinds) == 0 {
 		return nil, nil
+	}
+	if minSpecVersion <= 0 {
+		minSpecVersion = 1
 	}
 	if limit <= 0 {
 		limit = 500
@@ -123,7 +177,7 @@ func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, re
 	q := r.conn(ctx).NewSelect().
 		Model((*Image)(nil)).
 		Column("i.id").
-		Join("LEFT JOIN image_variants AS iv ON iv.image_id = i.id AND iv.kind IN (?)", bun.In(requiredKinds)).
+		Join("LEFT JOIN image_variants AS iv ON iv.image_id = i.id AND iv.kind IN (?) AND iv.spec_version >= ?", bun.In(requiredKinds), minSpecVersion).
 		Where("i.deleted_at IS NULL").
 		Group("i.id", "i.thumbhash").
 		Having("COUNT(DISTINCT iv.kind) < ? OR i.thumbhash IS NULL OR i.thumbhash = ''", len(requiredKinds)).

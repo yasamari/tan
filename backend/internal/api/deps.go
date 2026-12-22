@@ -9,6 +9,7 @@ import (
 	"github.com/yasamari/tan/backend/internal/auth"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/events"
+	"github.com/yasamari/tan/backend/internal/importer"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 	"github.com/yasamari/tan/backend/internal/settings"
@@ -39,7 +40,7 @@ type ImageService interface {
 // LibraryService defines library listing, trash listing, and similarity operations required by the HTTP API.
 type LibraryService interface {
 	ListImages(ctx context.Context, params media.ListImagesParams) (*media.LibraryPage, string, error)
-	ListTrashedImages(ctx context.Context, cursor string, limit int) (*media.TrashPage, string, error)
+	ListTrashedImages(ctx context.Context, reason, cursor string, limit int) (*media.TrashPage, string, error)
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) (*media.SimilarImagesResult, error)
 }
 
@@ -63,6 +64,29 @@ type SettingsService interface {
 	ResetVectorIndex(ctx context.Context) (settings.Snapshot, error)
 	UpdateTagIndex(ctx context.Context, next settings.TagIndexSettings) (settings.Snapshot, error)
 	ResetTagIndex(ctx context.Context) (settings.Snapshot, error)
+	UpdateValidation(ctx context.Context, next settings.ValidationSettings) (settings.Snapshot, error)
+	ResetValidation(ctx context.Context) (settings.Snapshot, error)
+	UpdateImporter(ctx context.Context, next settings.ImporterSettings) (settings.Snapshot, error)
+	ResetImporter(ctx context.Context) (settings.Snapshot, error)
+	UpdateTrash(ctx context.Context, next settings.TrashSettings) (settings.Snapshot, error)
+	ResetTrash(ctx context.Context) (settings.Snapshot, error)
+}
+
+// ImportService manages gallery-dl URL imports, periodic sources, run history, and encrypted site credentials.
+type ImportService interface {
+	CookieProfiles(ctx context.Context) []string
+	ConfiguredTokens(ctx context.Context) []string
+	ListCredentials(ctx context.Context) ([]importer.CredentialSummary, error)
+	UpsertCredential(ctx context.Context, in importer.CredentialInput) (*importer.CredentialSummary, error)
+	DeleteCredential(ctx context.Context, id uuid.UUID) error
+	ListSources(ctx context.Context) ([]db.ImportSource, error)
+	CreateSource(ctx context.Context, in importer.SourceInput) (*db.ImportSource, error)
+	UpdateSource(ctx context.Context, id uuid.UUID, in importer.SourceInput) (*db.ImportSource, error)
+	DeleteSource(ctx context.Context, id uuid.UUID) error
+	RunSourceNow(ctx context.Context, id uuid.UUID, abortAfterSkips *int, maxItems *int) (*db.ImportRun, error)
+	SubmitURL(ctx context.Context, in importer.SubmitURLInput) (*db.ImportRun, error)
+	ListRuns(ctx context.Context, sourceID *uuid.UUID, limit int) ([]db.ImportRun, error)
+	CancelRun(ctx context.Context, id uuid.UUID) (*db.ImportRun, error)
 }
 
 // EmbeddingStatsProvider reports embedding model consistency statistics.
@@ -77,6 +101,7 @@ var (
 	_ TagService             = (*media.TagService)(nil)
 	_ Pinger                 = (*db.Handle)(nil)
 	_ SettingsService        = (*settings.Service)(nil)
+	_ ImportService          = (*importer.Service)(nil)
 	_ EmbeddingStatsProvider = (*db.BunTagRepository)(nil)
 )
 
@@ -89,6 +114,7 @@ type RouterDeps struct {
 	TagService      TagService
 	AdminJobService jobs.AdminJobService
 	SettingsService SettingsService
+	ImportService   ImportService
 	EmbeddingStats  EmbeddingStatsProvider
 	EventHub        *events.Hub
 	AuthRateLimiter *RateLimiter

@@ -22,6 +22,12 @@ var Package = do.Package(
 	do.Bind[*BunVectorIndexRepository, VectorIndexRepository](),
 	do.Lazy(provideTagIndexRepository),
 	do.Bind[*BunTagIndexRepository, TagIndexRepository](),
+	do.Lazy(providePostRepository),
+	do.Bind[*BunPostRepository, PostRepository](),
+	do.Lazy(provideValidationRepository),
+	do.Bind[*BunValidationRepository, ValidationRepository](),
+	do.Lazy(provideImportRepository),
+	do.Bind[*BunImportRepository, ImportRepository](),
 )
 
 func provideHandle(i do.Injector) (*Handle, error) {
@@ -54,4 +60,19 @@ func provideVectorIndexRepository(i do.Injector) (*BunVectorIndexRepository, err
 func provideTagIndexRepository(i do.Injector) (*BunTagIndexRepository, error) {
 	h := do.MustInvoke[*Handle](i)
 	return NewTagIndexRepository(h.Bun), nil
+}
+
+func providePostRepository(i do.Injector) (*BunPostRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewPostRepository(h.Bun), nil
+}
+
+func provideValidationRepository(i do.Injector) (*BunValidationRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewValidationRepository(h.Bun), nil
+}
+
+func provideImportRepository(i do.Injector) (*BunImportRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewImportRepository(h.Bun), nil
 }

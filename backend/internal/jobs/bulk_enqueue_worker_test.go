@@ -237,7 +237,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	for i := range 2 {
 		imgID, err := uuid.NewV7()
 		require.NoError(t, err)
-		pngData := testutil.EncodePNG(t, 200, 100)
+		pngData := testutil.EncodePNG(t, 200+i, 100)
 		stored := testutil.StoreOriginal(t, store, imgID, pngData)
 		require.NoError(t, imgRepo.CreateImage(ctx, &db.Image{
 			ID:               imgID,
@@ -256,6 +256,9 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	t.Cleanup(func() {
 		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cleanCancel()
+		for _, id := range testImgIDs {
+			_ = imgRepo.DeleteImage(cleanCtx, id)
+		}
 		_, _ = handle.Pool.Exec(cleanCtx, `DELETE FROM river_job WHERE kind IN ($1, $2, $3, $4)`, KindBulkEnqueueTask, KindGenerateImageVariants, KindTagImage, KindMaintainVectorIndex)
 	})
 
@@ -277,7 +280,7 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, queuedAgain)
 
-	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, nil, bulkWorker, nil, logger)
+	runtime, err := NewJobRuntime(cfg.Worker, handle.SQL, handle.Pool, variantWorker, nil, nil, nil, nil, nil, nil, bulkWorker, nil, nil, logger)
 	require.NoError(t, err)
 	require.NoError(t, runtime.Start(ctx))
 	defer func() { _ = runtime.Stop(context.Background()) }()
@@ -383,4 +386,45 @@ func TestBulkEnqueueAndAdminOverview_PostgresIntegration(t *testing.T) {
 	var commitJobCount int
 	require.NoError(t, handle.Pool.QueryRow(ctx, `SELECT COUNT(*) FROM river_job WHERE args->>'image_id' = $1`, commitID.String()).Scan(&commitJobCount))
 	assert.Equal(t, 1, commitJobCount)
+
+	// Verify RecoverStaleRuns unlocks a source whose running import_run points to a non-existent River job.
+	importRepo := db.NewImportRepository(handle.Bun)
+	src, err := importRepo.CreateSource(ctx, &db.ImportSource{
+		Name:            "Stale Run Recovery Test",
+		Site:            "generic",
+		URL:             "https://example.com/stale-recovery",
+		Enabled:         true,
+		IntervalMinutes: 60,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cleanCancel()
+		_ = importRepo.DeleteSource(cleanCtx, src.ID)
+	})
+	orphanJobID := int64(999999999)
+	staleRun, err := importRepo.CreateRun(ctx, &db.ImportRun{
+		SourceID:   &src.ID,
+		Trigger:    db.ImportTriggerPeriodic,
+		TargetURL:  src.URL,
+		Status:     db.ImportStatusRunning,
+		RiverJobID: &orphanJobID,
+	})
+	require.NoError(t, err)
+	recovered, err := importRepo.RecoverStaleRuns(ctx)
+	require.NoError(t, err)
+	assert.GreaterOrEqual(t, recovered, int64(1))
+	refreshed, err := importRepo.GetRunByID(ctx, staleRun.ID)
+	require.NoError(t, err)
+	assert.Equal(t, db.ImportStatusFailed, refreshed.Status)
+	assert.NotNil(t, refreshed.FinishedAt)
+	newRun, err := importRepo.CreateRun(ctx, &db.ImportRun{
+		SourceID:  &src.ID,
+		Trigger:   db.ImportTriggerManualSource,
+		TargetURL: src.URL,
+		Status:    db.ImportStatusQueued,
+	})
+	require.NoError(t, err)
+	newRun.Status = db.ImportStatusCompleted
+	require.NoError(t, importRepo.UpdateRun(ctx, newRun))
 }

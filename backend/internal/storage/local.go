@@ -36,6 +36,25 @@ func NewLocalStorage(baseDir string) (*LocalStorage, error) {
 	return &LocalStorage{baseDir: absDir}, nil
 }
 
+// SweepStaleStagingFiles removes leftover stage-* temporary files from prior interrupted uploads or variant builds.
+func (s *LocalStorage) SweepStaleStagingFiles() int {
+	tmpDir := filepath.Join(s.baseDir, ".tmp")
+	entries, err := os.ReadDir(tmpDir)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasPrefix(entry.Name(), "stage-") {
+			continue
+		}
+		if err := os.Remove(filepath.Join(tmpDir, entry.Name())); err == nil {
+			removed++
+		}
+	}
+	return removed
+}
+
 // Stage creates a temporary file that can be written to and later atomically committed under a key.
 func (s *LocalStorage) Stage() (StagedFile, error) {
 	tmpDir := filepath.Join(s.baseDir, ".tmp")

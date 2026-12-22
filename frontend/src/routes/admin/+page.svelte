@@ -119,8 +119,20 @@
 					{/snippet}
 				</ListItem>
 				<ListItem
+					href="/admin/imports"
+					supportingText="URL の自動取り込み設定と履歴"
+				>
+					{#snippet start()}
+						<Icon>cloud_download</Icon>
+					{/snippet}
+					URL 取り込み
+					{#snippet end()}
+						<Icon>chevron_right</Icon>
+					{/snippet}
+				</ListItem>
+				<ListItem
 					href="/admin/settings"
-					supportingText="タガーモデル・しきい値・アップロード上限"
+					supportingText="AIモデル・自動仕分け・URL 取り込み・各種しきい値"
 				>
 					{#snippet start()}
 						<Icon>tune</Icon>

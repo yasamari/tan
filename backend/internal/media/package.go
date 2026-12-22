@@ -1,6 +1,10 @@
 package media
 
 import (
+	"context"
+	"log/slog"
+	"time"
+
 	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/db"
@@ -26,9 +30,29 @@ func provideImageService(i do.Injector) (*ImageService, error) {
 	settingsSvc := do.MustInvoke[*settings.Service](i)
 	enqueuer := do.MustInvoke[VariantJobEnqueuer](i)
 	svc := NewImageService(repo, tagRepo, tx, store, processor, settingsSvc.MaxUploadBytes, enqueuer)
+	if postRepo, err := do.Invoke[db.PostRepository](i); err == nil {
+		svc.SetPostRepository(postRepo)
+	}
+	if valRepo, err := do.Invoke[db.ValidationRepository](i); err == nil {
+		svc.SetValidationRepository(valRepo)
+	}
+	if importRepo, err := do.Invoke[db.ImportRepository](i); err == nil {
+		svc.SetArchiveRecorder(importRepo)
+	}
+	if valEnqueuer, err := do.Invoke[ValidationJobEnqueuer](i); err == nil {
+		svc.SetValidationEnqueuer(valEnqueuer)
+	}
 	if notifier, err := do.Invoke[events.Notifier](i); err == nil {
 		svc.SetNotifier(notifier)
 	}
+	if logger, err := do.Invoke[*slog.Logger](i); err == nil {
+		svc.SetLogger(logger)
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		svc.DrainDeletedBlobs(ctx)
+	}()
 	return svc, nil
 }
 

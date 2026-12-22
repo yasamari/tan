@@ -110,7 +110,8 @@ export function getTagDisplay(
 	lang = 'ja',
 ): TagDisplayInfo {
 	const original = formatTagDisplay(name);
-	const translated = translations?.[lang]?.trim() ?? getCachedTagTranslation(name, lang);
+	const translated =
+		translations?.[lang]?.trim() ?? getCachedTagTranslation(name, lang);
 	if (translated && translated.toLowerCase() !== original.toLowerCase()) {
 		return {
 			label: translated,
@@ -185,7 +186,10 @@ export function getCachedTagCategory(name: string): TagCategory | undefined {
 }
 
 /** Returns a previously cached translation for a tag name and language, if known. */
-export function getCachedTagTranslation(name: string, lang = 'ja'): string | undefined {
+export function getCachedTagTranslation(
+	name: string,
+	lang = 'ja',
+): string | undefined {
 	return tagTranslationCache.get(normalizeTagInput(name))?.[lang];
 }
 
@@ -201,6 +205,7 @@ export interface LibrarySearchLinkOptions {
 	q?: string;
 	sort?: string;
 	tagged?: string;
+	groupBy?: string;
 }
 
 /** Builds a `/` Library URL preserving tag filters and query options. */
@@ -218,6 +223,8 @@ export function buildLibrarySearchUrl(opts: LibrarySearchLinkOptions): string {
 	if (q) params.set('q', q);
 	if (opts.sort && opts.sort !== 'newest') params.set('sort', opts.sort);
 	if (opts.tagged && opts.tagged !== 'all') params.set('tagged', opts.tagged);
+	if (opts.groupBy && opts.groupBy !== 'none')
+		params.set('group_by', opts.groupBy);
 
 	const qs = params.toString();
 	return qs ? `/?${qs}` : '/';

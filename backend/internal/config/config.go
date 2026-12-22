@@ -3,7 +3,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,6 +28,7 @@ type Config struct {
 	Auth    AuthConfig
 	ONNX    ONNXConfig
 	Worker  WorkerConfig
+	Import  ImportConfig
 }
 
 // DBConfig holds PostgreSQL connection and migration settings.
@@ -37,7 +41,39 @@ type DBConfig struct {
 	AutoMigrate bool   `envconfig:"TAN_AUTO_MIGRATE" default:"true"`
 }
 
-// HTTPConfig holds listener, frontend, and cross-origin settings.
+// PostgresURI returns a libpq/psycopg-compatible postgresql:// connection URI for external tools such as gallery-dl.
+func (c DBConfig) PostgresURI() (string, error) {
+	if raw := strings.TrimSpace(c.URL); raw != "" {
+		if strings.HasPrefix(raw, "postgres://") {
+			return "postgresql://" + strings.TrimPrefix(raw, "postgres://"), nil
+		}
+		if strings.HasPrefix(raw, "postgresql://") {
+			return raw, nil
+		}
+		return "", errors.New("TAN_DATABASE_URL must use postgres:// or postgresql:// scheme")
+	}
+	if sock := strings.TrimSpace(c.Socket); sock != "" {
+		sockDir := filepath.Clean(sock)
+		if strings.HasPrefix(filepath.Base(sockDir), ".s.PGSQL.") {
+			sockDir = filepath.Dir(sockDir)
+		}
+		q := url.Values{}
+		q.Set("host", sockDir)
+		if c.Port > 0 {
+			q.Set("port", strconv.Itoa(c.Port))
+		}
+		if c.User != "" {
+			q.Set("user", c.User)
+		}
+		u := url.URL{
+			Scheme:   "postgresql",
+			Path:     "/" + c.Name,
+			RawQuery: q.Encode(),
+		}
+		return u.String(), nil
+	}
+	return "", errors.New("either TAN_DATABASE_URL or TAN_DATABASE_SOCKET must be set")
+}
 type HTTPConfig struct {
 	ListenAddr     string   `envconfig:"TAN_LISTEN_ADDR" default:"127.0.0.1:8080"`
 	StaticDir      string   `envconfig:"TAN_STATIC_DIR"`
@@ -52,9 +88,10 @@ type StorageConfig struct {
 	Dir string `envconfig:"TAN_STORAGE_DIR" default:"./.data/storage"`
 }
 
-// AuthConfig holds the single-password authentication settings.
+// AuthConfig holds the single-password authentication and optional credential encryption key settings.
 type AuthConfig struct {
 	PasswordHash string        `envconfig:"TAN_PASSWORD_HASH"`
+	SecretKey    string        `envconfig:"TAN_SECRET_KEY"`
 	CookieName   string        `envconfig:"TAN_COOKIE_NAME" default:"tan_session"`
 	CookieSecure bool          `envconfig:"TAN_COOKIE_SECURE" default:"true"`
 	SessionTTL   time.Duration `envconfig:"TAN_SESSION_TTL" default:"720h"`
@@ -75,17 +112,32 @@ type ONNXConfig struct {
 }
 
 // WorkerConfig holds River worker feature flags and concurrency settings.
-// Periodic maintenance and tag index sync settings are managed globally in app_settings.
+// Periodic maintenance, tag index sync, and import schedules are managed globally in PostgreSQL.
 type WorkerConfig struct {
 	EnableImageVariantWorker bool `envconfig:"TAN_ENABLE_IMAGE_VARIANT_WORKER" default:"true"`
 	ImageVariantConcurrency  int  `envconfig:"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY" default:"4"`
+	EnableValidationWorker   bool `envconfig:"TAN_ENABLE_VALIDATION_WORKER" default:"true"`
+	ValidationConcurrency    int  `envconfig:"TAN_VALIDATION_WORKER_CONCURRENCY" default:"1"`
 	EnableTaggerWorker       bool `envconfig:"TAN_ENABLE_TAGGER_WORKER" default:"true"`
 	TaggerConcurrency        int  `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
+	EnableImportWorker       bool `envconfig:"TAN_ENABLE_IMPORT_WORKER" default:"true"`
+	ImportConcurrency        int  `envconfig:"TAN_IMPORT_WORKER_CONCURRENCY" default:"1"`
+}
+
+// ImportConfig holds per-instance gallery-dl binary configuration.
+// Site cookies and extractor credentials are managed via the WebUI and stored encrypted in PostgreSQL.
+type ImportConfig struct {
+	GalleryDLBin string `envconfig:"TAN_GALLERY_DL_BIN" default:"gallery-dl"`
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
 func (c WorkerConfig) HasWorkers() bool {
-	return c.EnableImageVariantWorker || c.EnableTaggerWorker
+	return c.EnableImageVariantWorker || c.EnableValidationWorker || c.EnableTaggerWorker || c.EnableImportWorker
+}
+
+// NeedsONNX reports whether any ONNX inference worker is enabled on this instance.
+func (c WorkerConfig) NeedsONNX() bool {
+	return c.EnableTaggerWorker || c.EnableValidationWorker
 }
 
 // HasWorkers reports whether any River background worker queue is enabled on this instance.
@@ -105,13 +157,13 @@ func (c Config) NeedsDB() bool {
 
 // NeedsStorage reports whether this instance accesses image storage on disk.
 func (c Config) NeedsStorage() bool {
-	return c.HTTP.EnableAPI || c.Worker.EnableImageVariantWorker || c.Worker.EnableTaggerWorker
+	return c.HTTP.EnableAPI || c.Worker.EnableImageVariantWorker || c.Worker.EnableValidationWorker || c.Worker.EnableTaggerWorker || c.Worker.EnableImportWorker
 }
 
 // Load reads configuration from environment variables and applies defaults.
 func Load() (Config, error) {
 	var cfg Config
-	for _, section := range []any{&cfg.DB, &cfg.HTTP, &cfg.Storage, &cfg.Auth, &cfg.ONNX, &cfg.Worker} {
+	for _, section := range []any{&cfg.DB, &cfg.HTTP, &cfg.Storage, &cfg.Auth, &cfg.ONNX, &cfg.Worker, &cfg.Import} {
 		if err := envconfig.Process("", section); err != nil {
 			return Config{}, err
 		}
@@ -139,6 +191,7 @@ func (c *Config) normalize() {
 	c.Storage.Dir = strings.TrimSpace(c.Storage.Dir)
 
 	c.Auth.PasswordHash = strings.TrimSpace(c.Auth.PasswordHash)
+	c.Auth.SecretKey = strings.TrimSpace(c.Auth.SecretKey)
 	c.Auth.CookieName = strings.TrimSpace(c.Auth.CookieName)
 
 	c.ONNX.ModelCacheDir = strings.TrimSpace(c.ONNX.ModelCacheDir)
@@ -149,6 +202,11 @@ func (c *Config) normalize() {
 	c.ONNX.ONNXRuntimeLibPath = strings.TrimSpace(c.ONNX.ONNXRuntimeLibPath)
 	c.ONNX.ExecutionProvider = strings.ToLower(strings.TrimSpace(c.ONNX.ExecutionProvider))
 	c.ONNX.OpenVINODeviceType = strings.TrimSpace(c.ONNX.OpenVINODeviceType)
+
+	c.Import.GalleryDLBin = strings.TrimSpace(c.Import.GalleryDLBin)
+	if c.Import.GalleryDLBin == "" {
+		c.Import.GalleryDLBin = "gallery-dl"
+	}
 }
 
 func normalizeStringList(values []string) []string {
@@ -197,12 +255,18 @@ func (c Config) Validate() error {
 	if c.Worker.EnableImageVariantWorker && c.Worker.ImageVariantConcurrency < 1 {
 		return errors.New("TAN_IMAGE_VARIANT_WORKER_CONCURRENCY must be at least 1")
 	}
-	if c.Worker.EnableTaggerWorker {
-		if c.Worker.TaggerConcurrency < 1 {
-			return errors.New("TAN_TAGGER_WORKER_CONCURRENCY must be at least 1")
-		}
+	if c.Worker.EnableValidationWorker && c.Worker.ValidationConcurrency < 1 {
+		return errors.New("TAN_VALIDATION_WORKER_CONCURRENCY must be at least 1")
+	}
+	if c.Worker.EnableImportWorker && c.Worker.ImportConcurrency < 1 {
+		return errors.New("TAN_IMPORT_WORKER_CONCURRENCY must be at least 1")
+	}
+	if c.Worker.EnableTaggerWorker && c.Worker.TaggerConcurrency < 1 {
+		return errors.New("TAN_TAGGER_WORKER_CONCURRENCY must be at least 1")
+	}
+	if c.Worker.NeedsONNX() {
 		if c.ONNX.ModelCacheDir == "" {
-			return errors.New("TAN_MODEL_CACHE_DIR must not be empty when TAN_ENABLE_TAGGER_WORKER is true")
+			return errors.New("TAN_MODEL_CACHE_DIR must not be empty when ONNX workers are enabled")
 		}
 		if err := validateExecutionProvider(c.ONNX.ExecutionProvider); err != nil {
 			return fmt.Errorf("TAN_ONNX_EXECUTION_PROVIDER: %w", err)

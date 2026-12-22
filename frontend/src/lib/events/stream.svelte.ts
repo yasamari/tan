@@ -1,6 +1,8 @@
 import {
 	type ImageEventPayload,
 	type ImageEventType,
+	type ImportEventPayload,
+	type ImportEventType,
 	uploadProgress,
 } from '#lib/events/upload-progress.svelte.ts';
 import { libraryEvents } from '#lib/library/events.svelte.ts';
@@ -10,18 +12,31 @@ const IMAGE_EVENT_TYPES: ImageEventType[] = [
 	'image.variants.started',
 	'image.variants.ready',
 	'image.variants.failed',
+	'image.validation.started',
+	'image.validation.passed',
+	'image.validation.rejected',
+	'image.validation.failed',
 	'image.tagging.started',
 	'image.tagging.ready',
 	'image.tagging.failed',
 ];
 
+const IMPORT_EVENT_TYPES: ImportEventType[] = [
+	'import.started',
+	'import.progress',
+	'import.completed',
+	'import.failed',
+];
+
 const REFRESH_DEBOUNCE_MS = 600;
+const IMPORT_BURST_REFRESH_MS = 2_500;
 
 class EventStreamClient {
 	connected = $state(false);
 
 	private source: EventSource | null = null;
 	private refreshTimer: ReturnType<typeof setTimeout> | null = null;
+	private refreshBurstMode = false;
 	private hasConnectedOnce = false;
 
 	/** Opens the shared SSE connection for the current browser tab if not already active. */
@@ -48,6 +63,13 @@ class EventStreamClient {
 			es.addEventListener(eventType, (rawEvent) => {
 				const message = rawEvent as MessageEvent<string>;
 				this.handleImageEvent(message.data);
+			});
+		}
+
+		for (const eventType of IMPORT_EVENT_TYPES) {
+			es.addEventListener(eventType, (rawEvent) => {
+				const message = rawEvent as MessageEvent<string>;
+				this.handleImportEvent(message.data);
 			});
 		}
 	}
@@ -78,16 +100,55 @@ class EventStreamClient {
 
 		if (
 			parsed.type === 'image.variants.ready' ||
+			parsed.type === 'image.validation.rejected' ||
 			parsed.type === 'image.tagging.ready'
 		) {
-			this.scheduleLibraryRefresh();
+			const isImportBurst = Boolean(
+				parsed.import_run_id || uploadProgress.hasActiveImport,
+			);
+			this.scheduleLibraryRefresh(isImportBurst);
 		}
 	}
 
-	private scheduleLibraryRefresh() {
+	private handleImportEvent(rawData: string) {
+		let parsed: ImportEventPayload;
+		try {
+			parsed = JSON.parse(rawData) as ImportEventPayload;
+		} catch {
+			return;
+		}
+		uploadProgress.applyImportEvent(parsed);
+		if (
+			parsed.type === 'import.completed' &&
+			(parsed.imported_count ?? 0) > 0
+		) {
+			this.scheduleLibraryRefresh(false);
+		}
+	}
+
+	private scheduleLibraryRefresh(burst = false) {
+		if (burst) {
+			// During bulk import bursts, throttle refreshes to at most once every 2.5s
+			// without resetting the timer so the library updates steadily while importing.
+			if (this.refreshTimer && this.refreshBurstMode) {
+				return;
+			}
+			if (this.refreshTimer) {
+				clearTimeout(this.refreshTimer);
+			}
+			this.refreshBurstMode = true;
+			this.refreshTimer = setTimeout(() => {
+				this.refreshTimer = null;
+				this.refreshBurstMode = false;
+				libraryEvents.notifyChanged();
+			}, IMPORT_BURST_REFRESH_MS);
+			return;
+		}
+
 		if (this.refreshTimer) {
 			clearTimeout(this.refreshTimer);
 		}
+		this.refreshBurstMode = false;
 		this.refreshTimer = setTimeout(() => {
 			this.refreshTimer = null;
 			libraryEvents.notifyChanged();

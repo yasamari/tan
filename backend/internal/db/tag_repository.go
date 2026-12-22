@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -15,8 +16,10 @@ import (
 	"github.com/uptrace/bun"
 )
 
-// PredictedTagInput represents a tag produced by an automatic tagger model.
+// PredictedTagInput represents a tag produced by an automatic tagger, classifier, or metadata parser.
+// When TagID > 0, the existing tag row with that ID is attached directly without name lookup.
 type PredictedTagInput struct {
+	TagID      int64
 	Name       string
 	Category   string
 	Confidence float32
@@ -40,6 +43,8 @@ type EmbeddingModelStats struct {
 // TagRepository abstracts persistence for Danbooru tags, per-image tag edits, and embeddings.
 type TagRepository interface {
 	SaveAutoTaggingResult(ctx context.Context, params SaveAutoTaggingParams) error
+	SaveSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput) error
+	AddSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput) error
 	AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
 	RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error
 	ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error)
@@ -114,7 +119,7 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 
 	deduped := deduplicatePredictedTags(params.Tags)
 	for _, t := range deduped {
-		if !IsValidTagCategory(t.Category) {
+		if t.TagID == 0 && !IsValidTagCategory(t.Category) {
 			return fmt.Errorf("invalid tag category %q for tag %q", t.Category, t.Name)
 		}
 	}
@@ -140,57 +145,8 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 
 		now := time.Now().UTC()
 		if len(deduped) > 0 {
-			tagModels := make([]Tag, len(deduped))
-			for i, t := range deduped {
-				tagModels[i] = Tag{
-					Name:      t.Name,
-					Category:  t.Category,
-					CreatedAt: now,
-					UpdatedAt: now,
-				}
-			}
-
-			var upserted []struct {
-				ID   int64  `bun:"id"`
-				Name string `bun:"name"`
-			}
-			if err := tx.NewInsert().
-				Model(&tagModels).
-				On("CONFLICT (name) DO UPDATE").
-				Set("updated_at = EXCLUDED.updated_at").
-				Returning("id, name").
-				Scan(ctx, &upserted); err != nil {
-				return fmt.Errorf("upsert tags: %w", err)
-			}
-
-			tagIDByName := make(map[string]int64, len(upserted))
-			for _, u := range upserted {
-				tagIDByName[u.Name] = u.ID
-			}
-
-			imageTags := make([]ImageTag, 0, len(deduped))
-			for _, t := range deduped {
-				id, ok := tagIDByName[t.Name]
-				if !ok {
-					return fmt.Errorf("missing tag id for %q after upsert", t.Name)
-				}
-				conf := t.Confidence
-				imageTags = append(imageTags, ImageTag{
-					ImageID:    params.ImageID,
-					TagID:      id,
-					Source:     TagSourceAuto,
-					Confidence: &conf,
-					CreatedAt:  now,
-					UpdatedAt:  now,
-				})
-			}
-
-			// ON CONFLICT DO NOTHING ensures manual_added and manual_removed rows are never overwritten.
-			if _, err := tx.NewInsert().
-				Model(&imageTags).
-				On("CONFLICT (image_id, tag_id) DO NOTHING").
-				Exec(ctx); err != nil {
-				return fmt.Errorf("insert auto image_tags: %w", err)
+			if err := attachTagsForSource(ctx, tx, params.ImageID, TagSourceAuto, deduped, true, now); err != nil {
+				return err
 			}
 		}
 
@@ -213,6 +169,185 @@ func (r *BunTagRepository) SaveAutoTaggingResult(ctx context.Context, params Sav
 
 		return nil
 	})
+}
+
+// SaveSourceTags replaces tags for imageID originating from source ('classifier' or 'metadata')
+// while preserving tags from all other sources and respecting image_tag_suppressions.
+func (r *BunTagRepository) SaveSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput) error {
+	return r.writeSourceTags(ctx, imageID, source, tags, true)
+}
+
+// AddSourceTags attaches tags for imageID originating from source ('classifier' or 'metadata')
+// without removing existing tags from that source (used when linking an additional post to an already-ingested image).
+func (r *BunTagRepository) AddSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput) error {
+	return r.writeSourceTags(ctx, imageID, source, tags, false)
+}
+
+func (r *BunTagRepository) writeSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput, replaceExisting bool) error {
+	if imageID == uuid.Nil {
+		return errors.New("image id is required")
+	}
+	if source != TagSourceClassifier && source != TagSourceMetadata {
+		return fmt.Errorf("unsupported automated tag source %q", source)
+	}
+
+	deduped := deduplicatePredictedTags(tags)
+	for _, t := range deduped {
+		if t.TagID == 0 && !IsValidTagCategory(t.Category) {
+			return fmt.Errorf("invalid tag category %q for tag %q", t.Category, t.Name)
+		}
+	}
+
+	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
+		exists, err := tx.NewSelect().
+			Model((*Image)(nil)).
+			Where("id = ? AND deleted_at IS NULL", imageID).
+			Exists(ctx)
+		if err != nil {
+			return fmt.Errorf("check image existence: %w", err)
+		}
+		if !exists {
+			return ErrNotFound
+		}
+
+		if replaceExisting {
+			if _, err := tx.NewDelete().
+				Model((*ImageTag)(nil)).
+				Where("image_id = ? AND source = ?", imageID, source).
+				Exec(ctx); err != nil {
+				return fmt.Errorf("clear previous %s tags: %w", source, err)
+			}
+		}
+
+		if len(deduped) == 0 {
+			return nil
+		}
+
+		return attachTagsForSource(ctx, tx, imageID, source, deduped, false, time.Now().UTC())
+	})
+}
+
+// attachTagsForSource resolves tags without updating existing tag rows (avoiding row-lock deadlocks
+// and MVCC write amplification), skips any tags suppressed in image_tag_suppressions, and inserts image_tags rows.
+func attachTagsForSource(
+	ctx context.Context,
+	tx bun.IDB,
+	imageID uuid.UUID,
+	source string,
+	deduped []PredictedTagInput,
+	alwaysSetConfidence bool,
+	now time.Time,
+) error {
+	namedTags := make([]Tag, 0, len(deduped))
+	names := make([]string, 0, len(deduped))
+	for _, t := range deduped {
+		if t.TagID > 0 {
+			continue
+		}
+		namedTags = append(namedTags, Tag{
+			Name:      t.Name,
+			Category:  t.Category,
+			CreatedAt: now,
+			UpdatedAt: now,
+		})
+		names = append(names, t.Name)
+	}
+
+	tagIDByName := make(map[string]int64, len(namedTags))
+	if len(namedTags) > 0 {
+		if _, err := tx.NewInsert().
+			Model(&namedTags).
+			On("CONFLICT (name) DO NOTHING").
+			Exec(ctx); err != nil {
+			return fmt.Errorf("ensure %s tags: %w", source, err)
+		}
+
+		var resolved []struct {
+			ID   int64  `bun:"id"`
+			Name string `bun:"name"`
+		}
+		if err := tx.NewSelect().
+			Model((*Tag)(nil)).
+			Column("id", "name").
+			Where("name IN (?)", bun.In(names)).
+			Scan(ctx, &resolved); err != nil {
+			return fmt.Errorf("resolve %s tag ids: %w", source, err)
+		}
+		for _, r := range resolved {
+			tagIDByName[r.Name] = r.ID
+		}
+	}
+
+	candidateIDs := make([]int64, 0, len(deduped))
+	for _, t := range deduped {
+		if t.TagID > 0 {
+			candidateIDs = append(candidateIDs, t.TagID)
+		} else if id, ok := tagIDByName[t.Name]; ok {
+			candidateIDs = append(candidateIDs, id)
+		}
+	}
+
+	suppressed := make(map[int64]struct{})
+	if len(candidateIDs) > 0 {
+		var suppressedIDs []int64
+		if err := tx.NewSelect().
+			Model((*ImageTagSuppression)(nil)).
+			Column("tag_id").
+			Where("image_id = ? AND tag_id IN (?)", imageID, bun.In(candidateIDs)).
+			Scan(ctx, &suppressedIDs); err != nil {
+			return fmt.Errorf("load tag suppressions: %w", err)
+		}
+		for _, sid := range suppressedIDs {
+			suppressed[sid] = struct{}{}
+		}
+	}
+
+	imageTags := make([]ImageTag, 0, len(deduped))
+	seenTagIDs := make(map[int64]struct{}, len(deduped))
+	for _, t := range deduped {
+		tagID := t.TagID
+		if tagID == 0 {
+			id, ok := tagIDByName[t.Name]
+			if !ok {
+				return fmt.Errorf("missing tag id for %q after ensure", t.Name)
+			}
+			tagID = id
+		}
+		if _, isSuppressed := suppressed[tagID]; isSuppressed {
+			continue
+		}
+		if _, dup := seenTagIDs[tagID]; dup {
+			continue
+		}
+		seenTagIDs[tagID] = struct{}{}
+
+		var conf *float32
+		if alwaysSetConfidence || t.Confidence > 0 {
+			c := t.Confidence
+			conf = &c
+		}
+		imageTags = append(imageTags, ImageTag{
+			ImageID:    imageID,
+			TagID:      tagID,
+			Source:     source,
+			Confidence: conf,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		})
+	}
+
+	if len(imageTags) == 0 {
+		return nil
+	}
+
+	// ON CONFLICT DO NOTHING preserves manual_added and other existing source rows.
+	if _, err := tx.NewInsert().
+		Model(&imageTags).
+		On("CONFLICT (image_id, tag_id) DO NOTHING").
+		Exec(ctx); err != nil {
+		return fmt.Errorf("insert %s image_tags: %w", source, err)
+	}
+	return nil
 }
 
 // AddManualImageTag attaches or overrides a tag on an image with source = manual_added.
@@ -260,6 +395,13 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 			return fmt.Errorf("upsert manual tag: %w", err)
 		}
 
+		if _, err := tx.NewDelete().
+			Model((*ImageTagSuppression)(nil)).
+			Where("image_id = ? AND tag_id = ?", imageID, tagID).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("clear manual tag suppression: %w", err)
+		}
+
 		if err := upsertManualImageTag(ctx, tx, imageID, tagID, TagSourceManualAdded, now); err != nil {
 			return fmt.Errorf("upsert manual_added image_tag: %w", err)
 		}
@@ -267,7 +409,7 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 	})
 }
 
-// ListImageTags returns// ListImageTags returns all active tags (excluding manual_removed tombstones) for an image.
+// ListImageTags returns all active tags for an image.
 func (r *BunTagRepository) ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error) {
 	var result []ImageTagWithDetails
 	err := r.conn(ctx).NewSelect().
@@ -280,12 +422,12 @@ func (r *BunTagRepository) ListImageTags(ctx context.Context, imageID uuid.UUID)
 		ColumnExpr(`COALESCE((
 			SELECT jsonb_object_agg(tt.lang, tt.label)
 			FROM tag_translations AS tt
-			WHERE tt.tag_name = LOWER(t.name)
+			WHERE tt.tag_name = t.name
 		), '{}'::jsonb) AS translations`).
 		ColumnExpr("it.created_at AS created_at").
 		ColumnExpr("it.updated_at AS updated_at").
 		Join("JOIN tags AS t ON t.id = it.tag_id").
-		Where("it.image_id = ? AND it.source <> ?", imageID, TagSourceManualRemoved).
+		Where("it.image_id = ?", imageID).
 		OrderExpr("t.category ASC, it.confidence DESC NULLS LAST, t.name ASC").
 		Scan(ctx, &result)
 	if err != nil {
@@ -392,7 +534,7 @@ func (r *BunTagRepository) ListImageIDsWithPreview(ctx context.Context, afterID 
 	return ids, nil
 }
 
-// RemoveManualImageTagByID records a manual_removed tombstone for an existing image and tag ID.
+// RemoveManualImageTagByID removes an image's active tag and records a suppression tombstone.
 func (r *BunTagRepository) RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error {
 	return runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
 		imageExists, err := tx.NewSelect().
@@ -417,8 +559,22 @@ func (r *BunTagRepository) RemoveManualImageTagByID(ctx context.Context, imageID
 			return ErrNotFound
 		}
 
-		if err := upsertManualImageTag(ctx, tx, imageID, tagID, TagSourceManualRemoved, time.Now().UTC()); err != nil {
-			return fmt.Errorf("upsert manual_removed image_tag: %w", err)
+		if _, err := tx.NewDelete().
+			Model((*ImageTag)(nil)).
+			Where("image_id = ? AND tag_id = ?", imageID, tagID).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("delete active image_tag: %w", err)
+		}
+
+		if _, err := tx.NewInsert().
+			Model(&ImageTagSuppression{
+				ImageID:   imageID,
+				TagID:     tagID,
+				CreatedAt: time.Now().UTC(),
+			}).
+			On("CONFLICT (image_id, tag_id) DO NOTHING").
+			Exec(ctx); err != nil {
+			return fmt.Errorf("insert image_tag_suppression: %w", err)
 		}
 		return nil
 	})
@@ -463,35 +619,34 @@ func (r *BunTagRepository) ListTags(ctx context.Context, filter TagListFilter) (
   SELECT t.id, t.name, t.category, t.created_at, t.updated_at,
          COUNT(i.id)::bigint AS image_count
   FROM tags AS t
-  LEFT JOIN image_tags AS it ON it.tag_id = t.id AND it.source <> ?
+  LEFT JOIN image_tags AS it ON it.tag_id = t.id
   LEFT JOIN images AS i ON i.id = it.image_id AND i.deleted_at IS NULL
   GROUP BY t.id
 ),
 base AS MATERIALIZED (
   SELECT * FROM tag_stats
   WHERE TRUE`)
-	args = append(args, TagSourceManualRemoved)
 	if filter.OnlyUsed {
 		sql.WriteString(` AND image_count > 0`)
 	}
 	if qNorm != "" {
 		sql.WriteString(` AND (
 			name &@ ?
-			OR LOWER(name) LIKE ? ESCAPE '\'
-			OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\'
+			OR name LIKE ? ESCAPE '\'
+			OR REPLACE(name, '_', ' ') LIKE ? ESCAPE '\'
 			OR EXISTS (
 				SELECT 1 FROM tag_translations AS tt
-				WHERE tt.tag_name = LOWER(tag_stats.name) AND tt.label &@ ?
+				WHERE tt.tag_name = tag_stats.name AND tt.label &@ ?
 			)
 			OR EXISTS (
 				SELECT 1 FROM tag_search_aliases AS tsa
-				WHERE tsa.tag_name = LOWER(tag_stats.name) AND tsa.terms &@ ?
+				WHERE tsa.tag_name = tag_stats.name AND tsa.terms &@ ?
 			)
 		)`)
 		args = append(args, qTrimmed, normPattern, rawPattern, qTrimmed, qTrimmed)
 	}
 	if len(normNames) > 0 {
-		sql.WriteString(` AND LOWER(name) IN (?)`)
+		sql.WriteString(` AND name IN (?)`)
 		args = append(args, bun.In(normNames))
 	}
 	sql.WriteString(`
@@ -506,17 +661,17 @@ filtered AS MATERIALIZED (
 )
 `)
 
-	orderSQL := "LOWER(name) ASC, id ASC"
+	orderSQL := "name ASC, id ASC"
 	if sortMode == TagSortRecent {
 		orderSQL = "updated_at DESC, id DESC"
 	} else if sortMode != TagSortName {
 		if qNorm != "" {
 			prefixNorm := EscapeLikePattern(qNorm) + "%"
 			prefixRaw := EscapeLikePattern(qLower) + "%"
-			orderSQL = `(LOWER(name) = ?) DESC, (LOWER(name) LIKE ? ESCAPE '\' OR LOWER(REPLACE(name, '_', ' ')) LIKE ? ESCAPE '\') DESC, image_count DESC, LOWER(name) ASC, id ASC`
+			orderSQL = `(name = ?) DESC, (name LIKE ? ESCAPE '\' OR REPLACE(name, '_', ' ') LIKE ? ESCAPE '\') DESC, image_count DESC, name ASC, id ASC`
 			args = append(args, qNorm, prefixNorm, prefixRaw)
 		} else {
-			orderSQL = "image_count DESC, LOWER(name) ASC, id ASC"
+			orderSQL = "image_count DESC, name ASC, id ASC"
 		}
 	}
 	// The ORDER BY clause is used both for row numbering and for materialized row order.
@@ -552,7 +707,7 @@ SELECT
         'translations', COALESCE((
           SELECT jsonb_object_agg(tt.lang, tt.label)
           FROM tag_translations AS tt
-          WHERE tt.tag_name = LOWER(o.name)
+          WHERE tt.tag_name = o.name
         ), '{}'::jsonb),
         'created_at', o.created_at,
         'updated_at', o.updated_at,
@@ -565,12 +720,11 @@ SELECT
                    ROW_NUMBER() OVER (ORDER BY i.created_at DESC, i.id DESC) AS rn
             FROM image_tags AS it
             JOIN images AS i ON i.id = it.image_id
-            WHERE it.tag_id = o.id AND it.source <> ? AND i.deleted_at IS NULL
+            WHERE it.tag_id = o.id AND i.deleted_at IS NULL
             ORDER BY i.created_at DESC, i.id DESC
             LIMIT 4
           ) AS s
         ), '[]'::jsonb)`)
-		args = append(args, TagSourceManualRemoved)
 	} else {
 		sql.WriteString(`'[]'::jsonb`)
 	}
@@ -700,22 +854,41 @@ func deduplicatePredictedTags(tags []PredictedTagInput) []PredictedTagInput {
 	if len(tags) == 0 {
 		return nil
 	}
-	seen := make(map[string]int, len(tags))
+	seenName := make(map[string]int, len(tags))
+	seenID := make(map[int64]int, len(tags))
 	out := make([]PredictedTagInput, 0, len(tags))
 	for _, t := range tags {
+		if t.TagID > 0 {
+			if idx, ok := seenID[t.TagID]; ok {
+				if t.Confidence > out[idx].Confidence {
+					out[idx] = t
+				}
+				continue
+			}
+			seenID[t.TagID] = len(out)
+			out = append(out, t)
+			continue
+		}
 		name := NormalizeTagName(t.Name)
 		if name == "" {
 			continue
 		}
 		t.Name = name
-		if idx, ok := seen[name]; ok {
+		if idx, ok := seenName[name]; ok {
 			if t.Confidence > out[idx].Confidence {
 				out[idx] = t
 			}
 			continue
 		}
-		seen[name] = len(out)
+		seenName[name] = len(out)
 		out = append(out, t)
 	}
+	// Deterministic ascending order prevents lock-order inversion across concurrent inserts.
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].TagID != out[j].TagID {
+			return out[i].TagID < out[j].TagID
+		}
+		return out[i].Name < out[j].Name
+	})
 	return out
 }

@@ -36,6 +36,22 @@ const taskMetadata: Record<string, TaskMeta> = {
 		alreadyQueuedAllToast:
 			'すべて再生成の登録処理はすでに実行中または待機中です',
 	},
+	image_validation: {
+		title: '画像の自動仕分け・除外',
+		description:
+			'実写や対象外の画像を自動でゴミ箱へ振り分け、イラストの種別タグを付与します。',
+		icon: 'filter_alt',
+		runMissingLabel: '未判定を実行',
+		runAllLabel: 'すべて再判定',
+		confirmAllHeadline: 'すべての画像を再判定しますか？',
+		confirmAllDescription:
+			'ライブラリ内のすべての画像に対して自動仕分けを再実行します。ゴミ箱から復元済みの画像は自動除外されません。',
+		confirmAllButtonLabel: 'すべて再判定',
+		queuedMissingToast: '未判定の仕分けを開始しました',
+		alreadyQueuedMissingToast: '未判定の仕分けはすでに実行中または待機中です',
+		queuedAllToast: 'すべて再判定を開始しました',
+		alreadyQueuedAllToast: 'すべて再判定はすでに実行中または待機中です',
+	},
 	image_tagging: {
 		title: '自動タグ付け・類似画像解析',
 		description:
@@ -52,6 +68,22 @@ const taskMetadata: Record<string, TaskMeta> = {
 		queuedAllToast: 'すべて再解析の登録処理を開始しました',
 		alreadyQueuedAllToast:
 			'すべて再解析の登録処理はすでに実行中または待機中です',
+	},
+	url_import: {
+		title: 'URL 自動取り込み',
+		description:
+			'指定した URL や登録済みのブックマークから画像を自動で取り込みます。',
+		icon: 'cloud_download',
+		runMissingLabel: '新着を取り込み',
+		runAllLabel: '重複終了なしで取り込み',
+		confirmAllHeadline: '重複終了なしで取り込みを実行しますか？',
+		confirmAllDescription:
+			'有効なすべての登録先について、取り込み済みの画像が見つかっても途中で止めずにチェックします。',
+		confirmAllButtonLabel: '取り込みを実行',
+		queuedMissingToast: '新着の取り込みを開始しました',
+		alreadyQueuedMissingToast: '対象の登録先がないか、すでに実行中です',
+		queuedAllToast: '重複終了なしでの取り込みを開始しました',
+		alreadyQueuedAllToast: '対象の登録先がないか、すでに実行中です',
 	},
 	vector_index_maintenance: {
 		title: '類似検索インデックス最適化',

@@ -26,12 +26,17 @@ type Metadata struct {
 	Height int
 }
 
-// VariantSpec defines target bounding dimensions and WebP quality for a derived image variant.
+// CurrentVariantSpecVersion is bumped whenever default variant dimensions, quality, or codec change,
+// allowing RunScopeMissing bulk jobs to regenerate only outdated derivatives.
+const CurrentVariantSpecVersion = 1
+
+// VariantSpec defines target bounding dimensions, WebP quality, and spec version for a derived image variant.
 type VariantSpec struct {
-	Kind      VariantKind
-	MaxWidth  int
-	MaxHeight int
-	Quality   int
+	Kind        VariantKind
+	SpecVersion int
+	MaxWidth    int
+	MaxHeight   int
+	Quality     int
 }
 
 // Processor abstracts uploaded image metadata extraction and WebP derivative generation.
@@ -65,16 +70,18 @@ func (p *VipsProcessor) GenerateWebPVariant(r io.Reader, w io.Writer, spec Varia
 func DefaultVariantSpecs() []VariantSpec {
 	return []VariantSpec{
 		{
-			Kind:      VariantKindThumbnail,
-			MaxWidth:  400,
-			MaxHeight: 400,
-			Quality:   80,
+			Kind:        VariantKindThumbnail,
+			SpecVersion: CurrentVariantSpecVersion,
+			MaxWidth:    400,
+			MaxHeight:   400,
+			Quality:     80,
 		},
 		{
-			Kind:      VariantKindPreview,
-			MaxWidth:  1600,
-			MaxHeight: 1600,
-			Quality:   85,
+			Kind:        VariantKindPreview,
+			SpecVersion: CurrentVariantSpecVersion,
+			MaxWidth:    1600,
+			MaxHeight:   1600,
+			Quality:     85,
 		},
 	}
 }

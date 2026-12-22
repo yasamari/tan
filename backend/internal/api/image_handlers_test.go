@@ -54,7 +54,7 @@ func seedTestImage(
 
 	if withThumbnail {
 		require.NoError(t, harness.ImageRepo.UpdateImageThumbHash(ctx, img.ID, "1QcSHQRnh493V4dIh4eXh1h4kJ"))
-		relPath, sizeBytes := testutil.StoreVariant(t, store, imaging.VariantKindThumbnail, img.SHA256, img.ID, []byte("WEBP-THUMB-BYTES"))
+		relPath, sizeBytes := testutil.StoreVariant(t, store, imaging.VariantKindThumbnail, img.SHA256, []byte("WEBP-THUMB-BYTES"))
 		vid, err := uuid.NewV7()
 		require.NoError(t, err)
 		require.NoError(t, harness.ImageRepo.UpsertImageVariant(ctx, &db.ImageVariant{

@@ -15,6 +15,7 @@
 	import { listImages } from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
+		ListImagesGroupBy,
 		ListImagesSort,
 		ListImagesTagged,
 	} from '#lib/api/generated/model/index.ts';
@@ -39,8 +40,10 @@
 	import { page } from '$app/state';
 
 	const SORT_LABELS: Record<ListImagesSort, string> = {
-		newest: '新着順',
-		oldest: '古い順',
+		newest: '追加日時の新しい順',
+		oldest: '追加日時の古い順',
+		posted_newest: '投稿日時の新しい順',
+		posted_oldest: '投稿日時の古い順',
 		largest: 'サイズ順',
 		filename: 'ファイル名順',
 	};
@@ -48,6 +51,8 @@
 	const VALID_SORTS = new Set<ListImagesSort>([
 		'newest',
 		'oldest',
+		'posted_newest',
+		'posted_oldest',
 		'largest',
 		'filename',
 	]);
@@ -60,6 +65,7 @@
 		query: string;
 		sort: ListImagesSort;
 		tagged: ListImagesTagged;
+		groupBy: ListImagesGroupBy;
 	} {
 		const seen = new Set<string>();
 		const tokens: SearchTagToken[] = [];
@@ -92,8 +98,10 @@
 		const rawTagged = searchParams.get('tagged') as ListImagesTagged | null;
 		const tagged: ListImagesTagged =
 			rawTagged && VALID_TAGGED.has(rawTagged) ? rawTagged : 'all';
+		const rawGroupBy = searchParams.get('group_by');
+		const groupBy: ListImagesGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
 
-		return { tokens, query, sort, tagged };
+		return { tokens, query, sort, tagged, groupBy };
 	}
 
 	const initialSearch = untrack(() => page.url.search);
@@ -104,6 +112,7 @@
 	let query = $state(initialUrlState.query);
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
+	let groupBy = $state<ListImagesGroupBy>(initialUrlState.groupBy);
 	let density = $state<MasonryDensity>(
 		initialCachedView ? initialCachedView.density : 'comfortable',
 	);
@@ -141,6 +150,7 @@
 			q: query,
 			sort,
 			tagged,
+			groupBy,
 		}),
 	);
 
@@ -217,6 +227,7 @@
 		query = parsed.query;
 		sort = parsed.sort;
 		tagged = parsed.tagged;
+		groupBy = parsed.groupBy;
 
 		const cached = libraryEvents.getLibraryView(search);
 		if (cached) {
@@ -267,6 +278,7 @@
 			exclude_tags: excludeTags.length > 0 ? excludeTags : undefined,
 			q: query || undefined,
 			tagged,
+			group_by: groupBy,
 			sort,
 			cursor,
 			limit: 60,
@@ -356,6 +368,11 @@
 	function handleTaggedChange(next: ListImagesTagged) {
 		if (tagged === next) return;
 		tagged = next;
+		syncUrlAndReload(true);
+	}
+
+	function toggleGroupByPost() {
+		groupBy = groupBy === 'post' ? 'none' : 'post';
 		syncUrlAndReload(true);
 	}
 
@@ -450,6 +467,19 @@
 						未タグ
 					</Button>
 				</ButtonGroup>
+
+				<Button
+					variant={groupBy === 'post' ? 'filled' : 'tonal'}
+					size="xs"
+					type="button"
+					title="同一投稿の複数画像をまとめて表示"
+					onclick={toggleGroupByPost}
+				>
+					{#snippet start()}
+						<Icon>layers</Icon>
+					{/snippet}
+					投稿まとめ
+				</Button>
 
 				<div class="sort-menu-wrap">
 					<Button

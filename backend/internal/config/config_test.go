@@ -47,6 +47,7 @@ func clearEnv(t *testing.T) {
 		"TAN_ONNX_INTRA_OP_THREADS",
 		"TAN_ONNX_INTER_OP_THREADS",
 		"TAN_ONNX_IDLE_TIMEOUT",
+		"TAN_SECRET_KEY",
 	}
 	for _, k := range keys {
 		t.Setenv(k, "")
@@ -151,6 +152,13 @@ func TestLoadEnvOverrides(t *testing.T) {
 		assert.Equal(t, 2, cfg.ONNX.InterOpThreads)
 	})
 
+	t.Run("optional TAN_SECRET_KEY override", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TAN_SECRET_KEY", "  my-secret-key  ")
+		cfg := loadWithHash(t)
+		assert.Equal(t, "my-secret-key", cfg.Auth.SecretKey)
+	})
+
 	t.Run("ignores unprefixed variables except HF_TOKEN", func(t *testing.T) {
 		clearEnv(t)
 		t.Setenv("LISTEN_ADDR", "0.0.0.0:9999")
@@ -168,7 +176,9 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_FRONTEND", "true")
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
+		t.Setenv("TAN_ENABLE_VALIDATION_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
+		t.Setenv("TAN_ENABLE_IMPORT_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -185,7 +195,9 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_FRONTEND", "false")
 		t.Setenv("TAN_ENABLE_API", "true")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
+		t.Setenv("TAN_ENABLE_VALIDATION_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
+		t.Setenv("TAN_ENABLE_IMPORT_WORKER", "false")
 
 		cfg, err := Load()
 		require.NoError(t, err)
@@ -234,7 +246,9 @@ func TestLoadFeatureModes(t *testing.T) {
 		t.Setenv("TAN_ENABLE_FRONTEND", "false")
 		t.Setenv("TAN_ENABLE_API", "false")
 		t.Setenv("TAN_ENABLE_IMAGE_VARIANT_WORKER", "false")
+		t.Setenv("TAN_ENABLE_VALIDATION_WORKER", "false")
 		t.Setenv("TAN_ENABLE_TAGGER_WORKER", "false")
+		t.Setenv("TAN_ENABLE_IMPORT_WORKER", "false")
 
 		_, err := Load()
 		require.Error(t, err)

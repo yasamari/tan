@@ -78,6 +78,107 @@
 			</div>
 		</dl>
 
+		{#if detail.posts.length > 0}
+			{#each detail.posts as post, idx (post.id)}
+				<Divider />
+				<div class="source-section">
+					<span class="variants-label">
+						{detail.posts.length > 1 ? `取り込み元 (${idx + 1})` : '取り込み元'}
+					</span>
+					<dl class="meta-grid">
+						<div class="meta-row">
+							<dt>サイト</dt>
+							<dd class="source-site">{post.site}</dd>
+						</div>
+						{#if post.author && (post.author.name || post.author.handle)}
+							<div class="meta-row">
+								<dt>投稿者</dt>
+								<dd>
+									{#if post.author.url}
+										<a
+											href={post.author.url}
+											target="_blank"
+											rel="noopener noreferrer"
+											class="source-link"
+										>
+											{post.author.name || post.author.handle}
+										</a>
+									{:else}
+										{post.author.name || post.author.handle}
+									{/if}
+								</dd>
+							</div>
+						{/if}
+						{#if post.title}
+							<div class="meta-row">
+								<dt>タイトル</dt>
+								<dd>{post.title}</dd>
+							</div>
+						{/if}
+						{#if post.posted_at}
+							<div class="meta-row">
+								<dt>投稿日時</dt>
+								<dd>{formatDateTime(post.posted_at)}</dd>
+							</div>
+						{/if}
+						<div class="meta-row">
+							<dt>元URL</dt>
+							<dd>
+								<a
+									href={post.source_url}
+									target="_blank"
+									rel="noopener noreferrer"
+									class="source-link"
+								>
+									開く
+								</a>
+							</dd>
+						</div>
+					</dl>
+					{#if post.caption}
+						<p class="source-caption">{post.caption}</p>
+					{/if}
+				</div>
+			{/each}
+		{/if}
+
+		{#if detail.validation}
+			<Divider />
+			<div class="source-section">
+				<span class="variants-label">自動判定</span>
+				<dl class="meta-grid">
+					{#if detail.validation.cls_label}
+						<div class="meta-row">
+							<dt>種別</dt>
+							<dd>
+								{detail.validation.cls_label}
+								{#if detail.validation.cls_score !== undefined}
+									({Math.round(detail.validation.cls_score * 100)}%)
+								{/if}
+							</dd>
+						</div>
+					{/if}
+					{#if detail.validation.real_cls_label}
+						<div class="meta-row">
+							<dt>実写判定</dt>
+							<dd>
+								{detail.validation.real_cls_label}
+								{#if detail.validation.real_cls_score !== undefined}
+									(実写 {Math.round(detail.validation.real_cls_score * 100)}%)
+								{/if}
+							</dd>
+						</div>
+					{/if}
+					{#if detail.validation.overridden}
+						<div class="meta-row">
+							<dt>状態</dt>
+							<dd>復元済み（自動除外の対象外）</dd>
+						</div>
+					{/if}
+				</dl>
+			</div>
+		{/if}
+
 		{#if detail.variants.length > 0}
 			<Divider />
 			<div class="variants-section">
@@ -192,5 +293,37 @@
 	.variant-detail {
 		color: var(--np-color-on-surface-variant);
 		font-variant-numeric: tabular-nums;
+	}
+
+	.source-section {
+		display: flex;
+		flex-direction: column;
+		gap: 0.5rem;
+	}
+
+	.source-site {
+		text-transform: uppercase;
+		font-size: 0.75rem;
+		font-weight: 600;
+	}
+
+	.source-link {
+		color: var(--np-color-primary);
+		text-decoration: none;
+	}
+
+	.source-link:hover {
+		text-decoration: underline;
+	}
+
+	.source-caption {
+		margin: 0.25rem 0 0;
+		font-size: 0.8125rem;
+		line-height: 1.45;
+		color: var(--np-color-on-surface-variant);
+		white-space: pre-wrap;
+		overflow-wrap: anywhere;
+		max-height: 8rem;
+		overflow-y: auto;
 	}
 </style>

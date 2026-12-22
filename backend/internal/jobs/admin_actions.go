@@ -19,7 +19,7 @@ func (m *AdminService) RunTask(ctx context.Context, taskID, scope string) (bool,
 	}
 
 	switch taskID {
-	case TaskImageVariants, TaskImageTagging:
+	case TaskImageVariants, TaskImageValidation, TaskImageTagging:
 		res, err := m.client.Insert(
 			ctx,
 			BulkEnqueueTaskArgs{TaskID: taskID, Scope: scope},
@@ -29,6 +29,8 @@ func (m *AdminService) RunTask(ctx context.Context, taskID, scope string) (bool,
 			return false, fmt.Errorf("enqueue bulk %s task: %w", taskID, err)
 		}
 		return !res.UniqueSkippedAsDuplicate, nil
+	case TaskURLImport:
+		return m.runURLImportTask(ctx, scope)
 	case TaskVectorIndex:
 		return m.runVectorIndexTask(ctx, scope)
 	case TaskTagIndexSync:
@@ -36,6 +38,40 @@ func (m *AdminService) RunTask(ctx context.Context, taskID, scope string) (bool,
 	default:
 		return false, ErrUnknownTask
 	}
+}
+
+func (m *AdminService) runURLImportTask(ctx context.Context, scope string) (bool, error) {
+	if m.importRepo == nil {
+		return false, nil
+	}
+	sources, err := m.importRepo.ListSources(ctx)
+	if err != nil {
+		return false, fmt.Errorf("list import sources: %w", err)
+	}
+	queuedAny := false
+	for _, src := range sources {
+		if !src.Enabled {
+			continue
+		}
+		sid := src.ID
+		var abortPtr *int
+		if scope == RunScopeAll {
+			zero := 0
+			abortPtr = &zero
+		}
+		res, err := m.client.Insert(ctx, ImportMediaArgs{
+			SourceID:        &sid,
+			Trigger:         "manual_source",
+			AbortAfterSkips: abortPtr,
+		}, nil)
+		if err != nil {
+			return queuedAny, fmt.Errorf("enqueue import source %s: %w", src.ID, err)
+		}
+		if !res.UniqueSkippedAsDuplicate {
+			queuedAny = true
+		}
+	}
+	return queuedAny, nil
 }
 
 func (m *AdminService) runVectorIndexTask(ctx context.Context, scope string) (bool, error) {

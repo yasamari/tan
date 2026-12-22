@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path"
 	"path/filepath"
 	"strings"
@@ -30,11 +31,22 @@ var (
 	ErrFileTooLarge         = errors.New("uploaded file exceeds maximum allowed size")
 	ErrUnsupportedMediaType = errors.New("unsupported image media type")
 	ErrInvalidImage         = imaging.ErrInvalidImage
+	ErrDuplicateImage       = errors.New("image already exists for post page")
 )
 
 // VariantJobEnqueuer enqueues background variant generation jobs, participating in any active context transaction.
 type VariantJobEnqueuer interface {
 	EnqueueImageVariants(ctx context.Context, imageID uuid.UUID) error
+}
+
+// ValidationJobEnqueuer enqueues pre-stage validation/classification jobs (used on restore of auto-rejected images).
+type ValidationJobEnqueuer interface {
+	EnqueueValidateImage(ctx context.Context, imageID uuid.UUID, enqueueTagging bool) error
+}
+
+// ArchiveRecorder persists gallery-dl download archive entries inside the active transaction.
+type ArchiveRecorder interface {
+	RecordArchiveEntry(ctx context.Context, entry string) error
 }
 
 // UploadParams describes an image upload request.
@@ -43,21 +55,69 @@ type UploadParams struct {
 	Reader           io.Reader
 }
 
+// IngestImportedParams describes an image imported via gallery-dl along with optional post/author/source metadata.
+type IngestImportedParams struct {
+	OriginalFilename   string
+	Reader             io.Reader
+	Author             *db.Author
+	PreferredArtistTag string
+	Post               *db.Post
+	PageIndex          *int
+	SourceMediaURL     *string
+	ImportRunID        *uuid.UUID
+	ImportSourceID     *uuid.UUID
+	EnableRealCls      *bool
+	ArchiveKey         string
+	MetadataTags       []db.PredictedTagInput
+}
+
 // ImageService coordinates image upload, retrieval, deletion, and per-image tag edits.
 type ImageService struct {
-	repo           db.ImageRepository
-	tagRepo        db.TagRepository
-	tx             db.Transactor
-	store          storage.Store
-	processor      imaging.Processor
-	maxUploadBytes func() int64
-	enqueuer       VariantJobEnqueuer
-	notifier       events.Notifier
+	repo               db.ImageRepository
+	tagRepo            db.TagRepository
+	postRepo           db.PostRepository
+	validationRepo     db.ValidationRepository
+	archiveRecorder    ArchiveRecorder
+	tx                 db.Transactor
+	store              storage.Store
+	processor          imaging.Processor
+	maxUploadBytes     func() int64
+	enqueuer           VariantJobEnqueuer
+	validationEnqueuer ValidationJobEnqueuer
+	notifier           events.Notifier
+	logger             *slog.Logger
 }
 
 // SetNotifier attaches an optional PostgreSQL event notifier for upload lifecycle events.
 func (s *ImageService) SetNotifier(notifier events.Notifier) {
 	s.notifier = notifier
+}
+
+// SetPostRepository attaches a PostRepository used for persisting and loading imported post/author metadata.
+func (s *ImageService) SetPostRepository(postRepo db.PostRepository) {
+	s.postRepo = postRepo
+}
+
+// SetValidationRepository attaches a ValidationRepository used for loading pre-stage validation details.
+func (s *ImageService) SetValidationRepository(validationRepo db.ValidationRepository) {
+	s.validationRepo = validationRepo
+}
+
+// SetArchiveRecorder attaches an ArchiveRecorder used to atomically commit gallery-dl archive keys.
+func (s *ImageService) SetArchiveRecorder(recorder ArchiveRecorder) {
+	s.archiveRecorder = recorder
+}
+
+// SetLogger attaches a structured logger for blob cleanup warnings.
+func (s *ImageService) SetLogger(logger *slog.Logger) {
+	if logger != nil {
+		s.logger = logger
+	}
+}
+
+// SetValidationEnqueuer attaches a ValidationJobEnqueuer used to resume processing after restoring auto-rejected images.
+func (s *ImageService) SetValidationEnqueuer(enqueuer ValidationJobEnqueuer) {
+	s.validationEnqueuer = enqueuer
 }
 
 // NewImageService constructs an ImageService.
@@ -78,6 +138,7 @@ func NewImageService(
 		processor:      processor,
 		maxUploadBytes: maxUploadBytes,
 		enqueuer:       enqueuer,
+		logger:         slog.Default(),
 	}
 }
 
@@ -95,18 +156,20 @@ func (h *headCapture) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-type storedOriginal struct {
+type stagedOriginal struct {
+	staged    storage.StagedFile
 	key       string
 	mimeType  string
 	sizeBytes int64
 	sha256    string
 	width     int
 	height    int
+	ext       string
 }
 
-// Upload validates and atomically stores an original image in the blob store,
-// then persists its metadata row and variant generation job in PostgreSQL
-// (cleaning up the stored blob if persistence or job enqueueing fails).
+// Upload validates and content-addresses an original image by SHA-256.
+// If an identical SHA-256 image already exists, it reuses the existing record (restoring it if in trash)
+// without duplicating the blob on disk.
 func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image, error) {
 	if s.tx == nil {
 		return nil, errors.New("transactor is unavailable")
@@ -114,30 +177,63 @@ func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image,
 	if s.enqueuer == nil {
 		return nil, errors.New("variant job enqueuer is unavailable")
 	}
-	id, err := uuid.NewV7()
-	if err != nil {
-		return nil, fmt.Errorf("generate image id: %w", err)
-	}
 
-	stored, err := s.ingestOriginal(id, params.Reader)
+	staged, err := s.stageOriginal(params.Reader)
 	if err != nil {
 		return nil, err
 	}
+	defer staged.staged.Discard()
 
-	filename := sanitizeFilename(params.OriginalFilename, filepath.Ext(stored.key))
-	img := &db.Image{
-		ID:               id,
-		OriginalFilename: filename,
-		StoragePath:      stored.key,
-		MimeType:         stored.mimeType,
-		SizeBytes:        stored.sizeBytes,
-		SHA256:           stored.sha256,
-		Width:            &stored.width,
-		Height:           &stored.height,
-		CreatedAt:        time.Now().UTC(),
-	}
+	var resultImg *db.Image
+	committedNewBlob := false
 
 	err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
+		existing, lookupErr := s.repo.GetImageBySHA256(ctx, staged.sha256)
+		if lookupErr == nil && existing != nil {
+			if existing.DeletedAt != nil {
+				prevReason, restoreErr := s.repo.RestoreImageWithReason(ctx, existing.ID)
+				if restoreErr != nil {
+					return restoreErr
+				}
+				existing.DeletedAt = nil
+				existing.DeletedReason = nil
+				wasAutoRejected := prevReason == db.DeletedReasonValidationReal ||
+					prevReason == db.DeletedReasonValidationNotPainting
+				if wasAutoRejected && s.validationEnqueuer != nil {
+					if err := s.validationEnqueuer.EnqueueValidateImage(ctx, existing.ID, true); err != nil {
+						return err
+					}
+				}
+			}
+			resultImg = existing
+			return nil
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, db.ErrNotFound) {
+			return lookupErr
+		}
+
+		id, idErr := uuid.NewV7()
+		if idErr != nil {
+			return fmt.Errorf("generate image id: %w", idErr)
+		}
+		sizeBytes, commitErr := staged.staged.Commit(staged.key)
+		if commitErr != nil {
+			return fmt.Errorf("commit original: %w", commitErr)
+		}
+		committedNewBlob = true
+
+		filename := sanitizeFilename(params.OriginalFilename, staged.ext)
+		img := &db.Image{
+			ID:               id,
+			OriginalFilename: filename,
+			StoragePath:      staged.key,
+			MimeType:         staged.mimeType,
+			SizeBytes:        sizeBytes,
+			SHA256:           staged.sha256,
+			Width:            &staged.width,
+			Height:           &staged.height,
+			CreatedAt:        time.Now().UTC(),
+		}
 		if err := s.repo.CreateImage(ctx, img); err != nil {
 			return err
 		}
@@ -146,26 +242,230 @@ func (s *ImageService) Upload(ctx context.Context, params UploadParams) (*Image,
 		}
 		if s.notifier != nil {
 			if err := s.notifier.NotifyImageEvent(ctx, events.ImageEvent{
-				Type:      events.EventImageUploaded,
-				ImageID:   img.ID,
-				Filename:  img.OriginalFilename,
-				Timestamp: img.CreatedAt,
+				Type:        events.EventImageUploaded,
+				ImageID:     img.ID,
+				ImportRunID: img.ImportRunID,
+				Filename:    img.OriginalFilename,
+				Timestamp:   img.CreatedAt,
 			}); err != nil {
 				return err
 			}
 		}
+		resultImg = img
 		return nil
 	})
 	if err != nil {
-		_ = s.store.Delete(stored.key)
+		if committedNewBlob {
+			_ = s.store.Delete(staged.key)
+		}
 		return nil, fmt.Errorf("persist image metadata: %w", err)
 	}
 
-	out := toImage(img)
+	out := toImage(resultImg)
 	return &out, nil
 }
 
-func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOriginal, error) {
+// IngestImported validates and content-addresses an image downloaded by gallery-dl.
+// When an identical SHA-256 already exists, no duplicate file/image row is created: instead,
+// the new post/author/metadata tags and archive key are linked to the existing image atomically
+// and ErrDuplicateImage is returned so callers count it as skipped/merged.
+func (s *ImageService) IngestImported(ctx context.Context, params IngestImportedParams) (*Image, error) {
+	if s.tx == nil {
+		return nil, errors.New("transactor is unavailable")
+	}
+	if s.enqueuer == nil {
+		return nil, errors.New("variant job enqueuer is unavailable")
+	}
+
+	staged, err := s.stageOriginal(params.Reader)
+	if err != nil {
+		return nil, err
+	}
+	defer staged.staged.Discard()
+
+	var resultImg *db.Image
+	isDuplicate := false
+	committedNewBlob := false
+
+	err = s.tx.RunInTx(ctx, func(ctx context.Context) error {
+		var canonicalAuthorTagID *int64
+		if params.Author != nil && s.postRepo != nil {
+			savedAuthor, authorErr := s.postRepo.UpsertAuthor(ctx, params.Author, params.PreferredArtistTag)
+			if authorErr != nil {
+				return authorErr
+			}
+			if params.Post != nil {
+				aid := savedAuthor.ID
+				params.Post.AuthorID = &aid
+			}
+			canonicalAuthorTagID = savedAuthor.TagID
+		}
+
+		var savedPostID *uuid.UUID
+		if params.Post != nil && s.postRepo != nil {
+			if params.Post.ID == uuid.Nil {
+				pid, pidErr := uuid.NewV7()
+				if pidErr != nil {
+					return fmt.Errorf("generate post id: %w", pidErr)
+				}
+				params.Post.ID = pid
+			}
+			savedPost, postErr := s.postRepo.UpsertPost(ctx, params.Post)
+			if postErr != nil {
+				return postErr
+			}
+			pid := savedPost.ID
+			savedPostID = &pid
+		}
+
+		pageIdx := 0
+		if params.PageIndex != nil && *params.PageIndex >= 0 {
+			pageIdx = *params.PageIndex
+		}
+
+		metaTags := make([]db.PredictedTagInput, 0, len(params.MetadataTags)+1)
+		if canonicalAuthorTagID != nil && *canonicalAuthorTagID > 0 {
+			metaTags = append(metaTags, db.PredictedTagInput{TagID: *canonicalAuthorTagID})
+			for _, mt := range params.MetadataTags {
+				if mt.Category == db.TagCategoryArtist {
+					continue
+				}
+				metaTags = append(metaTags, mt)
+			}
+		} else {
+			metaTags = append(metaTags, params.MetadataTags...)
+		}
+
+		// 1. Check content-addressed SHA-256 match first: merge source post + author tags onto existing image.
+		existing, lookupErr := s.repo.GetImageBySHA256(ctx, staged.sha256)
+		if lookupErr == nil && existing != nil {
+			if savedPostID != nil && s.postRepo != nil {
+				if err := s.postRepo.LinkImagePost(ctx, &db.ImagePostLink{
+					ImageID:        existing.ID,
+					PostID:         *savedPostID,
+					PageIndex:      pageIdx,
+					SourceMediaURL: params.SourceMediaURL,
+				}); err != nil {
+					return err
+				}
+			}
+			if existing.DeletedAt == nil && len(metaTags) > 0 && s.tagRepo != nil {
+				if err := s.tagRepo.AddSourceTags(ctx, existing.ID, db.TagSourceMetadata, metaTags); err != nil {
+					return err
+				}
+			}
+			if params.ArchiveKey != "" && s.archiveRecorder != nil {
+				if err := s.archiveRecorder.RecordArchiveEntry(ctx, params.ArchiveKey); err != nil {
+					return err
+				}
+			}
+			resultImg = existing
+			isDuplicate = true
+			return nil
+		}
+		if lookupErr != nil && !errors.Is(lookupErr, db.ErrNotFound) {
+			return lookupErr
+		}
+
+		// 2. Also prevent duplicate (post_id, page_index) even if re-encoded with different bytes.
+		if savedPostID != nil {
+			existingPage, pageErr := s.repo.GetImageByPostPage(ctx, *savedPostID, pageIdx)
+			if pageErr == nil && existingPage != nil {
+				if params.ArchiveKey != "" && s.archiveRecorder != nil {
+					if err := s.archiveRecorder.RecordArchiveEntry(ctx, params.ArchiveKey); err != nil {
+						return err
+					}
+				}
+				resultImg = existingPage
+				isDuplicate = true
+				return nil
+			}
+			if pageErr != nil && !errors.Is(pageErr, db.ErrNotFound) {
+				return pageErr
+			}
+		}
+
+		id, idErr := uuid.NewV7()
+		if idErr != nil {
+			return fmt.Errorf("generate image id: %w", idErr)
+		}
+		sizeBytes, commitErr := staged.staged.Commit(staged.key)
+		if commitErr != nil {
+			return fmt.Errorf("commit original: %w", commitErr)
+		}
+		committedNewBlob = true
+
+		filename := sanitizeFilename(params.OriginalFilename, staged.ext)
+		img := &db.Image{
+			ID:               id,
+			OriginalFilename: filename,
+			StoragePath:      staged.key,
+			MimeType:         staged.mimeType,
+			SizeBytes:        sizeBytes,
+			SHA256:           staged.sha256,
+			Width:            &staged.width,
+			Height:           &staged.height,
+			ImportRunID:      params.ImportRunID,
+			ImportSourceID:   params.ImportSourceID,
+			EnableRealCls:    params.EnableRealCls,
+			CreatedAt:        time.Now().UTC(),
+		}
+		if err := s.repo.CreateImage(ctx, img); err != nil {
+			return err
+		}
+		if savedPostID != nil && s.postRepo != nil {
+			if err := s.postRepo.LinkImagePost(ctx, &db.ImagePostLink{
+				ImageID:        img.ID,
+				PostID:         *savedPostID,
+				PageIndex:      pageIdx,
+				SourceMediaURL: params.SourceMediaURL,
+			}); err != nil {
+				return err
+			}
+		}
+		if len(metaTags) > 0 && s.tagRepo != nil {
+			if err := s.tagRepo.SaveSourceTags(ctx, img.ID, db.TagSourceMetadata, metaTags); err != nil {
+				return err
+			}
+		}
+		if err := s.enqueuer.EnqueueImageVariants(ctx, img.ID); err != nil {
+			return err
+		}
+		if params.ArchiveKey != "" && s.archiveRecorder != nil {
+			if err := s.archiveRecorder.RecordArchiveEntry(ctx, params.ArchiveKey); err != nil {
+				return err
+			}
+		}
+		if s.notifier != nil {
+			if err := s.notifier.NotifyImageEvent(ctx, events.ImageEvent{
+				Type:        events.EventImageUploaded,
+				ImageID:     img.ID,
+				ImportRunID: img.ImportRunID,
+				Filename:    img.OriginalFilename,
+				Timestamp:   img.CreatedAt,
+			}); err != nil {
+				return err
+			}
+		}
+		resultImg = img
+		return nil
+	})
+	if err != nil {
+		if committedNewBlob {
+			_ = s.store.Delete(staged.key)
+		}
+		return nil, fmt.Errorf("persist imported image metadata: %w", err)
+	}
+	if isDuplicate {
+		out := toImage(resultImg)
+		return &out, ErrDuplicateImage
+	}
+
+	out := toImage(resultImg)
+	return &out, nil
+}
+
+func (s *ImageService) stageOriginal(r io.Reader) (*stagedOriginal, error) {
 	if s.maxUploadBytes == nil {
 		return nil, errors.New("max upload bytes provider is unavailable")
 	}
@@ -181,7 +481,12 @@ func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOrigina
 	if err != nil {
 		return nil, fmt.Errorf("stage upload: %w", err)
 	}
-	defer staged.Discard()
+	success := false
+	defer func() {
+		if !success {
+			staged.Discard()
+		}
+	}()
 
 	hasher := sha256.New()
 	head := &headCapture{limit: uploadSniffBytes}
@@ -216,24 +521,23 @@ func (s *ImageService) ingestOriginal(id uuid.UUID, r io.Reader) (*storedOrigina
 	}
 
 	sumHex := hex.EncodeToString(hasher.Sum(nil))
-	key := originalStorageKey(sumHex, id, ext)
-	sizeBytes, err := staged.Commit(key)
-	if err != nil {
-		return nil, fmt.Errorf("commit original: %w", err)
-	}
+	key := originalStorageKey(sumHex, ext)
+	success = true
 
-	return &storedOriginal{
+	return &stagedOriginal{
+		staged:    staged,
 		key:       key,
 		mimeType:  mimeType,
-		sizeBytes: sizeBytes,
+		sizeBytes: written,
 		sha256:    sumHex,
 		width:     meta.Width,
 		height:    meta.Height,
+		ext:       ext,
 	}, nil
 }
 
-func originalStorageKey(sumHex string, id uuid.UUID, ext string) string {
-	return path.Join("originals", sumHex[0:2], sumHex[2:4], id.String()+ext)
+func originalStorageKey(sumHex, ext string) string {
+	return path.Join("originals", sumHex[0:2], sumHex[2:4], sumHex+ext)
 }
 
 func sanitizeFilename(raw, fallbackExt string) string {
@@ -306,11 +610,77 @@ func (s *ImageService) GetImageDetail(ctx context.Context, imageID uuid.UUID) (*
 			UpdatedAt: v.UpdatedAt,
 		})
 	}
+	posts := []ImagePost{}
+	if s.postRepo != nil {
+		rawPosts, err := s.postRepo.ListImagePosts(ctx, imageID)
+		if err != nil {
+			return nil, fmt.Errorf("load image posts: %w", err)
+		}
+		posts = make([]ImagePost, 0, len(rawPosts))
+		for _, rp := range rawPosts {
+			pages := make([]PostPage, 0, len(rp.Pages))
+			for _, p := range rp.Pages {
+				pages = append(pages, PostPage{
+					ID:        p.ID,
+					PageIndex: p.PageIndex,
+					ThumbHash: p.ThumbHash,
+					Width:     p.Width,
+					Height:    p.Height,
+				})
+			}
+			var author *PostAuthor
+			if rp.Post.Author != nil {
+				author = &PostAuthor{
+					ID:         rp.Post.Author.ID,
+					ExternalID: rp.Post.Author.ExternalID,
+					Name:       rp.Post.Author.Name,
+					Handle:     rp.Post.Author.Handle,
+					URL:        rp.Post.Author.URL,
+					TagID:      rp.Post.Author.TagID,
+				}
+			}
+			posts = append(posts, ImagePost{
+				ID:             rp.Post.ID,
+				Site:           rp.Post.Site,
+				ExternalID:     rp.Post.ExternalID,
+				SourceURL:      rp.Post.SourceURL,
+				SourceMediaURL: rp.SourceMediaURL,
+				Title:          rp.Post.Title,
+				Caption:        rp.Post.Caption,
+				Author:         author,
+				PostedAt:       rp.Post.PostedAt,
+				PageIndex:      rp.PageIndex,
+				Pages:          pages,
+			})
+		}
+	}
+
+	var validation *ImageValidationSummary
+	if s.validationRepo != nil {
+		v, err := s.validationRepo.GetImageValidation(ctx, imageID)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			return nil, fmt.Errorf("load image validation: %w", err)
+		}
+		if v != nil {
+			validation = &ImageValidationSummary{
+				RealClsLabel: v.RealClsLabel,
+				RealClsScore: v.RealClsScore,
+				ClsLabel:     v.ClsLabel,
+				ClsScore:     v.ClsScore,
+				Decision:     v.Decision,
+				Overridden:   rec.Image.ValidationOverride,
+				EvaluatedAt:  v.EvaluatedAt,
+			}
+		}
+	}
+
 	return &ImageDetail{
 		Image:        toImage(&rec.Image),
 		Variants:     variants,
 		Tags:         toImageTags(tags),
 		HasEmbedding: hasEmbedding,
+		Posts:        posts,
+		Validation:   validation,
 	}, nil
 }
 
@@ -395,49 +765,122 @@ func (s *ImageService) DeleteImage(ctx context.Context, imageID uuid.UUID) error
 }
 
 // RestoreImage restores a trashed image back to the active library.
+// When the image was trashed by pre-stage validation, validation_override is recorded and
+// classification + tagging is enqueued so the image is never caught in a re-rejection loop.
 func (s *ImageService) RestoreImage(ctx context.Context, imageID uuid.UUID) error {
-	if err := s.repo.RestoreImage(ctx, imageID); err != nil {
-		return mapNotFoundDirect(err)
+	restoreFn := func(ctx context.Context) error {
+		prevReason, err := s.repo.RestoreImageWithReason(ctx, imageID)
+		if err != nil {
+			return mapNotFoundDirect(err)
+		}
+		wasAutoRejected := prevReason == db.DeletedReasonValidationReal ||
+			prevReason == db.DeletedReasonValidationNotPainting
+		if wasAutoRejected && s.validationEnqueuer != nil {
+			if err := s.validationEnqueuer.EnqueueValidateImage(ctx, imageID, true); err != nil {
+				return fmt.Errorf("enqueue post-restore validation/tagging: %w", err)
+			}
+		}
+		return nil
 	}
-	return nil
+	if s.tx != nil {
+		return s.tx.RunInTx(ctx, restoreFn)
+	}
+	return restoreFn(ctx)
 }
 
-// PermanentlyDeleteImage deletes a trashed image's DB record and best-effort deletes files on disk.
+// PermanentlyDeleteImage atomically deletes a trashed image's DB record (plus any orphaned post),
+// records its blob paths in the deleted_blobs outbox, and removes the files from disk.
 func (s *ImageService) PermanentlyDeleteImage(ctx context.Context, imageID uuid.UUID) error {
-	img, err := s.repo.GetImageByID(ctx, imageID)
+	paths, err := s.repo.DeleteTrashedImage(ctx, imageID)
 	if err != nil {
 		return mapNotFoundDirect(err)
 	}
-	if img.DeletedAt == nil {
-		return ErrNotFound
-	}
-
-	variants, err := s.repo.ListImageVariants(ctx, imageID)
-	if err != nil {
-		return fmt.Errorf("list variants before permanent delete: %w", err)
-	}
-
-	if err := s.repo.DeleteTrashedImage(ctx, imageID); err != nil {
-		return mapNotFoundDirect(err)
-	}
-
-	_ = s.store.Delete(img.StoragePath)
-	for _, v := range variants {
-		_ = s.store.Delete(v.StoragePath)
-	}
+	s.deleteAndAckBlobs(ctx, paths)
 	return nil
 }
 
-// EmptyTrash permanently deletes all trashed images from the DB and best-effort deletes files on disk.
+// EmptyTrash permanently deletes all trashed images from the DB in bounded batches and removes
+// their files from disk, also draining any previously failed blob deletions from deleted_blobs.
 func (s *ImageService) EmptyTrash(ctx context.Context) (int64, error) {
 	deletedCount, paths, err := s.repo.EmptyTrash(ctx)
 	if err != nil {
 		return 0, err
 	}
-	for _, p := range paths {
-		_ = s.store.Delete(p)
-	}
+	s.deleteAndAckBlobs(ctx, paths)
+	s.DrainDeletedBlobs(ctx)
 	return deletedCount, nil
+}
+
+// PurgeExpiredTrash permanently removes trashed images older than cutoff (optionally restricted to
+// auto-rejected validation reasons), deletes their files from disk, and drains pending deleted_blobs.
+func (s *ImageService) PurgeExpiredTrash(ctx context.Context, cutoff time.Time, onlyAutoRejected bool) (int64, error) {
+	deletedCount, paths, err := s.repo.PurgeExpiredTrash(ctx, cutoff, onlyAutoRejected)
+	if err != nil {
+		return 0, err
+	}
+	s.deleteAndAckBlobs(ctx, paths)
+	s.DrainDeletedBlobs(ctx)
+	return deletedCount, nil
+}
+
+// DrainDeletedBlobs sweeps pending blob deletions recorded in deleted_blobs from prior interrupted purges.
+func (s *ImageService) DrainDeletedBlobs(ctx context.Context) {
+	DrainDeletedBlobs(ctx, s.repo, s.store, s.logger)
+}
+
+func (s *ImageService) deleteAndAckBlobs(ctx context.Context, paths []string) int {
+	return DeleteAndAckBlobs(ctx, s.repo, s.store, paths, s.logger)
+}
+
+// DrainDeletedBlobs sweeps pending blob deletions recorded in deleted_blobs from prior interrupted purges.
+func DrainDeletedBlobs(ctx context.Context, repo db.ImageRepository, store storage.Store, logger *slog.Logger) {
+	const batchLimit = 500
+	for {
+		if ctx.Err() != nil {
+			return
+		}
+		paths, err := repo.ListDeletedBlobs(ctx, batchLimit)
+		if err != nil {
+			if logger != nil {
+				logger.Warn("failed to list pending deleted blobs", "error", err)
+			}
+			return
+		}
+		if len(paths) == 0 {
+			return
+		}
+		acked := DeleteAndAckBlobs(ctx, repo, store, paths, logger)
+		if acked == 0 || len(paths) < batchLimit {
+			return
+		}
+	}
+}
+
+// DeleteAndAckBlobs removes the given blob paths from storage and acknowledges successfully removed
+// entries in the deleted_blobs outbox table.
+func DeleteAndAckBlobs(ctx context.Context, repo db.ImageRepository, store storage.Store, paths []string, logger *slog.Logger) int {
+	if len(paths) == 0 {
+		return 0
+	}
+	deleted := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if err := store.Delete(p); err != nil {
+			if logger != nil {
+				logger.Warn("failed to delete blob file; leaving in deleted_blobs outbox", "path", p, "error", err)
+			}
+			continue
+		}
+		deleted = append(deleted, p)
+	}
+	if len(deleted) > 0 {
+		if err := repo.AckDeletedBlobs(context.WithoutCancel(ctx), deleted); err != nil && logger != nil {
+			logger.Warn("failed to acknowledge deleted blobs", "count", len(deleted), "error", err)
+		}
+	}
+	return len(deleted)
 }
 
 // AddImageTag attaches a manual tag to an image and returns the updated active tag list.

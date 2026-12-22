@@ -94,6 +94,13 @@
 		</div>
 	{/if}
 
+	{#if item.post_image_count > 1}
+		<span class="stack-badge" title={`${item.post_image_count} 枚の投稿`}>
+			<Icon>layers</Icon>
+			<span>{item.post_image_count}</span>
+		</span>
+	{/if}
+
 	{#if similarity !== undefined}
 		<span class="similarity-badge"> {Math.round(similarity * 100)}% </span>
 	{/if}
@@ -188,6 +195,24 @@
 		justify-content: center;
 		color: var(--np-color-on-surface-variant);
 		--np-icon-size: 2rem;
+	}
+
+	.stack-badge {
+		position: absolute;
+		inset-block-start: 0.5rem;
+		inset-inline-start: 0.5rem;
+		z-index: 2;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.2rem;
+		padding: 0.15rem 0.45rem;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.72);
+		color: #f7fafe;
+		font-size: 0.75rem;
+		font-weight: 600;
+		backdrop-filter: blur(4px);
+		--np-icon-size: 0.875rem;
 	}
 
 	.similarity-badge {

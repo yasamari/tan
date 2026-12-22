@@ -9,7 +9,7 @@ import (
 	"github.com/samber/do/v2"
 )
 
-const defaultSubscriberBuffer = 64
+const defaultSubscriberBuffer = 512
 
 var _ do.ShutdownerWithContextAndError = (*Hub)(nil)
 
@@ -82,6 +82,22 @@ func (h *Hub) HandleImageEvent(_ context.Context, payload string) {
 	var ev ImageEvent
 	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
 		h.logger.Warn("ignoring malformed image_events payload", "error", err)
+		return
+	}
+	if ev.Type == "" {
+		return
+	}
+	h.Broadcast(SSEEvent{
+		Event: ev.Type,
+		Data:  []byte(payload),
+	})
+}
+
+// HandleImportEvent parses a PostgreSQL NOTIFY payload from ChannelImportEvents and broadcasts it as SSE.
+func (h *Hub) HandleImportEvent(_ context.Context, payload string) {
+	var ev ImportEvent
+	if err := json.Unmarshal([]byte(payload), &ev); err != nil {
+		h.logger.Warn("ignoring malformed import_events payload", "error", err)
 		return
 	}
 	if ev.Type == "" {

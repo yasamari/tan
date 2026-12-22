@@ -5,7 +5,9 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
+import type { ImagePostResponse } from './imagePostResponse.ts';
 import type { ImageTagResponse } from './imageTagResponse.ts';
+import type { ImageValidationResponse } from './imageValidationResponse.ts';
 import type { ImageVariantResponse } from './imageVariantResponse.ts';
 
 export interface ImageDetailResponse {
@@ -23,6 +25,8 @@ export interface ImageDetailResponse {
   mime_type: string;
   /** Sanitized original filename */
   original_filename: string;
+  /** Linked external source posts and sibling pages */
+  posts: ImagePostResponse[];
   /** Hex-encoded SHA-256 digest of the original file */
   sha256: string;
   /** Original file size in bytes */
@@ -31,6 +35,8 @@ export interface ImageDetailResponse {
   tags: ImageTagResponse[];
   /** Base64-encoded ThumbHash placeholder if generated */
   thumbhash?: string;
+  /** Pre-stage validation and classification summary */
+  validation?: ImageValidationResponse;
   /** Available generated image variants */
   variants: ImageVariantResponse[];
   /** Image width in pixels if known */

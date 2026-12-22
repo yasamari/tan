@@ -9,15 +9,18 @@ import (
 )
 
 const (
-	TaskImageVariants = "image_variants"
-	TaskImageTagging  = "image_tagging"
-	TaskVectorIndex   = "vector_index_maintenance"
-	TaskTagIndexSync  = "tag_index_sync"
+	TaskImageVariants   = "image_variants"
+	TaskImageValidation = "image_validation"
+	TaskImageTagging    = "image_tagging"
+	TaskURLImport       = "url_import"
+	TaskVectorIndex     = "vector_index_maintenance"
+	TaskTagIndexSync    = "tag_index_sync"
 
 	RunScopeMissing = "missing"
 	RunScopeAll     = "all"
 
 	FailedJobTargetKindImage         = "image"
+	FailedJobTargetKindImport        = "import"
 	FailedJobTargetKindBulkMissing   = "bulk_missing"
 	FailedJobTargetKindBulkAll       = "bulk_all"
 	FailedJobTargetKindIndexCheck    = "index_check"
@@ -44,8 +47,16 @@ var registeredTasks = []taskDefinition{
 		queueName: QueueImageVariants,
 	},
 	{
+		id:        TaskImageValidation,
+		queueName: QueueImageValidation,
+	},
+	{
 		id:        TaskImageTagging,
 		queueName: QueueImageTagging,
+	},
+	{
+		id:        TaskURLImport,
+		queueName: QueueURLImport,
 	},
 	{
 		id:        TaskVectorIndex,

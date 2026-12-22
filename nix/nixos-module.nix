@@ -4,18 +4,26 @@ let
   cfg = config.services.tan;
   system = pkgs.stdenv.hostPlatform.system;
   defaultPackages = self.packages.${system};
+  usesONNX = cfg.features.taggerWorker || cfg.features.validationWorker;
   usesDatabase =
     cfg.features.api
     || cfg.features.imageVariantWorker
-    || cfg.features.taggerWorker;
-  usesStorage = cfg.features.api || cfg.features.imageVariantWorker || cfg.features.taggerWorker;
+    || cfg.features.validationWorker
+    || cfg.features.taggerWorker
+    || cfg.features.importWorker;
+  usesStorage =
+    cfg.features.api
+    || cfg.features.imageVariantWorker
+    || cfg.features.validationWorker
+    || cfg.features.taggerWorker
+    || cfg.features.importWorker;
   isUnixSocket = lib.hasPrefix "/" cfg.database.host;
   usesCustomStorageDir =
     usesStorage
     && cfg.storageDir != "/var/lib/tan"
     && !lib.hasPrefix "/var/lib/tan/" cfg.storageDir;
   usesCustomModelCacheDir =
-    cfg.features.taggerWorker
+    usesONNX
     && cfg.modelCacheDir != "/var/lib/tan"
     && !lib.hasPrefix "/var/lib/tan/" cfg.modelCacheDir;
   onnxruntimeLibPath = "${cfg.onnxruntimePackage}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
@@ -45,7 +53,14 @@ in
       type = lib.types.package;
       default = pkgs.onnxruntime;
       defaultText = lib.literalExpression "pkgs.onnxruntime";
-      description = "ONNX Runtime package used for tagger inference (override with cudaSupport = true for CUDA acceleration).";
+      description = "ONNX Runtime package used for tagger and validation inference (override with cudaSupport = true for CUDA acceleration).";
+    };
+
+    galleryDlPackage = lib.mkOption {
+      type = lib.types.package;
+      default = defaultPackages.tan-gallery-dl;
+      defaultText = lib.literalExpression "self.packages.\${pkgs.stdenv.hostPlatform.system}.tan-gallery-dl";
+      description = "gallery-dl package with psycopg bundled for PostgreSQL download archive tracking.";
     };
 
     user = lib.mkOption {
@@ -139,6 +154,18 @@ in
         description = "Maximum concurrent jobs for the image variant River worker.";
       };
 
+      validationWorker = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run the RiverQueue worker performing pre-stage anime_real_cls and anime_classification validation.";
+      };
+
+      validationWorkerConcurrency = lib.mkOption {
+        type = lib.types.int;
+        default = 1;
+        description = "Maximum concurrent jobs for the image validation River worker.";
+      };
+
       taggerWorker = lib.mkOption {
         type = lib.types.bool;
         default = true;
@@ -149,6 +176,18 @@ in
         type = lib.types.int;
         default = 1;
         description = "Maximum concurrent jobs for the image tagger River worker.";
+      };
+
+      importWorker = lib.mkOption {
+        type = lib.types.bool;
+        default = true;
+        description = "Whether to run the RiverQueue worker executing gallery-dl URL and periodic bookmark imports.";
+      };
+
+      importWorkerConcurrency = lib.mkOption {
+        type = lib.types.int;
+        default = 1;
+        description = "Maximum concurrent jobs for the gallery-dl import River worker.";
       };
     };
 
@@ -247,16 +286,26 @@ in
           cfg.features.frontend
           || cfg.features.api
           || cfg.features.imageVariantWorker
-          || cfg.features.taggerWorker;
-        message = "services.tan.features must enable at least one feature (frontend, api, imageVariantWorker, or taggerWorker).";
+          || cfg.features.validationWorker
+          || cfg.features.taggerWorker
+          || cfg.features.importWorker;
+        message = "services.tan.features must enable at least one feature.";
       }
       {
         assertion = !cfg.features.imageVariantWorker || cfg.features.imageVariantWorkerConcurrency >= 1;
         message = "services.tan.features.imageVariantWorkerConcurrency must be at least 1.";
       }
       {
+        assertion = !cfg.features.validationWorker || cfg.features.validationWorkerConcurrency >= 1;
+        message = "services.tan.features.validationWorkerConcurrency must be at least 1.";
+      }
+      {
         assertion = !cfg.features.taggerWorker || cfg.features.taggerWorkerConcurrency >= 1;
         message = "services.tan.features.taggerWorkerConcurrency must be at least 1.";
+      }
+      {
+        assertion = !cfg.features.importWorker || cfg.features.importWorkerConcurrency >= 1;
+        message = "services.tan.features.importWorkerConcurrency must be at least 1.";
       }
     ];
 
@@ -329,11 +378,15 @@ in
           TAN_ENABLE_API = lib.boolToString cfg.features.api;
           TAN_ENABLE_IMAGE_VARIANT_WORKER = lib.boolToString cfg.features.imageVariantWorker;
           TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = toString cfg.features.imageVariantWorkerConcurrency;
+          TAN_ENABLE_VALIDATION_WORKER = lib.boolToString cfg.features.validationWorker;
+          TAN_VALIDATION_WORKER_CONCURRENCY = toString cfg.features.validationWorkerConcurrency;
           TAN_ENABLE_TAGGER_WORKER = lib.boolToString cfg.features.taggerWorker;
           TAN_TAGGER_WORKER_CONCURRENCY = toString cfg.features.taggerWorkerConcurrency;
+          TAN_ENABLE_IMPORT_WORKER = lib.boolToString cfg.features.importWorker;
+          TAN_IMPORT_WORKER_CONCURRENCY = toString cfg.features.importWorkerConcurrency;
           TAN_MODEL_CACHE_DIR = cfg.modelCacheDir;
         }
-        // lib.optionalAttrs cfg.features.taggerWorker {
+        // lib.optionalAttrs usesONNX {
           TAN_ONNXRUNTIME_LIB_PATH = onnxruntimeLibPath;
           TAN_ONNX_EXECUTION_PROVIDER = cfg.onnx.executionProvider;
           TAN_ONNX_CUDA_DEVICE_ID = toString cfg.onnx.cudaDeviceId;
@@ -341,6 +394,9 @@ in
           TAN_ONNX_INTRA_OP_THREADS = toString cfg.onnx.intraOpThreads;
           TAN_ONNX_INTER_OP_THREADS = toString cfg.onnx.interOpThreads;
           TAN_ONNX_IDLE_TIMEOUT = cfg.onnx.idleTimeout;
+        }
+        // lib.optionalAttrs cfg.features.importWorker {
+          TAN_GALLERY_DL_BIN = lib.getExe cfg.galleryDlPackage;
         }
         // lib.optionalAttrs cfg.features.frontend {
           TAN_STATIC_DIR = "${cfg.frontendPackage}";
@@ -376,7 +432,7 @@ in
         # Hardening
         NoNewPrivileges = true;
         PrivateTmp = true;
-        PrivateDevices = !cfg.features.taggerWorker;
+        PrivateDevices = !usesONNX;
         ProtectSystem = "strict";
         ProtectHome = true;
         ProtectKernelTunables = true;
@@ -394,7 +450,7 @@ in
         RestrictRealtime = true;
         RestrictSUIDSGID = true;
         LockPersonality = true;
-        MemoryDenyWriteExecute = !cfg.features.taggerWorker;
+        MemoryDenyWriteExecute = !usesONNX;
         SystemCallArchitectures = "native";
         SystemCallFilter = [
           "@system-service"
@@ -405,7 +461,7 @@ in
         AmbientCapabilities = "";
         UMask = "0027";
       }
-      // lib.optionalAttrs cfg.features.taggerWorker {
+      // lib.optionalAttrs usesONNX {
         SupplementaryGroups = [
           "render"
           "video"

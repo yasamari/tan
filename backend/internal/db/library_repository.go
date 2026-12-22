@@ -15,14 +15,23 @@ import (
 )
 
 const (
-	LibrarySortNewest   = "newest"
-	LibrarySortOldest   = "oldest"
-	LibrarySortLargest  = "largest"
-	LibrarySortFilename = "filename"
+	LibrarySortNewest       = "newest"
+	LibrarySortOldest       = "oldest"
+	LibrarySortPostedNewest = "posted_newest"
+	LibrarySortPostedOldest = "posted_oldest"
+	LibrarySortLargest      = "largest"
+	LibrarySortFilename     = "filename"
 
 	LibraryTaggedAll      = "all"
 	LibraryTaggedOnly     = "tagged"
 	LibraryTaggedUntagged = "untagged"
+
+	LibraryGroupNone = "none"
+	LibraryGroupPost = "post"
+
+	TrashReasonFilterAll    = "all"
+	TrashReasonFilterManual = "manual"
+	TrashReasonFilterAuto   = "auto"
 
 	TagSortCount  = "count"
 	TagSortName   = "name"
@@ -43,10 +52,11 @@ func EscapeLikePattern(raw string) string {
 
 // LibraryCursor represents a keyset pagination cursor for library image queries.
 type LibraryCursor struct {
-	ID               uuid.UUID `json:"id"`
-	CreatedAt        time.Time `json:"created_at"`
-	SizeBytes        int64     `json:"size_bytes"`
-	OriginalFilename string    `json:"original_filename"`
+	ID                uuid.UUID `json:"id"`
+	CreatedAt         time.Time `json:"created_at"`
+	EffectivePostedAt time.Time `json:"effective_posted_at,omitempty"`
+	SizeBytes         int64     `json:"size_bytes"`
+	OriginalFilename  string    `json:"original_filename"`
 }
 
 // EncodeLibraryCursor serializes cursor into an opaque URL-safe string.
@@ -119,16 +129,18 @@ func DecodeTrashCursor(raw string) (*TrashCursor, error) {
 	return &c, nil
 }
 
-// TrashFilter describes cursor pagination parameters for listing trashed images.
+// TrashFilter describes cursor pagination and reason filtering parameters for listing trashed images.
 type TrashFilter struct {
+	Reason string
 	Cursor *TrashCursor
 	Limit  int
 }
 
-// TrashImageItem pairs a library image summary item with its deletion timestamp.
+// TrashImageItem pairs a library image summary item with its deletion timestamp and reason.
 type TrashImageItem struct {
 	LibraryImageItem `bun:",extend"`
 	DeletedAt        time.Time `bun:"deleted_at"`
+	DeletedReason    *string   `bun:"deleted_reason"`
 }
 
 // TrashPage holds a page of trashed images, total trashed count, and next cursor.
@@ -138,12 +150,13 @@ type TrashPage struct {
 	NextCursor *TrashCursor
 }
 
-// LibraryFilter describes search, tag filtering, sorting, and cursor pagination parameters.
+// LibraryFilter describes search, tag filtering, sorting, grouping, and cursor pagination parameters.
 type LibraryFilter struct {
 	Tags        []string
 	ExcludeTags []string
 	Query       string
 	Tagged      string
+	GroupBy     string
 	Sort        string
 	Cursor      *LibraryCursor
 	Limit       int
@@ -151,20 +164,25 @@ type LibraryFilter struct {
 
 // LibraryImageItem represents a summary image item returned for library and similarity grids.
 type LibraryImageItem struct {
-	ID               uuid.UUID `bun:"id"`
-	OriginalFilename string    `bun:"original_filename"`
-	MimeType         string    `bun:"mime_type"`
-	SizeBytes        int64     `bun:"size_bytes"`
-	Width            *int      `bun:"width"`
-	Height           *int      `bun:"height"`
-	ThumbHash        *string   `bun:"thumbhash"`
-	CreatedAt        time.Time `bun:"created_at"`
-	HasThumbnail     bool      `bun:"has_thumbnail"`
-	HasPreview       bool      `bun:"has_preview"`
-	ThumbnailWidth   *int      `bun:"thumbnail_width"`
-	ThumbnailHeight  *int      `bun:"thumbnail_height"`
-	TagCount         int       `bun:"tag_count"`
-	Rating           *string   `bun:"rating"`
+	ID               uuid.UUID  `bun:"id"`
+	OriginalFilename string     `bun:"original_filename"`
+	MimeType         string     `bun:"mime_type"`
+	SizeBytes        int64      `bun:"size_bytes"`
+	Width            *int       `bun:"width"`
+	Height           *int       `bun:"height"`
+	ThumbHash        *string    `bun:"thumbhash"`
+	PostedAt         *time.Time `bun:"posted_at"`
+	CreatedAt        time.Time  `bun:"created_at"`
+	HasThumbnail     bool       `bun:"has_thumbnail"`
+	HasPreview       bool       `bun:"has_preview"`
+	ThumbnailWidth   *int       `bun:"thumbnail_width"`
+	ThumbnailHeight  *int       `bun:"thumbnail_height"`
+	TagCount         int        `bun:"tag_count"`
+	Rating           *string    `bun:"rating"`
+	PostID           *uuid.UUID `bun:"post_id"`
+	PostSite         *string    `bun:"post_site"`
+	PageIndex        *int       `bun:"page_index"`
+	PostImageCount   int        `bun:"post_image_count"`
 }
 
 // LibraryPage holds a page of library images plus its next cursor.
@@ -173,7 +191,7 @@ type LibraryPage struct {
 	NextCursor *LibraryCursor
 }
 
-// ImageDetailRecord bundles an image and its generated variants.
+// ImageDetailRecord bundles an active image row and its generated variants.
 type ImageDetailRecord struct {
 	Image    Image
 	Variants []ImageVariant
@@ -245,9 +263,50 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	}
 
 	conn := r.conn(ctx)
-	pageQ := applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
-	pageQ = pageQ.Where("i.deleted_at IS NULL")
-	pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+	var pageQ *bun.SelectQuery
+	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
+		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll
+
+	if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
+		// Fast path: scan images in index/cursor order and skip non-cover pages via index-assisted NOT EXISTS.
+		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
+			Where("i.deleted_at IS NULL").
+			Where(`NOT EXISTS (
+				SELECT 1
+				FROM image_posts AS ip_self
+				JOIN image_posts AS ip_other ON ip_other.post_id = ip_self.post_id
+				JOIN images AS i_other ON i_other.id = ip_other.image_id AND i_other.deleted_at IS NULL
+				WHERE ip_self.image_id = i.id
+					AND (ip_other.page_index, ip_other.image_id) < (ip_self.page_index, ip_self.image_id)
+			)`)
+	} else if filter.GroupBy == LibraryGroupPost {
+		// Filtered stack path: narrow by filters first, then keep one cover per primary post.
+		filteredQ := conn.NewSelect().
+			Model((*Image)(nil)).
+			Column("i.id").
+			ColumnExpr(`ROW_NUMBER() OVER (
+				PARTITION BY COALESCE(
+					(SELECT ip.post_id FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1),
+					i.id
+				)
+				ORDER BY
+					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
+					i.id ASC
+			) AS rn`).
+			Where("i.deleted_at IS NULL")
+		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+
+		pageQ = applyLibrarySummarySelect(
+			conn.NewSelect().
+				With("grouped", filteredQ).
+				Model((*Image)(nil)).
+				Join("INNER JOIN grouped AS g ON g.id = i.id AND g.rn = 1"),
+		)
+	} else {
+		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
+		pageQ = pageQ.Where("i.deleted_at IS NULL")
+		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+	}
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
 		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Cursor)
 	}
@@ -262,11 +321,16 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	if len(items) > limit {
 		items = items[:limit]
 		last := items[len(items)-1]
+		effectivePostedAt := last.CreatedAt.UTC()
+		if last.PostedAt != nil {
+			effectivePostedAt = last.PostedAt.UTC()
+		}
 		nextCursor = &LibraryCursor{
-			ID:               last.ID,
-			CreatedAt:        last.CreatedAt.UTC(),
-			SizeBytes:        last.SizeBytes,
-			OriginalFilename: last.OriginalFilename,
+			ID:                last.ID,
+			CreatedAt:         last.CreatedAt.UTC(),
+			EffectivePostedAt: effectivePostedAt,
+			SizeBytes:         last.SizeBytes,
+			OriginalFilename:  last.OriginalFilename,
 		}
 	}
 
@@ -287,17 +351,20 @@ func (r *BunImageRepository) ListTrashedImages(ctx context.Context, filter Trash
 	}
 
 	conn := r.conn(ctx)
-	totalCount, err := conn.NewSelect().
+	countQ := conn.NewSelect().
 		Model((*Image)(nil)).
-		Where("deleted_at IS NOT NULL").
-		Count(ctx)
+		Where("deleted_at IS NOT NULL")
+	countQ = applyTrashReasonFilter(countQ, "", filter.Reason)
+	totalCount, err := countQ.Count(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("count trashed images: %w", err)
 	}
 
 	pageQ := applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
 		ColumnExpr("i.deleted_at").
+		ColumnExpr("i.deleted_reason").
 		Where("i.deleted_at IS NOT NULL")
+	pageQ = applyTrashReasonFilter(pageQ, "i.", filter.Reason)
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
 		pageQ = pageQ.Where("(i.deleted_at, i.id) < (?, ?)", filter.Cursor.DeletedAt, filter.Cursor.ID)
 	}
@@ -346,11 +413,20 @@ func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (
 	}, nil
 }
 
-// TrashImage marks an active image as deleted by setting deleted_at = NOW().
+// TrashImage marks an active image as manually deleted by setting deleted_at = NOW().
 func (r *BunImageRepository) TrashImage(ctx context.Context, id uuid.UUID) error {
+	return r.TrashImageWithReason(ctx, id, DeletedReasonManual)
+}
+
+// TrashImageWithReason marks an active image as deleted with the specified deletion reason.
+func (r *BunImageRepository) TrashImageWithReason(ctx context.Context, id uuid.UUID, reason string) error {
+	if reason == "" {
+		reason = DeletedReasonManual
+	}
 	res, err := r.conn(ctx).NewUpdate().
 		Model((*Image)(nil)).
 		Set("deleted_at = NOW()").
+		Set("deleted_reason = ?", reason).
 		Where("id = ? AND deleted_at IS NULL", id).
 		Exec(ctx)
 	if err != nil {
@@ -366,102 +442,310 @@ func (r *BunImageRepository) TrashImage(ctx context.Context, id uuid.UUID) error
 	return nil
 }
 
-// RestoreImage clears deleted_at on a trashed image.
+// RestoreImage clears deleted_at on a trashed image and records validation_override when restoring auto-rejected items.
 func (r *BunImageRepository) RestoreImage(ctx context.Context, id uuid.UUID) error {
-	res, err := r.conn(ctx).NewUpdate().
-		Model((*Image)(nil)).
-		Set("deleted_at = NULL").
-		Where("id = ? AND deleted_at IS NOT NULL", id).
-		Exec(ctx)
-	if err != nil {
-		return fmt.Errorf("restore image: %w", err)
-	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read restored image rows: %w", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
+	_, err := r.RestoreImageWithReason(ctx, id)
+	return err
 }
 
-// DeleteTrashedImage permanently removes a trashed image row (cascading variants, tags, and embeddings).
-func (r *BunImageRepository) DeleteTrashedImage(ctx context.Context, id uuid.UUID) error {
-	res, err := r.conn(ctx).NewDelete().
-		Model((*Image)(nil)).
-		Where("id = ? AND deleted_at IS NOT NULL", id).
-		Exec(ctx)
+// RestoreImageWithReason restores a trashed image and returns its previous deleted_reason.
+// When the image was auto-rejected by validation, validation_override is set to TRUE to prevent re-rejection loops.
+func (r *BunImageRepository) RestoreImageWithReason(ctx context.Context, id uuid.UUID) (string, error) {
+	var prevReason string
+	err := r.conn(ctx).NewRaw(`
+		WITH prev AS (
+			SELECT id, COALESCE(deleted_reason, '') AS reason
+			FROM images
+			WHERE id = ? AND deleted_at IS NOT NULL
+			FOR UPDATE
+		)
+		UPDATE images AS i
+		SET deleted_at = NULL,
+		    deleted_reason = NULL,
+		    validation_override = CASE
+		        WHEN prev.reason IN (?, ?) THEN TRUE
+		        ELSE i.validation_override
+		    END
+		FROM prev
+		WHERE i.id = prev.id
+		RETURNING prev.reason
+	`, id, DeletedReasonValidationReal, DeletedReasonValidationNotPainting).Scan(ctx, &prevReason)
 	if err != nil {
-		return fmt.Errorf("delete trashed image: %w", err)
-	}
-	rows, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("read deleted trashed image rows: %w", err)
-	}
-	if rows == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// EmptyTrash permanently removes all trashed images from PostgreSQL and returns the deleted count
-// along with all original and variant storage paths to clean up from blob storage.
-func (r *BunImageRepository) EmptyTrash(ctx context.Context) (int64, []string, error) {
-	var deletedCount int64
-	var paths []string
-
-	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
-		var imageRows []struct {
-			ID          uuid.UUID `bun:"id"`
-			StoragePath string    `bun:"storage_path"`
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", ErrNotFound
 		}
+		return "", fmt.Errorf("restore image: %w", err)
+	}
+	return prevReason, nil
+}
+
+const trashPurgeBatchSize = 1000
+
+// DeleteTrashedImage permanently removes a trashed image row (cascading image_posts, variants, tags,
+// suppressions, and embeddings), deletes any newly orphaned posts, and records all blob paths in deleted_blobs.
+func (r *BunImageRepository) DeleteTrashedImage(ctx context.Context, id uuid.UUID) ([]string, error) {
+	var paths []string
+	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
+		var storagePath string
 		if err := tx.NewSelect().
 			Model((*Image)(nil)).
-			Column("id", "storage_path").
-			Where("deleted_at IS NOT NULL").
-			Scan(ctx, &imageRows); err != nil {
-			return fmt.Errorf("select trashed images: %w", err)
-		}
-		if len(imageRows) == 0 {
-			return nil
+			Column("storage_path").
+			Where("id = ? AND deleted_at IS NOT NULL", id).
+			For("UPDATE").
+			Limit(1).
+			Scan(ctx, &storagePath); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return ErrNotFound
+			}
+			return fmt.Errorf("lock trashed image: %w", err)
 		}
 
-		ids := make([]uuid.UUID, 0, len(imageRows))
-		paths = make([]string, 0, len(imageRows)*3)
-		for _, row := range imageRows {
-			ids = append(ids, row.ID)
-			paths = append(paths, row.StoragePath)
+		var postIDs []uuid.UUID
+		if err := tx.NewSelect().
+			Model((*ImagePostLink)(nil)).
+			Column("post_id").
+			Where("image_id = ?", id).
+			Scan(ctx, &postIDs); err != nil {
+			return fmt.Errorf("list trashed image post links: %w", err)
 		}
 
 		var variantPaths []string
 		if err := tx.NewSelect().
 			Model((*ImageVariant)(nil)).
 			Column("storage_path").
-			Where("image_id IN (?)", bun.In(ids)).
+			Where("image_id = ?", id).
 			Scan(ctx, &variantPaths); err != nil {
-			return fmt.Errorf("select trashed image variants: %w", err)
+			return fmt.Errorf("list trashed image variants: %w", err)
 		}
-		paths = append(paths, variantPaths...)
 
 		res, err := tx.NewDelete().
 			Model((*Image)(nil)).
-			Where("id IN (?) AND deleted_at IS NOT NULL", bun.In(ids)).
+			Where("id = ? AND deleted_at IS NOT NULL", id).
 			Exec(ctx)
 		if err != nil {
-			return fmt.Errorf("delete trashed images: %w", err)
+			return fmt.Errorf("delete trashed image: %w", err)
 		}
 		rows, err := res.RowsAffected()
 		if err != nil {
-			return fmt.Errorf("read emptied trash rows: %w", err)
+			return fmt.Errorf("read deleted trashed image rows: %w", err)
 		}
-		deletedCount = rows
-		return nil
+		if rows == 0 {
+			return ErrNotFound
+		}
+
+		if len(postIDs) > 0 {
+			if err := deleteOrphanedPostsTx(ctx, tx, postIDs); err != nil {
+				return err
+			}
+		}
+
+		paths = make([]string, 0, 1+len(variantPaths))
+		paths = append(paths, storagePath)
+		paths = append(paths, variantPaths...)
+		return enqueueDeletedBlobsTx(ctx, tx, paths)
 	})
 	if err != nil {
-		return 0, nil, err
+		return nil, err
 	}
-	return deletedCount, paths, nil
+	return paths, nil
+}
+
+// EmptyTrash permanently removes all trashed images from PostgreSQL in bounded batches
+// (avoiding PostgreSQL's 65,535 bind parameter limit), deletes orphaned posts, and records
+// all blob paths in deleted_blobs within each batch transaction.
+func (r *BunImageRepository) EmptyTrash(ctx context.Context) (int64, []string, error) {
+	return r.purgeTrashBatches(ctx, nil, false)
+}
+
+// PurgeExpiredTrash permanently removes trashed images whose deleted_at is older than cutoff
+// (optionally restricted to auto-rejected validation reasons) in bounded batches.
+func (r *BunImageRepository) PurgeExpiredTrash(ctx context.Context, cutoff time.Time, onlyAutoRejected bool) (int64, []string, error) {
+	c := cutoff.UTC()
+	return r.purgeTrashBatches(ctx, &c, onlyAutoRejected)
+}
+
+func (r *BunImageRepository) purgeTrashBatches(ctx context.Context, cutoff *time.Time, onlyAutoRejected bool) (int64, []string, error) {
+	var totalDeleted int64
+	var allPaths []string
+
+	for {
+		if err := ctx.Err(); err != nil {
+			return totalDeleted, allPaths, err
+		}
+
+		var batchDeleted int64
+		var batchPaths []string
+		err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
+			var imageRows []struct {
+				ID          uuid.UUID `bun:"id"`
+				StoragePath string    `bun:"storage_path"`
+			}
+			sel := tx.NewSelect().
+				Model((*Image)(nil)).
+				Column("id", "storage_path").
+				Where("deleted_at IS NOT NULL")
+			if cutoff != nil {
+				sel = sel.Where("deleted_at < ?", *cutoff)
+			}
+			if onlyAutoRejected {
+				sel = sel.Where("deleted_reason IN (?, ?)", DeletedReasonValidationReal, DeletedReasonValidationNotPainting)
+			}
+			if err := sel.
+				OrderExpr("deleted_at ASC, id ASC").
+				Limit(trashPurgeBatchSize).
+				For("UPDATE SKIP LOCKED").
+				Scan(ctx, &imageRows); err != nil {
+				return fmt.Errorf("select trashed images batch: %w", err)
+			}
+			if len(imageRows) == 0 {
+				return nil
+			}
+
+			ids := make([]uuid.UUID, 0, len(imageRows))
+			batchPaths = make([]string, 0, len(imageRows)*3)
+			for _, row := range imageRows {
+				ids = append(ids, row.ID)
+				batchPaths = append(batchPaths, row.StoragePath)
+			}
+
+			var postIDs []uuid.UUID
+			if err := tx.NewSelect().
+				Model((*ImagePostLink)(nil)).
+				ColumnExpr("DISTINCT post_id").
+				Where("image_id IN (?)", bun.In(ids)).
+				Scan(ctx, &postIDs); err != nil {
+				return fmt.Errorf("select trashed image post links batch: %w", err)
+			}
+
+			var variantPaths []string
+			if err := tx.NewSelect().
+				Model((*ImageVariant)(nil)).
+				Column("storage_path").
+				Where("image_id IN (?)", bun.In(ids)).
+				Scan(ctx, &variantPaths); err != nil {
+				return fmt.Errorf("select trashed image variants batch: %w", err)
+			}
+			batchPaths = append(batchPaths, variantPaths...)
+
+			res, err := tx.NewDelete().
+				Model((*Image)(nil)).
+				Where("id IN (?) AND deleted_at IS NOT NULL", bun.In(ids)).
+				Exec(ctx)
+			if err != nil {
+				return fmt.Errorf("delete trashed images batch: %w", err)
+			}
+			rows, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("read emptied trash batch rows: %w", err)
+			}
+			batchDeleted = rows
+
+			if len(postIDs) > 0 {
+				if err := deleteOrphanedPostsTx(ctx, tx, postIDs); err != nil {
+					return err
+				}
+			}
+
+			return enqueueDeletedBlobsTx(ctx, tx, batchPaths)
+		})
+		if err != nil {
+			return totalDeleted, allPaths, err
+		}
+		if batchDeleted == 0 {
+			break
+		}
+		totalDeleted += batchDeleted
+		allPaths = append(allPaths, batchPaths...)
+		if batchDeleted < trashPurgeBatchSize {
+			break
+		}
+	}
+
+	return totalDeleted, allPaths, nil
+}
+
+// ListDeletedBlobs returns pending storage paths from the deleted_blobs outbox,
+// skipping any path currently referenced by an existing image or variant as defense-in-depth.
+func (r *BunImageRepository) ListDeletedBlobs(ctx context.Context, limit int) ([]string, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	var paths []string
+	if err := r.conn(ctx).NewSelect().
+		Model((*DeletedBlob)(nil)).
+		Column("dbq.storage_path").
+		Where("NOT EXISTS (SELECT 1 FROM images AS i WHERE i.storage_path = dbq.storage_path)").
+		Where("NOT EXISTS (SELECT 1 FROM image_variants AS iv WHERE iv.storage_path = dbq.storage_path)").
+		OrderExpr("dbq.created_at ASC, dbq.storage_path ASC").
+		Limit(int64(limit)).
+		Scan(ctx, &paths); err != nil {
+		return nil, fmt.Errorf("list deleted blobs: %w", err)
+	}
+	return paths, nil
+}
+
+// AckDeletedBlobs removes confirmed deleted storage paths from the deleted_blobs outbox.
+func (r *BunImageRepository) AckDeletedBlobs(ctx context.Context, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	const chunkSize = 1000
+	for start := 0; start < len(paths); start += chunkSize {
+		end := min(start+chunkSize, len(paths))
+		if _, err := r.conn(ctx).NewDelete().
+			Model((*DeletedBlob)(nil)).
+			Where("storage_path IN (?)", bun.In(paths[start:end])).
+			Exec(ctx); err != nil {
+			return fmt.Errorf("ack deleted blobs: %w", err)
+		}
+	}
+	return nil
+}
+
+func deleteOrphanedPostsTx(ctx context.Context, tx bun.IDB, postIDs []uuid.UUID) error {
+	if len(postIDs) == 0 {
+		return nil
+	}
+	if _, err := tx.NewDelete().
+		Model((*Post)(nil)).
+		Where("p.id IN (?)", bun.In(postIDs)).
+		Where("NOT EXISTS (SELECT 1 FROM image_posts AS ip WHERE ip.post_id = p.id)").
+		Exec(ctx); err != nil {
+		return fmt.Errorf("delete orphaned posts: %w", err)
+	}
+	return nil
+}
+
+func enqueueDeletedBlobsTx(ctx context.Context, tx bun.IDB, paths []string) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	now := time.Now().UTC()
+	seen := make(map[string]struct{}, len(paths))
+	rows := make([]DeletedBlob, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if _, dup := seen[p]; dup {
+			continue
+		}
+		seen[p] = struct{}{}
+		rows = append(rows, DeletedBlob{
+			StoragePath: p,
+			CreatedAt:   now,
+		})
+	}
+	if len(rows) == 0 {
+		return nil
+	}
+	if _, err := tx.NewInsert().
+		Model(&rows).
+		On("CONFLICT (storage_path) DO NOTHING").
+		Exec(ctx); err != nil {
+		return fmt.Errorf("enqueue deleted blobs: %w", err)
+	}
+	return nil
 }
 
 // DeleteImage removes the image row from PostgreSQL (cascading variants, tags, and embeddings).
@@ -543,6 +827,7 @@ func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
 		ColumnExpr("i.width").
 		ColumnExpr("i.height").
 		ColumnExpr("i.thumbhash").
+		ColumnExpr("i.posted_at").
 		ColumnExpr("i.created_at").
 		ColumnExpr("(vt.id IS NOT NULL) AS has_thumbnail").
 		ColumnExpr("(vp.id IS NOT NULL) AS has_preview").
@@ -550,23 +835,43 @@ func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
 		ColumnExpr("vt.height AS thumbnail_height").
 		ColumnExpr("COALESCE(tc.tag_count, 0) AS tag_count").
 		ColumnExpr("rt.rating_name AS rating").
+		ColumnExpr("pm.post_id").
+		ColumnExpr("pm.post_site").
+		ColumnExpr("pm.page_index").
+		ColumnExpr("COALESCE(pm.post_image_count, 1) AS post_image_count").
 		Join("LEFT JOIN image_variants AS vt ON vt.image_id = i.id AND vt.kind = ?", VariantKindThumbnail).
 		Join("LEFT JOIN image_variants AS vp ON vp.image_id = i.id AND vp.kind = ?", VariantKindPreview).
 		Join(`LEFT JOIN LATERAL (
+			SELECT
+				ip.post_id,
+				p.site AS post_site,
+				ip.page_index,
+				(
+					SELECT COUNT(*)::int
+					FROM image_posts AS ip2
+					JOIN images AS i2 ON i2.id = ip2.image_id AND i2.deleted_at IS NULL
+					WHERE ip2.post_id = ip.post_id
+				) AS post_image_count
+			FROM image_posts AS ip
+			JOIN posts AS p ON p.id = ip.post_id
+			WHERE ip.image_id = i.id
+			ORDER BY ip.created_at ASC, ip.post_id ASC
+			LIMIT 1
+		) pm ON TRUE`).
+		Join(`LEFT JOIN LATERAL (
 			SELECT COUNT(*)::int AS tag_count
-			FROM image_tags it
-			WHERE it.image_id = i.id AND it.source <> ?
-		) tc ON TRUE`, TagSourceManualRemoved).
+			FROM image_tags AS it
+			WHERE it.image_id = i.id
+		) tc ON TRUE`).
 		Join(`LEFT JOIN LATERAL (
 			SELECT t.name AS rating_name
-			FROM image_tags it
-			JOIN tags t ON t.id = it.tag_id
+			FROM image_tags AS it
+			JOIN tags AS t ON t.id = it.tag_id
 			WHERE it.image_id = i.id
-				AND it.source <> ?
 				AND t.category = ?
 			ORDER BY (it.source = ?) DESC, it.confidence DESC NULLS LAST, t.name ASC
 			LIMIT 1
-		) rt ON TRUE`, TagSourceManualRemoved, TagCategoryRating, TagSourceManualAdded)
+		) rt ON TRUE`, TagCategoryRating, TagSourceManualAdded)
 }
 
 func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string) *bun.SelectQuery {
@@ -577,12 +882,11 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 		}
 		q = q.Where(`EXISTS (
 			SELECT 1
-			FROM image_tags it
-			JOIN tags t ON t.id = it.tag_id
+			FROM image_tags AS it
+			JOIN tags AS t ON t.id = it.tag_id
 			WHERE it.image_id = i.id
-				AND it.source <> ?
-				AND LOWER(t.name) = ?
-		)`, TagSourceManualRemoved, norm)
+				AND t.name = ?
+		)`, norm)
 	}
 
 	var normExcludes []string
@@ -594,64 +898,83 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 	if len(normExcludes) > 0 {
 		q = q.Where(`NOT EXISTS (
 			SELECT 1
-			FROM image_tags it
-			JOIN tags t ON t.id = it.tag_id
+			FROM image_tags AS it
+			JOIN tags AS t ON t.id = it.tag_id
 			WHERE it.image_id = i.id
-				AND it.source <> ?
-				AND LOWER(t.name) IN (?)
-		)`, TagSourceManualRemoved, bun.In(normExcludes))
+				AND t.name IN (?)
+		)`, bun.In(normExcludes))
 	}
 
 	if trimmed := strings.TrimSpace(query); trimmed != "" {
 		filePattern := "%" + EscapeLikePattern(trimmed) + "%"
-		tagQuery := strings.Join(strings.Fields(trimmed), "_")
+		tagQuery := strings.ToLower(strings.Join(strings.Fields(trimmed), "_"))
 		tagPattern := "%" + EscapeLikePattern(tagQuery) + "%"
 		q = q.Where(`(
 			i.original_filename ILIKE ? ESCAPE '\'
 			OR EXISTS (
 				SELECT 1
-				FROM image_tags it
-				JOIN tags t ON t.id = it.tag_id
+				FROM image_tags AS it
+				JOIN tags AS t ON t.id = it.tag_id
 				WHERE it.image_id = i.id
-					AND it.source <> ?
 					AND (
 						t.name &@ ?
-						OR t.name ILIKE ? ESCAPE '\'
+						OR t.name LIKE ? ESCAPE '\'
 						OR EXISTS (
-							SELECT 1 FROM tag_translations tt
-							WHERE tt.tag_name = LOWER(t.name) AND tt.label &@ ?
+							SELECT 1 FROM tag_translations AS tt
+							WHERE tt.tag_name = t.name AND tt.label &@ ?
 						)
 						OR EXISTS (
-							SELECT 1 FROM tag_search_aliases tsa
-							WHERE tsa.tag_name = LOWER(t.name) AND tsa.terms &@ ?
+							SELECT 1 FROM tag_search_aliases AS tsa
+							WHERE tsa.tag_name = t.name AND tsa.terms &@ ?
 						)
 					)
 			)
-		)`, filePattern, TagSourceManualRemoved, trimmed, tagPattern, trimmed, trimmed)
+			OR EXISTS (
+				SELECT 1
+				FROM image_posts AS ip
+				JOIN posts AS p ON p.id = ip.post_id
+				LEFT JOIN authors AS a ON a.id = p.author_id
+				WHERE ip.image_id = i.id
+					AND (
+						p.title &@ ?
+						OR p.caption &@ ?
+						OR a.name &@ ?
+						OR a.handle &@ ?
+					)
+			)
+		)`, filePattern, trimmed, tagPattern, trimmed, trimmed, trimmed, trimmed, trimmed, trimmed)
 	}
 
 	switch tagged {
 	case LibraryTaggedOnly:
 		q = q.Where(`EXISTS (
 			SELECT 1
-			FROM image_tags it
-			WHERE it.image_id = i.id AND it.source <> ?
-		)`, TagSourceManualRemoved)
+			FROM image_tags AS it
+			WHERE it.image_id = i.id
+		)`)
 	case LibraryTaggedUntagged:
 		q = q.Where(`NOT EXISTS (
 			SELECT 1
-			FROM image_tags it
-			WHERE it.image_id = i.id AND it.source <> ?
-		)`, TagSourceManualRemoved)
+			FROM image_tags AS it
+			WHERE it.image_id = i.id
+		)`)
 	}
 
 	return q
 }
 
 func applyLibraryCursor(q *bun.SelectQuery, sortMode string, cursor *LibraryCursor) *bun.SelectQuery {
+	effectivePostedAt := cursor.EffectivePostedAt
+	if effectivePostedAt.IsZero() {
+		effectivePostedAt = cursor.CreatedAt
+	}
 	switch sortMode {
 	case LibrarySortOldest:
 		return q.Where("(i.created_at, i.id) > (?, ?)", cursor.CreatedAt, cursor.ID)
+	case LibrarySortPostedNewest:
+		return q.Where("(COALESCE(i.posted_at, i.created_at), i.id) < (?, ?)", effectivePostedAt, cursor.ID)
+	case LibrarySortPostedOldest:
+		return q.Where("(COALESCE(i.posted_at, i.created_at), i.id) > (?, ?)", effectivePostedAt, cursor.ID)
 	case LibrarySortLargest:
 		return q.Where("(i.size_bytes, i.id) < (?, ?)", cursor.SizeBytes, cursor.ID)
 	case LibrarySortFilename:
@@ -661,10 +984,25 @@ func applyLibraryCursor(q *bun.SelectQuery, sortMode string, cursor *LibraryCurs
 	}
 }
 
+func applyTrashReasonFilter(q *bun.SelectQuery, prefix, reason string) *bun.SelectQuery {
+	switch reason {
+	case TrashReasonFilterManual:
+		return q.Where(prefix+"deleted_reason IS NULL OR "+prefix+"deleted_reason = ?", DeletedReasonManual)
+	case TrashReasonFilterAuto:
+		return q.Where(prefix+"deleted_reason IN (?, ?)", DeletedReasonValidationReal, DeletedReasonValidationNotPainting)
+	default:
+		return q
+	}
+}
+
 func libraryOrderBySQL(sortMode string) string {
 	switch sortMode {
 	case LibrarySortOldest:
 		return "i.created_at ASC, i.id ASC"
+	case LibrarySortPostedNewest:
+		return "COALESCE(i.posted_at, i.created_at) DESC, i.id DESC"
+	case LibrarySortPostedOldest:
+		return "COALESCE(i.posted_at, i.created_at) ASC, i.id ASC"
 	case LibrarySortLargest:
 		return "i.size_bytes DESC, i.id DESC"
 	case LibrarySortFilename:

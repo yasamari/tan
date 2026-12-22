@@ -4,8 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-
-	"github.com/google/uuid"
 )
 
 // VariantKind identifies a derived image variant kind.
@@ -19,8 +17,8 @@ const (
 // VariantMimeType is the MIME type of generated image variants.
 const VariantMimeType = "image/webp"
 
-// VariantKey validates kind and builds the slash-separated storage key for a generated WebP variant.
-func VariantKey(kind VariantKind, sha256Hex string, imageID uuid.UUID) (string, error) {
+// VariantKey validates kind and builds the content-addressed storage key for a generated WebP variant.
+func VariantKey(kind VariantKind, sha256Hex string) (string, error) {
 	switch kind {
 	case VariantKindThumbnail, VariantKindPreview:
 	default:
@@ -29,5 +27,5 @@ func VariantKey(kind VariantKind, sha256Hex string, imageID uuid.UUID) (string, 
 	if len(sha256Hex) < 4 {
 		return "", errors.New("sha256 digest must be at least 4 characters")
 	}
-	return path.Join("variants", string(kind), sha256Hex[0:2], sha256Hex[2:4], imageID.String()+".webp"), nil
+	return path.Join("variants", string(kind), sha256Hex[0:2], sha256Hex[2:4], sha256Hex+".webp"), nil
 }

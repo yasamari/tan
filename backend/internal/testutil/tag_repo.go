@@ -17,25 +17,27 @@ var _ db.TagRepository = (*MemoryTagRepo)(nil)
 
 // MemoryTagRepo is an in-memory thread-safe db.TagRepository fake for unit tests.
 type MemoryTagRepo struct {
-	mu         sync.Mutex
-	nextTagID  int64
-	tagsByName map[string]db.Tag
-	tagsByID   map[int64]db.Tag
-	imageTags  map[uuid.UUID]map[int64]db.ImageTag
-	embeddings map[uuid.UUID]db.ImageEmbedding
-	imageRepo  *MemoryImageRepo
-	Err        error
+	mu           sync.Mutex
+	nextTagID    int64
+	tagsByName   map[string]db.Tag
+	tagsByID     map[int64]db.Tag
+	imageTags    map[uuid.UUID]map[int64]db.ImageTag
+	suppressions map[uuid.UUID]map[int64]struct{}
+	embeddings   map[uuid.UUID]db.ImageEmbedding
+	imageRepo    *MemoryImageRepo
+	Err          error
 }
 
 // NewMemoryTagRepo creates a MemoryTagRepo optionally backed by imageRepo for missing/preview queries.
 func NewMemoryTagRepo(imageRepo *MemoryImageRepo) *MemoryTagRepo {
 	m := &MemoryTagRepo{
-		nextTagID:  1,
-		tagsByName: make(map[string]db.Tag),
-		tagsByID:   make(map[int64]db.Tag),
-		imageTags:  make(map[uuid.UUID]map[int64]db.ImageTag),
-		embeddings: make(map[uuid.UUID]db.ImageEmbedding),
-		imageRepo:  imageRepo,
+		nextTagID:    1,
+		tagsByName:   make(map[string]db.Tag),
+		tagsByID:     make(map[int64]db.Tag),
+		imageTags:    make(map[uuid.UUID]map[int64]db.ImageTag),
+		suppressions: make(map[uuid.UUID]map[int64]struct{}),
+		embeddings:   make(map[uuid.UUID]db.ImageEmbedding),
+		imageRepo:    imageRepo,
 	}
 	if imageRepo != nil {
 		imageRepo.AttachTagRepo(m)
@@ -47,6 +49,7 @@ func (m *MemoryTagRepo) deleteImageData(imageID uuid.UUID) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.imageTags, imageID)
+	delete(m.suppressions, imageID)
 	delete(m.embeddings, imageID)
 }
 
@@ -121,12 +124,16 @@ func (m *MemoryTagRepo) SaveAutoTaggingResult(_ context.Context, params db.SaveA
 	}
 
 	now := time.Now().UTC()
+	sup := m.suppressions[params.ImageID]
 	for _, pt := range params.Tags {
-		name := strings.TrimSpace(pt.Name)
+		name := db.NormalizeTagName(pt.Name)
 		if name == "" {
 			continue
 		}
 		tag := m.upsertTagLocked(name, pt.Category)
+		if _, isSuppressed := sup[tag.ID]; isSuppressed {
+			continue
+		}
 		if _, exists := perImage[tag.ID]; exists {
 			continue
 		}
@@ -147,6 +154,84 @@ func (m *MemoryTagRepo) SaveAutoTaggingResult(_ context.Context, params db.SaveA
 		Embedding: vecLiteral,
 		CreatedAt: now,
 		UpdatedAt: now,
+	}
+	return nil
+}
+
+func (m *MemoryTagRepo) SaveSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []db.PredictedTagInput) error {
+	return m.writeSourceTags(ctx, imageID, source, tags, true)
+}
+
+func (m *MemoryTagRepo) AddSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []db.PredictedTagInput) error {
+	return m.writeSourceTags(ctx, imageID, source, tags, false)
+}
+
+func (m *MemoryTagRepo) writeSourceTags(_ context.Context, imageID uuid.UUID, source string, tags []db.PredictedTagInput, replace bool) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return m.Err
+	}
+	if m.imageRepo != nil {
+		img, err := m.imageRepo.GetImageByID(context.Background(), imageID)
+		if err != nil {
+			return err
+		}
+		if img.DeletedAt != nil {
+			return db.ErrNotFound
+		}
+	}
+
+	perImage := m.imageTags[imageID]
+	if perImage == nil {
+		perImage = make(map[int64]db.ImageTag)
+		m.imageTags[imageID] = perImage
+	}
+
+	if replace {
+		for tagID, it := range perImage {
+			if it.Source == source {
+				delete(perImage, tagID)
+			}
+		}
+	}
+
+	sup := m.suppressions[imageID]
+	now := time.Now().UTC()
+	for _, pt := range tags {
+		var tag db.Tag
+		if pt.TagID > 0 {
+			existing, ok := m.tagsByID[pt.TagID]
+			if !ok {
+				continue
+			}
+			tag = existing
+		} else {
+			name := db.NormalizeTagName(pt.Name)
+			if name == "" {
+				continue
+			}
+			tag = m.upsertTagLocked(name, pt.Category)
+		}
+		if _, isSuppressed := sup[tag.ID]; isSuppressed {
+			continue
+		}
+		if _, exists := perImage[tag.ID]; exists {
+			continue
+		}
+		var conf *float32
+		if pt.Confidence > 0 {
+			c := pt.Confidence
+			conf = &c
+		}
+		perImage[tag.ID] = db.ImageTag{
+			ImageID:    imageID,
+			TagID:      tag.ID,
+			Source:     source,
+			Confidence: conf,
+			CreatedAt:  now,
+			UpdatedAt:  now,
+		}
 	}
 	return nil
 }
@@ -175,6 +260,9 @@ func (m *MemoryTagRepo) AddManualImageTag(_ context.Context, imageID uuid.UUID, 
 		return m.Err
 	}
 	tag := m.upsertTagLocked(name, category)
+	if sup := m.suppressions[imageID]; sup != nil {
+		delete(sup, tag.ID)
+	}
 	perImage := m.imageTags[imageID]
 	if perImage == nil {
 		perImage = make(map[int64]db.ImageTag)
@@ -210,19 +298,15 @@ func (m *MemoryTagRepo) RemoveManualImageTagByID(_ context.Context, imageID uuid
 	if _, ok := m.tagsByID[tagID]; !ok {
 		return db.ErrNotFound
 	}
-	perImage := m.imageTags[imageID]
-	if perImage == nil {
-		perImage = make(map[int64]db.ImageTag)
-		m.imageTags[imageID] = perImage
+	if perImage := m.imageTags[imageID]; perImage != nil {
+		delete(perImage, tagID)
 	}
-	now := time.Now().UTC()
-	perImage[tagID] = db.ImageTag{
-		ImageID:   imageID,
-		TagID:     tagID,
-		Source:    db.TagSourceManualRemoved,
-		CreatedAt: now,
-		UpdatedAt: now,
+	sup := m.suppressions[imageID]
+	if sup == nil {
+		sup = make(map[int64]struct{})
+		m.suppressions[imageID] = sup
 	}
+	sup[tagID] = struct{}{}
 	return nil
 }
 
@@ -232,9 +316,6 @@ func (m *MemoryTagRepo) ListImageTags(_ context.Context, imageID uuid.UUID) ([]d
 	perImage := m.imageTags[imageID]
 	out := make([]db.ImageTagWithDetails, 0, len(perImage))
 	for _, it := range perImage {
-		if it.Source == db.TagSourceManualRemoved {
-			continue
-		}
 		tag := m.tagsByID[it.TagID]
 		out = append(out, db.ImageTagWithDetails{
 			TagID:      tag.ID,
@@ -399,10 +480,7 @@ func (m *MemoryTagRepo) ListTags(_ context.Context, filter db.TagListFilter) (*d
 				continue
 			}
 		}
-		for tagID, it := range perImg {
-			if it.Source == db.TagSourceManualRemoved {
-				continue
-			}
+		for tagID := range perImg {
 			imagesByTag[tagID] = append(imagesByTag[tagID], imgID)
 		}
 	}

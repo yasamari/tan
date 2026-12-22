@@ -182,9 +182,12 @@ func (m *MemoryImageRepo) sortedIDsLocked() []uuid.UUID {
 	return ids
 }
 
-func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, requiredKinds []string, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
+func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, requiredKinds []string, minSpecVersion int, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {
 	if len(requiredKinds) == 0 {
 		return nil, nil
+	}
+	if minSpecVersion <= 0 {
+		minSpecVersion = 1
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -201,7 +204,12 @@ func (m *MemoryImageRepo) ListImageIDsMissingVariants(_ context.Context, require
 		missing := img == nil || img.ThumbHash == nil || *img.ThumbHash == ""
 		if !missing {
 			for _, k := range requiredKinds {
-				if _, ok := byKind[k]; !ok {
+				v, ok := byKind[k]
+				specVer := v.SpecVersion
+				if specVer <= 0 {
+					specVer = 1
+				}
+				if !ok || specVer < minSpecVersion {
 					missing = true
 					break
 				}
@@ -434,9 +442,24 @@ func (m *MemoryImageRepo) ListTrashedImages(ctx context.Context, filter db.Trash
 		limit = 120
 	}
 
-	totalCount := int64(len(imgs))
+	totalCount := int64(0)
 	matched := make([]db.TrashImageItem, 0, len(imgs))
 	for _, img := range imgs {
+		reason := ""
+		if img.DeletedReason != nil {
+			reason = *img.DeletedReason
+		}
+		switch filter.Reason {
+		case db.TrashReasonFilterManual:
+			if reason != "" && reason != db.DeletedReasonManual {
+				continue
+			}
+		case db.TrashReasonFilterAuto:
+			if reason != db.DeletedReasonValidationReal && reason != db.DeletedReasonValidationNotPainting {
+				continue
+			}
+		}
+		totalCount++
 		var tags []db.ImageTagWithDetails
 		if tagRepo != nil {
 			var err error
@@ -448,6 +471,7 @@ func (m *MemoryImageRepo) ListTrashedImages(ctx context.Context, filter db.Trash
 		matched = append(matched, db.TrashImageItem{
 			LibraryImageItem: buildLibraryItem(img, variantsCopy[img.ID], tags),
 			DeletedAt:        *img.DeletedAt,
+			DeletedReason:    img.DeletedReason,
 		})
 	}
 
@@ -505,7 +529,11 @@ func (m *MemoryImageRepo) GetImageDetail(_ context.Context, id uuid.UUID) (*db.I
 	}, nil
 }
 
-func (m *MemoryImageRepo) TrashImage(_ context.Context, id uuid.UUID) error {
+func (m *MemoryImageRepo) TrashImage(ctx context.Context, id uuid.UUID) error {
+	return m.TrashImageWithReason(ctx, id, db.DeletedReasonManual)
+}
+
+func (m *MemoryImageRepo) TrashImageWithReason(_ context.Context, id uuid.UUID, reason string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
@@ -516,35 +544,76 @@ func (m *MemoryImageRepo) TrashImage(_ context.Context, id uuid.UUID) error {
 		return db.ErrNotFound
 	}
 	now := time.Now().UTC()
+	if reason == "" {
+		reason = db.DeletedReasonManual
+	}
+	r := reason
 	img.DeletedAt = &now
+	img.DeletedReason = &r
 	return nil
 }
 
-func (m *MemoryImageRepo) RestoreImage(_ context.Context, id uuid.UUID) error {
+func (m *MemoryImageRepo) RestoreImage(ctx context.Context, id uuid.UUID) error {
+	_, err := m.RestoreImageWithReason(ctx, id)
+	return err
+}
+
+func (m *MemoryImageRepo) RestoreImageWithReason(_ context.Context, id uuid.UUID) (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.Err != nil {
-		return m.Err
+		return "", m.Err
 	}
 	img, ok := m.images[id]
 	if !ok || img.DeletedAt == nil {
-		return db.ErrNotFound
+		return "", db.ErrNotFound
+	}
+	var prevReason string
+	if img.DeletedReason != nil {
+		prevReason = *img.DeletedReason
 	}
 	img.DeletedAt = nil
-	return nil
+	img.DeletedReason = nil
+	if prevReason == db.DeletedReasonValidationReal || prevReason == db.DeletedReasonValidationNotPainting {
+		img.ValidationOverride = true
+	}
+	return prevReason, nil
 }
 
-func (m *MemoryImageRepo) DeleteTrashedImage(_ context.Context, id uuid.UUID) error {
+func (m *MemoryImageRepo) GetImageBySHA256(_ context.Context, sha256 string) (*db.Image, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	for _, img := range m.images {
+		if img.SHA256 == sha256 {
+			cp := *img
+			return &cp, nil
+		}
+	}
+	return nil, db.ErrNotFound
+}
+
+func (m *MemoryImageRepo) GetImageByPostPage(_ context.Context, _ uuid.UUID, _ int) (*db.Image, error) {
+	return nil, db.ErrNotFound
+}
+
+func (m *MemoryImageRepo) DeleteTrashedImage(_ context.Context, id uuid.UUID) ([]string, error) {
 	m.mu.Lock()
 	if m.Err != nil {
 		err := m.Err
 		m.mu.Unlock()
-		return err
+		return nil, err
 	}
 	img, ok := m.images[id]
 	if !ok || img.DeletedAt == nil {
 		m.mu.Unlock()
-		return db.ErrNotFound
+		return nil, db.ErrNotFound
+	}
+	paths := []string{img.StoragePath}
+	for _, v := range m.variants[id] {
+		paths = append(paths, v.StoragePath)
 	}
 	delete(m.images, id)
 	delete(m.variants, id)
@@ -560,6 +629,14 @@ func (m *MemoryImageRepo) DeleteTrashedImage(_ context.Context, id uuid.UUID) er
 	if tagRepo != nil {
 		tagRepo.deleteImageData(id)
 	}
+	return paths, nil
+}
+
+func (m *MemoryImageRepo) ListDeletedBlobs(_ context.Context, _ int) ([]string, error) {
+	return nil, nil
+}
+
+func (m *MemoryImageRepo) AckDeletedBlobs(_ context.Context, _ []string) error {
 	return nil
 }
 
@@ -602,6 +679,53 @@ func (m *MemoryImageRepo) EmptyTrash(_ context.Context) (int64, []string, error)
 	tagRepo := m.tagRepo
 	m.mu.Unlock()
 
+	if tagRepo != nil {
+		for _, id := range ids {
+			tagRepo.deleteImageData(id)
+		}
+	}
+	return int64(len(ids)), paths, nil
+}
+
+func (m *MemoryImageRepo) PurgeExpiredTrash(_ context.Context, cutoff time.Time, onlyAutoRejected bool) (int64, []string, error) {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return 0, nil, err
+	}
+	var ids []uuid.UUID
+	var paths []string
+	for id, img := range m.images {
+		if img.DeletedAt == nil || !img.DeletedAt.Before(cutoff) {
+			continue
+		}
+		if onlyAutoRejected {
+			if img.DeletedReason == nil || (*img.DeletedReason != db.DeletedReasonValidationReal && *img.DeletedReason != db.DeletedReasonValidationNotPainting) {
+				continue
+			}
+		}
+		ids = append(ids, id)
+		paths = append(paths, img.StoragePath)
+		for _, v := range m.variants[id] {
+			paths = append(paths, v.StoragePath)
+		}
+	}
+	idSet := make(map[uuid.UUID]struct{}, len(ids))
+	for _, id := range ids {
+		idSet[id] = struct{}{}
+		delete(m.images, id)
+		delete(m.variants, id)
+	}
+	filteredOrder := m.order[:0]
+	for _, oid := range m.order {
+		if _, removed := idSet[oid]; !removed {
+			filteredOrder = append(filteredOrder, oid)
+		}
+	}
+	m.order = filteredOrder
+	tagRepo := m.tagRepo
+	m.mu.Unlock()
 	if tagRepo != nil {
 		for _, id := range ids {
 			tagRepo.deleteImageData(id)
@@ -739,6 +863,7 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 		Width:            img.Width,
 		Height:           img.Height,
 		ThumbHash:        thumbHash,
+		PostedAt:         img.PostedAt,
 		CreatedAt:        img.CreatedAt,
 		TagCount:         len(tags),
 	}
@@ -794,6 +919,13 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 	return item
 }
 
+func effectivePostedAt(item db.LibraryImageItem) time.Time {
+	if item.PostedAt != nil {
+		return *item.PostedAt
+	}
+	return item.CreatedAt
+}
+
 func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
@@ -801,6 +933,18 @@ func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
 		case db.LibrarySortOldest:
 			if !a.CreatedAt.Equal(b.CreatedAt) {
 				return a.CreatedAt.Before(b.CreatedAt)
+			}
+			return a.ID.String() < b.ID.String()
+		case db.LibrarySortPostedNewest:
+			pa, pb := effectivePostedAt(a), effectivePostedAt(b)
+			if !pa.Equal(pb) {
+				return pa.After(pb)
+			}
+			return a.ID.String() > b.ID.String()
+		case db.LibrarySortPostedOldest:
+			pa, pb := effectivePostedAt(a), effectivePostedAt(b)
+			if !pa.Equal(pb) {
+				return pa.Before(pb)
 			}
 			return a.ID.String() < b.ID.String()
 		case db.LibrarySortLargest:
@@ -823,10 +967,26 @@ func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
 }
 
 func matchesLibraryCursor(item db.LibraryImageItem, sortMode string, cursor *db.LibraryCursor) bool {
+	cursorPosted := cursor.EffectivePostedAt
+	if cursorPosted.IsZero() {
+		cursorPosted = cursor.CreatedAt
+	}
 	switch sortMode {
 	case db.LibrarySortOldest:
 		if !item.CreatedAt.Equal(cursor.CreatedAt) {
 			return item.CreatedAt.After(cursor.CreatedAt)
+		}
+		return item.ID.String() > cursor.ID.String()
+	case db.LibrarySortPostedNewest:
+		pi := effectivePostedAt(item)
+		if !pi.Equal(cursorPosted) {
+			return pi.Before(cursorPosted)
+		}
+		return item.ID.String() < cursor.ID.String()
+	case db.LibrarySortPostedOldest:
+		pi := effectivePostedAt(item)
+		if !pi.Equal(cursorPosted) {
+			return pi.After(cursorPosted)
 		}
 		return item.ID.String() > cursor.ID.String()
 	case db.LibrarySortLargest:

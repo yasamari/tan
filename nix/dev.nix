@@ -80,8 +80,13 @@
               TAN_ENABLE_API = "true";
               TAN_ENABLE_IMAGE_VARIANT_WORKER = "true";
               TAN_IMAGE_VARIANT_WORKER_CONCURRENCY = "4";
+              TAN_ENABLE_VALIDATION_WORKER = "true";
+              TAN_VALIDATION_WORKER_CONCURRENCY = "1";
               TAN_ENABLE_TAGGER_WORKER = "true";
               TAN_TAGGER_WORKER_CONCURRENCY = "1";
+              TAN_ENABLE_IMPORT_WORKER = "true";
+              TAN_IMPORT_WORKER_CONCURRENCY = "1";
+              TAN_GALLERY_DL_BIN = "${lib.getExe self'.packages.tan-gallery-dl}";
               TAN_MODEL_CACHE_DIR = "./.data/models";
               TAN_ONNXRUNTIME_LIB_PATH = "${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
             };
@@ -142,6 +147,7 @@
           watchexec
           mkpasswd
           onnxruntime
+          self'.packages.tan-gallery-dl
           (postgresql.withPackages (ps: [
             ps.pgvector
             self'.packages.vchord
@@ -153,6 +159,7 @@
           export TAN_STORAGE_DIR="$PWD/.data/storage"
           export TAN_MODEL_CACHE_DIR="$PWD/.data/models"
           export TAN_ONNXRUNTIME_LIB_PATH="${pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}"
+          export TAN_GALLERY_DL_BIN="${lib.getExe self'.packages.tan-gallery-dl}"
           export TAN_DATABASE_URL="postgres://tan@127.0.0.1:5432/tan?sslmode=disable"
           export PGHOST="127.0.0.1"
           export PGPORT="5432"

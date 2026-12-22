@@ -38,6 +38,9 @@ func provideRouter(i do.Injector) (*Router, error) {
 		deps.TagService = do.MustInvoke[TagService](i)
 		deps.AdminJobService = do.MustInvoke[jobs.AdminJobService](i)
 		deps.SettingsService = do.MustInvoke[SettingsService](i)
+		if importSvc, err := do.Invoke[ImportService](i); err == nil {
+			deps.ImportService = importSvc
+		}
 		deps.EmbeddingStats = do.MustInvoke[EmbeddingStatsProvider](i)
 		deps.EventHub = do.MustInvoke[*events.Hub](i)
 	}

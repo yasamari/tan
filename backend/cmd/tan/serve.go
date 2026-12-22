@@ -40,8 +40,12 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 		"api", cfg.HTTP.EnableAPI,
 		"image_variant_worker", cfg.Worker.EnableImageVariantWorker,
 		"worker_concurrency", cfg.Worker.ImageVariantConcurrency,
+		"validation_worker", cfg.Worker.EnableValidationWorker,
+		"validation_worker_concurrency", cfg.Worker.ValidationConcurrency,
 		"tagger_worker", cfg.Worker.EnableTaggerWorker,
 		"tagger_worker_concurrency", cfg.Worker.TaggerConcurrency,
+		"import_worker", cfg.Worker.EnableImportWorker,
+		"import_worker_concurrency", cfg.Worker.ImportConcurrency,
 	)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -107,7 +111,14 @@ func runServe(args []string, logger *slog.Logger) (retErr error) {
 				return fmt.Errorf("init event hub: %w", err)
 			}
 			eventListener.Subscribe(events.ChannelImageEvents, eventHub.HandleImageEvent)
+			eventListener.Subscribe(events.ChannelImportEvents, eventHub.HandleImportEvent)
 		}
+
+		jobRuntime, err := do.Invoke[*jobs.JobRuntime](injector)
+		if err != nil {
+			return fmt.Errorf("init job runtime: %w", err)
+		}
+		jobRuntime.RegisterListener(eventListener)
 
 		if err := eventListener.Start(ctx); err != nil {
 			return fmt.Errorf("start postgres event listener: %w", err)

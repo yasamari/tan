@@ -6,17 +6,23 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AdminEmbeddingStatusResponse } from './adminEmbeddingStatusResponse.ts';
+import type { AdminImporterSettingsResponse } from './adminImporterSettingsResponse.ts';
 import type { AdminTaggerSettingsResponse } from './adminTaggerSettingsResponse.ts';
 import type { AdminTagIndexSettingsResponse } from './adminTagIndexSettingsResponse.ts';
+import type { AdminTrashSettingsResponse } from './adminTrashSettingsResponse.ts';
 import type { AdminUploadSettingsResponse } from './adminUploadSettingsResponse.ts';
+import type { AdminValidationSettingsResponse } from './adminValidationSettingsResponse.ts';
 import type { AdminVectorIndexSettingsResponse } from './adminVectorIndexSettingsResponse.ts';
 
 export interface AdminSettingsResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   embedding_status: AdminEmbeddingStatusResponse;
+  importer: AdminImporterSettingsResponse;
   tag_index: AdminTagIndexSettingsResponse;
   tagger: AdminTaggerSettingsResponse;
+  trash: AdminTrashSettingsResponse;
   upload: AdminUploadSettingsResponse;
+  validation: AdminValidationSettingsResponse;
   vector_index: AdminVectorIndexSettingsResponse;
 }

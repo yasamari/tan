@@ -29,6 +29,11 @@ type TagJobEnqueuer interface {
 	EnqueueTagImage(ctx context.Context, imageID uuid.UUID) error
 }
 
+// ValidationJobEnqueuer enqueues pre-stage validation/classification jobs for processed images.
+type ValidationJobEnqueuer interface {
+	EnqueueValidateImage(ctx context.Context, imageID uuid.UUID, enqueueTagging bool) error
+}
+
 // GenerateImageVariantsArgs is the River job payload for generating WebP thumbnail and preview variants.
 type GenerateImageVariantsArgs struct {
 	ImageID uuid.UUID `json:"image_id"`
@@ -61,13 +66,14 @@ func (GenerateImageVariantsArgs) InsertOpts() river.InsertOpts {
 // GenerateImageVariantsWorker produces WebP thumbnail and preview variants for uploaded images.
 type GenerateImageVariantsWorker struct {
 	river.WorkerDefaults[GenerateImageVariantsArgs]
-	repo        db.ImageRepository
-	tagRepo     db.TagRepository
-	tagEnqueuer TagJobEnqueuer
-	store       storage.Store
-	processor   imaging.Processor
-	notifier    events.Notifier
-	logger      *slog.Logger
+	repo               db.ImageRepository
+	tagRepo            db.TagRepository
+	tagEnqueuer        TagJobEnqueuer
+	validationEnqueuer ValidationJobEnqueuer
+	store              storage.Store
+	processor          imaging.Processor
+	notifier           events.Notifier
+	logger             *slog.Logger
 }
 
 // SetNotifier attaches an optional PostgreSQL event notifier for variant progress events.
@@ -75,26 +81,9 @@ func (w *GenerateImageVariantsWorker) SetNotifier(notifier events.Notifier) {
 	w.notifier = notifier
 }
 
-func (w *GenerateImageVariantsWorker) emitEvent(ctx context.Context, ev events.ImageEvent) {
-	if w.notifier == nil {
-		return
-	}
-	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := w.notifier.NotifyImageEvent(notifyCtx, ev); err != nil {
-		w.logger.Warn("failed to emit image variant event", "image_id", ev.ImageID, "type", ev.Type, "error", err)
-	}
-}
-
-func isTerminalJobError(job *river.Job[GenerateImageVariantsArgs], err error) bool {
-	if err == nil {
-		return false
-	}
-	var cancelErr *river.JobCancelError
-	if errors.As(err, &cancelErr) {
-		return true
-	}
-	return job != nil && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts
+// SetValidationEnqueuer routes post-variant processing through pre-stage validation before tagging.
+func (w *GenerateImageVariantsWorker) SetValidationEnqueuer(enqueuer ValidationJobEnqueuer) {
+	w.validationEnqueuer = enqueuer
 }
 
 // NewGenerateImageVariantsWorker constructs a GenerateImageVariantsWorker.
@@ -130,28 +119,28 @@ func (w *GenerateImageVariantsWorker) Timeout(*river.Job[GenerateImageVariantsAr
 // Work loads the original image, renders all configured WebP variants atomically,
 // upserts corresponding image_variants rows in PostgreSQL, and enqueues tagging if missing.
 func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[GenerateImageVariantsArgs]) (retErr error) {
-	img, err := w.repo.GetImageByID(ctx, job.Args.ImageID)
+	img, err := loadActiveImageForJob(ctx, w.repo, job.Args.ImageID)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return river.JobCancel(fmt.Errorf("image %s does not exist: %w", job.Args.ImageID, err))
-		}
-		return fmt.Errorf("load image %s: %w", job.Args.ImageID, err)
+		return err
 	}
 
-	w.emitEvent(ctx, events.ImageEvent{
-		Type:     events.EventImageVariantsStarted,
-		ImageID:  img.ID,
-		Filename: img.OriginalFilename,
-		Attempt:  job.Attempt,
+	attempt := jobAttempt(job)
+	emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
+		Type:        events.EventImageVariantsStarted,
+		ImageID:     img.ID,
+		ImportRunID: img.ImportRunID,
+		Filename:    img.OriginalFilename,
+		Attempt:     attempt,
 	})
 	defer func() {
-		if retErr != nil && isTerminalJobError(job, retErr) {
-			w.emitEvent(ctx, events.ImageEvent{
-				Type:     events.EventImageVariantsFailed,
-				ImageID:  img.ID,
-				Filename: img.OriginalFilename,
-				Attempt:  job.Attempt,
-				Error:    retErr.Error(),
+		if retErr != nil && isTerminalRiverError(job, retErr) {
+			emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
+				Type:        events.EventImageVariantsFailed,
+				ImageID:     img.ID,
+				ImportRunID: img.ImportRunID,
+				Filename:    img.OriginalFilename,
+				Attempt:     attempt,
+				Error:       retErr.Error(),
 			})
 		}
 	}()
@@ -170,6 +159,9 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 			return err
 		}
 		if err := w.repo.UpsertImageVariant(ctx, variant); err != nil {
+			if _, checkErr := w.repo.GetImageVariant(ctx, img.ID, string(spec.Kind)); errors.Is(checkErr, db.ErrNotFound) {
+				_ = w.store.Delete(variant.StoragePath)
+			}
 			return fmt.Errorf("upsert %s variant row for %s: %w", spec.Kind, img.ID, err)
 		}
 		switch spec.Kind {
@@ -201,17 +193,22 @@ func (w *GenerateImageVariantsWorker) Work(ctx context.Context, job *river.Job[G
 			return fmt.Errorf("check image embedding for %s: %w", img.ID, err)
 		}
 		if !hasEmbedding {
-			if err := w.enqueueTagging(ctx, img.ID); err != nil {
+			if w.validationEnqueuer != nil {
+				if err := w.validationEnqueuer.EnqueueValidateImage(ctx, img.ID, true); err != nil {
+					return fmt.Errorf("enqueue validate image job for %s: %w", img.ID, err)
+				}
+			} else if err := w.enqueueTagging(ctx, img.ID); err != nil {
 				return fmt.Errorf("enqueue tag image job for %s: %w", img.ID, err)
 			}
 		}
 	}
 
-	w.emitEvent(ctx, events.ImageEvent{
+	emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
 		Type:         events.EventImageVariantsReady,
 		ImageID:      img.ID,
+		ImportRunID:  img.ImportRunID,
 		Filename:     img.OriginalFilename,
-		Attempt:      job.Attempt,
+		Attempt:      attempt,
 		HasThumbHash: hasThumbHash,
 	})
 
@@ -223,7 +220,7 @@ func (w *GenerateImageVariantsWorker) generateVariant(
 	img *db.Image,
 	spec imaging.VariantSpec,
 ) (*db.ImageVariant, error) {
-	key, err := imaging.VariantKey(spec.Kind, img.SHA256, img.ID)
+	key, err := imaging.VariantKey(spec.Kind, img.SHA256)
 	if err != nil {
 		return nil, fmt.Errorf("build %s variant key for %s: %w", spec.Kind, img.ID, err)
 	}
@@ -261,10 +258,15 @@ func (w *GenerateImageVariantsWorker) generateVariant(
 		return nil, fmt.Errorf("generate variant id: %w", err)
 	}
 	now := time.Now().UTC()
+	specVersion := spec.SpecVersion
+	if specVersion <= 0 {
+		specVersion = imaging.CurrentVariantSpecVersion
+	}
 	return &db.ImageVariant{
 		ID:          variantID,
 		ImageID:     img.ID,
 		Kind:        string(spec.Kind),
+		SpecVersion: specVersion,
 		StoragePath: key,
 		MimeType:    imaging.VariantMimeType,
 		SizeBytes:   sizeBytes,

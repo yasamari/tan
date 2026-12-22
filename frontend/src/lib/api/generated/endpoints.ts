@@ -18,8 +18,15 @@ import type {
   ImageDetailResponse,
   ImageResponse,
   ImageTagsOutputBody,
+  ImportCredentialResponse,
+  ImportRunResponse,
+  ImportSourceResponse,
   ListImagesOutputBody,
   ListImagesParams,
+  ListImportCredentialsOutputBody,
+  ListImportRunsOutputBody,
+  ListImportRunsParams,
+  ListImportSourcesOutputBody,
   ListSimilarImagesOutputBody,
   ListSimilarImagesParams,
   ListTagsOutputBody,
@@ -32,13 +39,20 @@ import type {
   RetryFailedAdminTaskOutputBody,
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
+  RunImportSourceInputBody,
+  SubmitURLImportInputBody,
   TagResponse,
+  UpdateAdminImporterSettingsInputBody,
   UpdateAdminTagIndexSettingsInputBody,
   UpdateAdminTaggerSettingsInputBody,
+  UpdateAdminTrashSettingsInputBody,
   UpdateAdminUploadSettingsInputBody,
+  UpdateAdminValidationSettingsInputBody,
   UpdateAdminVectorIndexSettingsInputBody,
   UpdateTagInputBody,
-  UploadImageBody
+  UploadImageBody,
+  UpsertImportCredentialInputBody,
+  UpsertImportSourceBody
 } from './model';
 
 import { customFetch } from '../custom-fetch.ts';
@@ -111,6 +125,200 @@ const jsonRequestOptions = <Method extends string>(method: Method, body: unknown
   headers: getHeaders({ 'Content-Type': 'application/json' }, headers),
   body: JSON.stringify(body),
 });
+
+export const getListImportCredentialsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/import-credentials`
+}
+
+/**
+ * Lists metadata for encrypted gallery-dl site credential profiles without exposing secret values.
+ * @summary List stored site credentials
+ */
+export const listImportCredentials = async ( options?: Parameters<typeof customFetch>[1]): Promise<ListImportCredentialsOutputBody> => {
+
+  return customFetch<ListImportCredentialsOutputBody>(getListImportCredentialsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getUpsertImportCredentialUrl = () => {
+
+
+
+
+  return `/api/v1/admin/import-credentials`
+}
+
+/**
+ * Encrypts and stores a Netscape cookie and/or extractor credential options for a site.
+ * @summary Save site credentials
+ */
+export const upsertImportCredential = async (upsertImportCredentialInputBody: NonReadonly<UpsertImportCredentialInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportCredentialResponse> => {
+
+  return customFetch<ImportCredentialResponse>(getUpsertImportCredentialUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', upsertImportCredentialInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getDeleteImportCredentialUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/import-credentials/${id}`
+}
+
+/**
+ * Removes a stored site credential profile from the database.
+ * @summary Delete site credentials
+ */
+export const deleteImportCredential = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteImportCredentialUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getListImportSourcesUrl = () => {
+
+
+
+
+  return `/api/v1/admin/import-sources`
+}
+
+/**
+ * Lists configured gallery-dl periodic import sources and available cookie profiles.
+ * @summary List periodic import sources
+ */
+export const listImportSources = async ( options?: Parameters<typeof customFetch>[1]): Promise<ListImportSourcesOutputBody> => {
+
+  return customFetch<ListImportSourcesOutputBody>(getListImportSourcesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getCreateImportSourceUrl = () => {
+
+
+
+
+  return `/api/v1/admin/import-sources`
+}
+
+/**
+ * Creates a new gallery-dl periodic import source and reconciles River Periodic Jobs.
+ * @summary Create periodic import source
+ */
+export const createImportSource = async (upsertImportSourceBody: NonReadonly<UpsertImportSourceBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportSourceResponse> => {
+
+  return customFetch<ImportSourceResponse>(getCreateImportSourceUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', upsertImportSourceBody, options?.headers)
+  }
+);}
+
+
+
+export const getDeleteImportSourceUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/import-sources/${id}`
+}
+
+/**
+ * Removes a periodic import source and unschedules its River Periodic Job.
+ * @summary Delete periodic import source
+ */
+export const deleteImportSource = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteImportSourceUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateImportSourceUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/import-sources/${id}`
+}
+
+/**
+ * Updates a gallery-dl periodic import source and reconciles River Periodic Jobs.
+ * @summary Update periodic import source
+ */
+export const updateImportSource = async (id: string,
+    upsertImportSourceBody: NonReadonly<UpsertImportSourceBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportSourceResponse> => {
+
+  return customFetch<ImportSourceResponse>(getUpdateImportSourceUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', upsertImportSourceBody, options?.headers)
+  }
+);}
+
+
+
+export const getRunImportSourceUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/import-sources/${id}/run`
+}
+
+/**
+ * Enqueues an immediate gallery-dl import run for the specified periodic source.
+ * @summary Run periodic import source immediately
+ */
+export const runImportSource = async (id: string,
+    runImportSourceInputBody: NonReadonly<RunImportSourceInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportRunResponse> => {
+
+  return customFetch<ImportRunResponse>(getRunImportSourceUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', runImportSourceInputBody, options?.headers)
+  }
+);}
+
+
 
 export const getDeleteAdminFailedJobUrl = (id: number,) => {
 
@@ -361,6 +569,54 @@ export const getAdminSettings = async ( options?: Parameters<typeof customFetch>
 
 
 
+export const getResetAdminImporterSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/importer`
+}
+
+/**
+ * Removes the database override for importer settings and reverts to built-in defaults.
+ * @summary Reset gallery-dl importer settings to defaults
+ */
+export const resetAdminImporterSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminImporterSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminImporterSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/importer`
+}
+
+/**
+ * Persists global gallery-dl rate limits, defaults, and per-site configs.
+ * @summary Update global gallery-dl importer settings
+ */
+export const updateAdminImporterSettings = async (updateAdminImporterSettingsInputBody: NonReadonly<UpdateAdminImporterSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminImporterSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminImporterSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
 export const getResetAdminTagIndexSettingsUrl = () => {
 
 
@@ -457,6 +713,54 @@ export const updateAdminTaggerSettings = async (updateAdminTaggerSettingsInputBo
 
 
 
+export const getResetAdminTrashSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/trash`
+}
+
+/**
+ * Removes the database override for trash auto-purge settings and reverts to built-in defaults.
+ * @summary Reset trash auto-purge settings to defaults
+ */
+export const resetAdminTrashSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminTrashSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminTrashSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/trash`
+}
+
+/**
+ * Persists automatic trash retention TTL and scope settings.
+ * @summary Update trash auto-purge settings
+ */
+export const updateAdminTrashSettings = async (updateAdminTrashSettingsInputBody: NonReadonly<UpdateAdminTrashSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminTrashSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminTrashSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
 export const getResetAdminUploadSettingsUrl = () => {
 
 
@@ -500,6 +804,54 @@ export const updateAdminUploadSettings = async (updateAdminUploadSettingsInputBo
   {
     ...options,
     ...jsonRequestOptions('PUT', updateAdminUploadSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getResetAdminValidationSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/validation`
+}
+
+/**
+ * Removes the database override for validation settings and reverts to built-in defaults.
+ * @summary Reset validation settings to defaults
+ */
+export const resetAdminValidationSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getResetAdminValidationSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateAdminValidationSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/validation`
+}
+
+/**
+ * Persists anime_real_cls and anime_classification model variants, thresholds, and manual upload defaults.
+ * @summary Update pre-stage validation and classification settings
+ */
+export const updateAdminValidationSettings = async (updateAdminValidationSettingsInputBody: NonReadonly<UpdateAdminValidationSettingsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<AdminSettingsResponse> => {
+
+  return customFetch<AdminSettingsResponse>(getUpdateAdminValidationSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', updateAdminValidationSettingsInputBody, options?.headers)
   }
 );}
 
@@ -893,6 +1245,86 @@ export const removeImageTag = async (id: string,
     method: 'DELETE'
 
 
+  }
+);}
+
+
+
+export const getListImportRunsUrl = (params?: ListImportRunsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/imports/runs?${stringifiedParams}` : `/api/v1/imports/runs`
+}
+
+/**
+ * Returns recent manual URL import and periodic source import runs.
+ * @summary List URL import runs
+ */
+export const listImportRuns = async (params?: ListImportRunsParams, options?: Parameters<typeof customFetch>[1]): Promise<ListImportRunsOutputBody> => {
+
+  return customFetch<ListImportRunsOutputBody>(getListImportRunsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getCancelImportRunUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/imports/runs/${id}/cancel`
+}
+
+/**
+ * Cancels a queued or running URL import job and terminates any active download process.
+ * @summary Cancel active import run
+ */
+export const cancelImportRun = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImportRunResponse> => {
+
+  return customFetch<ImportRunResponse>(getCancelImportRunUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getSubmitUrlImportUrl = () => {
+
+
+
+
+  return `/api/v1/imports/url`
+}
+
+/**
+ * Queues a background gallery-dl job to download and ingest images from the given URL.
+ * @summary Import images from URL
+ */
+export const submitUrlImport = async (submitURLImportInputBody: NonReadonly<SubmitURLImportInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportRunResponse> => {
+
+  return customFetch<ImportRunResponse>(getSubmitUrlImportUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', submitURLImportInputBody, options?.headers)
   }
 );}
 

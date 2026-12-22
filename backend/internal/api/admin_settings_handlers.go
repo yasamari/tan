@@ -61,11 +61,72 @@ type AdminEmbeddingStatusResponse struct {
 	NeedsRetag     bool     `json:"needs_retag" doc:"True when any stored embedding does not match the current model ID"`
 }
 
+type AdminRealClsSettingsDTO struct {
+	Enabled           bool    `json:"enabled" doc:"Global enable switch for real photo rejection"`
+	ModelID           string  `json:"model_id" doc:"Hugging Face repository ID"`
+	ModelRevision     string  `json:"model_revision" doc:"Hugging Face revision"`
+	ModelVariant      string  `json:"model_variant" doc:"Model architecture subfolder (e.g. mobilenetv3_v1.4_dist, caformer_s36_v1.4)"`
+	RealThreshold     float64 `json:"real_threshold" doc:"Minimum real probability to reject image to trash"`
+	RunOnManualUpload bool    `json:"run_on_manual_upload" doc:"Whether to run real photo rejection on manually uploaded files"`
+}
+
+type AdminClassificationSettingsDTO struct {
+	Enabled              bool    `json:"enabled" doc:"Global enable switch for deepghs/anime_classification"`
+	ModelID              string  `json:"model_id" doc:"Hugging Face repository ID"`
+	ModelRevision        string  `json:"model_revision" doc:"Hugging Face revision"`
+	ModelVariant         string  `json:"model_variant" doc:"Model architecture subfolder (e.g. mobilenetv3_v1.5_dist, caformer_s36_v1.5_focal)"`
+	NotPaintingThreshold float64 `json:"not_painting_threshold" doc:"Minimum not_painting probability to reject image to trash"`
+	TagCategory          string  `json:"tag_category" doc:"Tag category used for saved classification tags"`
+	TagPrefix            string  `json:"tag_prefix" doc:"Optional prefix for saved classification tags (e.g. cls:)"`
+}
+
+type AdminValidationSettingsResponse struct {
+	RealCls        AdminRealClsSettingsDTO        `json:"real_cls"`
+	Classification AdminClassificationSettingsDTO `json:"classification"`
+	IsDefault      bool                           `json:"is_default"`
+	UpdatedAt      *time.Time                     `json:"updated_at,omitempty"`
+}
+
+type AdminSiteImportConfigDTO struct {
+	DefaultCookieProfile string   `json:"default_cookie_profile,omitempty"`
+	SleepMinSec          *float64 `json:"sleep_min_sec,omitempty" nullable:"true"`
+	SleepMaxSec          *float64 `json:"sleep_max_sec,omitempty" nullable:"true"`
+	SleepRequestMinSec   *float64 `json:"sleep_request_min_sec,omitempty" nullable:"true"`
+	SleepRequestMaxSec   *float64 `json:"sleep_request_max_sec,omitempty" nullable:"true"`
+}
+
+type AdminImporterSettingsResponse struct {
+	Enabled                   bool                                `json:"enabled"`
+	DefaultMaxItemsPerRun     int                                 `json:"default_max_items_per_run"`
+	DefaultAbortAfterSkips    int                                 `json:"default_abort_after_skips"`
+	DefaultSleepMinSec        float64                             `json:"default_sleep_min_sec"`
+	DefaultSleepMaxSec        float64                             `json:"default_sleep_max_sec"`
+	DefaultSleepRequestMinSec float64                             `json:"default_sleep_request_min_sec"`
+	DefaultSleepRequestMaxSec float64                             `json:"default_sleep_request_max_sec"`
+	RunTimeoutMinutes         int                                 `json:"run_timeout_minutes"`
+	SiteConfigs               map[string]AdminSiteImportConfigDTO `json:"site_configs"`
+	CookieProfiles            []string                            `json:"cookie_profiles" nullable:"false"`
+	ConfiguredTokens          []string                            `json:"configured_tokens" nullable:"false"`
+	IsDefault                 bool                                `json:"is_default"`
+	UpdatedAt                 *time.Time                          `json:"updated_at,omitempty"`
+}
+
+type AdminTrashSettingsResponse struct {
+	AutoPurgeEnabled bool       `json:"auto_purge_enabled" doc:"Whether expired trashed images are permanently purged daily"`
+	RetentionDays    int        `json:"retention_days" doc:"Days to keep trashed images before automatic permanent deletion"`
+	Scope            string     `json:"scope" enum:"auto,all" doc:"Which trashed images are subject to auto-purge (auto = auto-rejected only, all = all trashed images)"`
+	IsDefault        bool       `json:"is_default"`
+	UpdatedAt        *time.Time `json:"updated_at,omitempty"`
+}
+
 type AdminSettingsResponse struct {
 	Tagger          AdminTaggerSettingsResponse      `json:"tagger"`
 	Upload          AdminUploadSettingsResponse      `json:"upload"`
 	VectorIndex     AdminVectorIndexSettingsResponse `json:"vector_index"`
 	TagIndex        AdminTagIndexSettingsResponse    `json:"tag_index"`
+	Validation      AdminValidationSettingsResponse  `json:"validation"`
+	Importer        AdminImporterSettingsResponse    `json:"importer"`
+	Trash           AdminTrashSettingsResponse       `json:"trash"`
 	EmbeddingStatus AdminEmbeddingStatusResponse     `json:"embedding_status"`
 }
 
@@ -104,9 +165,39 @@ type UpdateAdminTagIndexSettingsInput struct {
 	}
 }
 
+type UpdateAdminValidationSettingsInput struct {
+	Body struct {
+		RealCls        AdminRealClsSettingsDTO        `json:"real_cls"`
+		Classification AdminClassificationSettingsDTO `json:"classification"`
+	}
+}
+
+type UpdateAdminImporterSettingsInput struct {
+	Body struct {
+		Enabled                   bool                                `json:"enabled"`
+		DefaultMaxItemsPerRun     int                                 `json:"default_max_items_per_run" minimum:"0"`
+		DefaultAbortAfterSkips    int                                 `json:"default_abort_after_skips" minimum:"0"`
+		DefaultSleepMinSec        float64                             `json:"default_sleep_min_sec" minimum:"0"`
+		DefaultSleepMaxSec        float64                             `json:"default_sleep_max_sec" minimum:"0"`
+		DefaultSleepRequestMinSec float64                             `json:"default_sleep_request_min_sec" minimum:"0"`
+		DefaultSleepRequestMaxSec float64                             `json:"default_sleep_request_max_sec" minimum:"0"`
+		RunTimeoutMinutes         int                                 `json:"run_timeout_minutes" minimum:"0" maximum:"1440"`
+		SiteConfigs               map[string]AdminSiteImportConfigDTO `json:"site_configs"`
+	}
+}
+
+type UpdateAdminTrashSettingsInput struct {
+	Body struct {
+		AutoPurgeEnabled bool   `json:"auto_purge_enabled"`
+		RetentionDays    int    `json:"retention_days" minimum:"1" maximum:"3650"`
+		Scope            string `json:"scope" enum:"auto,all"`
+	}
+}
+
 func registerAdminSettingsRoutes(
 	group *huma.Group,
 	settingsSvc SettingsService,
+	importSvc ImportService,
 	embeddingStats EmbeddingStatsProvider,
 	logger *slog.Logger,
 ) {
@@ -122,6 +213,22 @@ func registerAdminSettingsRoutes(
 		}
 		if stats == nil {
 			stats = &db.EmbeddingModelStats{ModelIDs: []string{}}
+		}
+		siteConfigs := make(map[string]AdminSiteImportConfigDTO, len(snap.Importer.SiteConfigs))
+		for site, sc := range snap.Importer.SiteConfigs {
+			siteConfigs[site] = AdminSiteImportConfigDTO{
+				DefaultCookieProfile: sc.DefaultCookieProfile,
+				SleepMinSec:          sc.SleepMinSec,
+				SleepMaxSec:          sc.SleepMaxSec,
+				SleepRequestMinSec:   sc.SleepRequestMinSec,
+				SleepRequestMaxSec:   sc.SleepRequestMaxSec,
+			}
+		}
+		cookieProfiles := []string{}
+		configuredTokens := []string{}
+		if importSvc != nil {
+			cookieProfiles = importSvc.CookieProfiles(ctx)
+			configuredTokens = importSvc.ConfiguredTokens(ctx)
 		}
 		return &AdminSettingsOutput{
 			Body: AdminSettingsResponse{
@@ -158,6 +265,49 @@ func registerAdminSettingsRoutes(
 					JaSupplementURL:     snap.TagIndex.JaSupplementURL,
 					IsDefault:           snap.TagIndexIsDefault,
 					UpdatedAt:           snap.TagIndexUpdatedAt,
+				},
+				Validation: AdminValidationSettingsResponse{
+					RealCls: AdminRealClsSettingsDTO{
+						Enabled:           snap.Validation.RealCls.Enabled,
+						ModelID:           snap.Validation.RealCls.ModelID,
+						ModelRevision:     snap.Validation.RealCls.ModelRevision,
+						ModelVariant:      snap.Validation.RealCls.ModelVariant,
+						RealThreshold:     snap.Validation.RealCls.RealThreshold,
+						RunOnManualUpload: snap.Validation.RealCls.RunOnManualUpload,
+					},
+					Classification: AdminClassificationSettingsDTO{
+						Enabled:              snap.Validation.Classification.Enabled,
+						ModelID:              snap.Validation.Classification.ModelID,
+						ModelRevision:        snap.Validation.Classification.ModelRevision,
+						ModelVariant:         snap.Validation.Classification.ModelVariant,
+						NotPaintingThreshold: snap.Validation.Classification.NotPaintingThreshold,
+						TagCategory:          snap.Validation.Classification.TagCategory,
+						TagPrefix:            snap.Validation.Classification.TagPrefix,
+					},
+					IsDefault: snap.ValidationIsDefault,
+					UpdatedAt: snap.ValidationUpdatedAt,
+				},
+				Importer: AdminImporterSettingsResponse{
+					Enabled:                   snap.Importer.Enabled,
+					DefaultMaxItemsPerRun:     snap.Importer.DefaultMaxItemsPerRun,
+					DefaultAbortAfterSkips:    snap.Importer.DefaultAbortAfterSkips,
+					DefaultSleepMinSec:        snap.Importer.DefaultSleepMinSec,
+					DefaultSleepMaxSec:        snap.Importer.DefaultSleepMaxSec,
+					DefaultSleepRequestMinSec: snap.Importer.DefaultSleepRequestMinSec,
+					DefaultSleepRequestMaxSec: snap.Importer.DefaultSleepRequestMaxSec,
+					RunTimeoutMinutes:         snap.Importer.RunTimeoutMinutes,
+					SiteConfigs:               siteConfigs,
+					CookieProfiles:            cookieProfiles,
+					ConfiguredTokens:          configuredTokens,
+					IsDefault:                 snap.ImporterIsDefault,
+					UpdatedAt:                 snap.ImporterUpdatedAt,
+				},
+				Trash: AdminTrashSettingsResponse{
+					AutoPurgeEnabled: snap.Trash.AutoPurgeEnabled,
+					RetentionDays:    snap.Trash.RetentionDays,
+					Scope:            snap.Trash.Scope,
+					IsDefault:        snap.TrashIsDefault,
+					UpdatedAt:        snap.TrashUpdatedAt,
 				},
 				EmbeddingStatus: AdminEmbeddingStatusResponse{
 					CurrentModelID: snap.Tagger.ModelID,
@@ -317,6 +467,138 @@ func registerAdminSettingsRoutes(
 		Tags:        []string{"Admin"},
 	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
 		snap, err := settingsSvc.ResetTagIndex(ctx)
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateAdminValidationSettings",
+		Method:      http.MethodPut,
+		Path:        "/settings/validation",
+		Summary:     "Update pre-stage validation and classification settings",
+		Description: "Persists anime_real_cls and anime_classification model variants, thresholds, and manual upload defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, input *UpdateAdminValidationSettingsInput) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.UpdateValidation(ctx, settings.ValidationSettings{
+			RealCls: settings.RealClsSettings{
+				Enabled:           input.Body.RealCls.Enabled,
+				ModelID:           input.Body.RealCls.ModelID,
+				ModelRevision:     input.Body.RealCls.ModelRevision,
+				ModelVariant:      input.Body.RealCls.ModelVariant,
+				RealThreshold:     input.Body.RealCls.RealThreshold,
+				RunOnManualUpload: input.Body.RealCls.RunOnManualUpload,
+			},
+			Classification: settings.ClassificationSettings{
+				Enabled:              input.Body.Classification.Enabled,
+				ModelID:              input.Body.Classification.ModelID,
+				ModelRevision:        input.Body.Classification.ModelRevision,
+				ModelVariant:         input.Body.Classification.ModelVariant,
+				NotPaintingThreshold: input.Body.Classification.NotPaintingThreshold,
+				TagCategory:          input.Body.Classification.TagCategory,
+				TagPrefix:            input.Body.Classification.TagPrefix,
+			},
+		})
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "resetAdminValidationSettings",
+		Method:      http.MethodDelete,
+		Path:        "/settings/validation",
+		Summary:     "Reset validation settings to defaults",
+		Description: "Removes the database override for validation settings and reverts to built-in defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.ResetValidation(ctx)
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateAdminImporterSettings",
+		Method:      http.MethodPut,
+		Path:        "/settings/importer",
+		Summary:     "Update global gallery-dl importer settings",
+		Description: "Persists global gallery-dl rate limits, defaults, and per-site configs.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, input *UpdateAdminImporterSettingsInput) (*AdminSettingsOutput, error) {
+		siteConfigs := make(map[string]settings.SiteImportConfig, len(input.Body.SiteConfigs))
+		for site, sc := range input.Body.SiteConfigs {
+			siteConfigs[site] = settings.SiteImportConfig{
+				DefaultCookieProfile: sc.DefaultCookieProfile,
+				SleepMinSec:          sc.SleepMinSec,
+				SleepMaxSec:          sc.SleepMaxSec,
+				SleepRequestMinSec:   sc.SleepRequestMinSec,
+				SleepRequestMaxSec:   sc.SleepRequestMaxSec,
+			}
+		}
+		snap, err := settingsSvc.UpdateImporter(ctx, settings.ImporterSettings{
+			Enabled:                   input.Body.Enabled,
+			DefaultMaxItemsPerRun:     input.Body.DefaultMaxItemsPerRun,
+			DefaultAbortAfterSkips:    input.Body.DefaultAbortAfterSkips,
+			DefaultSleepMinSec:        input.Body.DefaultSleepMinSec,
+			DefaultSleepMaxSec:        input.Body.DefaultSleepMaxSec,
+			DefaultSleepRequestMinSec: input.Body.DefaultSleepRequestMinSec,
+			DefaultSleepRequestMaxSec: input.Body.DefaultSleepRequestMaxSec,
+			RunTimeoutMinutes:         input.Body.RunTimeoutMinutes,
+			SiteConfigs:               siteConfigs,
+		})
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "resetAdminImporterSettings",
+		Method:      http.MethodDelete,
+		Path:        "/settings/importer",
+		Summary:     "Reset gallery-dl importer settings to defaults",
+		Description: "Removes the database override for importer settings and reverts to built-in defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.ResetImporter(ctx)
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "updateAdminTrashSettings",
+		Method:      http.MethodPut,
+		Path:        "/settings/trash",
+		Summary:     "Update trash auto-purge settings",
+		Description: "Persists automatic trash retention TTL and scope settings.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, input *UpdateAdminTrashSettingsInput) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.UpdateTrash(ctx, settings.TrashSettings{
+			AutoPurgeEnabled: input.Body.AutoPurgeEnabled,
+			RetentionDays:    input.Body.RetentionDays,
+			Scope:            input.Body.Scope,
+		})
+		if err != nil {
+			return nil, mapSettingsError(logger, err)
+		}
+		return buildResponse(ctx, snap)
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "resetAdminTrashSettings",
+		Method:      http.MethodDelete,
+		Path:        "/settings/trash",
+		Summary:     "Reset trash auto-purge settings to defaults",
+		Description: "Removes the database override for trash auto-purge settings and reverts to built-in defaults.",
+		Tags:        []string{"Admin"},
+	}, func(ctx context.Context, _ *struct{}) (*AdminSettingsOutput, error) {
+		snap, err := settingsSvc.ResetTrash(ctx)
 		if err != nil {
 			return nil, mapSettingsError(logger, err)
 		}

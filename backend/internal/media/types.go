@@ -30,6 +30,7 @@ type Image struct {
 	Width            *int
 	Height           *int
 	ThumbHash        *string
+	PostedAt         *time.Time
 	CreatedAt        time.Time
 }
 
@@ -65,6 +66,7 @@ type ImageSummary struct {
 	Width            *int
 	Height           *int
 	ThumbHash        *string
+	PostedAt         *time.Time
 	CreatedAt        time.Time
 	HasThumbnail     bool
 	HasPreview       bool
@@ -72,14 +74,65 @@ type ImageSummary struct {
 	ThumbnailHeight  *int
 	TagCount         int
 	Rating           *string
+	PostID           *uuid.UUID
+	PostSite         *string
+	PageIndex        *int
+	PostImageCount   int
 }
 
-// ImageDetail bundles complete metadata, variants, and active tags for one artwork.
+// PostPage identifies a sibling page within the same external source post.
+type PostPage struct {
+	ID        uuid.UUID
+	PageIndex int
+	ThumbHash *string
+	Width     *int
+	Height    *int
+}
+
+// PostAuthor identifies a normalized external creator account linked to a post.
+type PostAuthor struct {
+	ID         uuid.UUID
+	ExternalID string
+	Name       *string
+	Handle     *string
+	URL        *string
+	TagID      *int64
+}
+
+// ImagePost bundles source post metadata, normalized author, and sibling pages for an imported artwork.
+type ImagePost struct {
+	ID             uuid.UUID
+	Site           string
+	ExternalID     string
+	SourceURL      string
+	SourceMediaURL *string
+	Title          *string
+	Caption        *string
+	Author         *PostAuthor
+	PostedAt       *time.Time
+	PageIndex      int
+	Pages          []PostPage
+}
+
+// ImageValidationSummary exposes pre-stage validation/classification results on artwork detail.
+type ImageValidationSummary struct {
+	RealClsLabel *string
+	RealClsScore *float32
+	ClsLabel     *string
+	ClsScore     *float32
+	Decision     string
+	Overridden   bool
+	EvaluatedAt  time.Time
+}
+
+// ImageDetail bundles complete metadata, variants, active tags, linked source posts, and validation info for one artwork.
 type ImageDetail struct {
 	Image        Image
 	Variants     []ImageVariant
 	Tags         []ImageTag
 	HasEmbedding bool
+	Posts        []ImagePost
+	Validation   *ImageValidationSummary
 }
 
 // LibraryPage holds a page of library images.
@@ -87,10 +140,11 @@ type LibraryPage struct {
 	Items []ImageSummary
 }
 
-// TrashedImage pairs a library image summary with its deletion timestamp.
+// TrashedImage pairs a library image summary with its deletion timestamp and reason.
 type TrashedImage struct {
 	ImageSummary
-	DeletedAt time.Time
+	DeletedAt     time.Time
+	DeletedReason *string
 }
 
 // TrashPage holds a page of trashed images and the total trashed count.
@@ -189,6 +243,10 @@ func toImage(img *db.Image) Image {
 }
 
 func toImageSummary(item db.LibraryImageItem) ImageSummary {
+	postCount := item.PostImageCount
+	if postCount <= 0 {
+		postCount = 1
+	}
 	return ImageSummary{
 		ID:               item.ID,
 		OriginalFilename: item.OriginalFilename,
@@ -197,6 +255,7 @@ func toImageSummary(item db.LibraryImageItem) ImageSummary {
 		Width:            item.Width,
 		Height:           item.Height,
 		ThumbHash:        item.ThumbHash,
+		PostedAt:         item.PostedAt,
 		CreatedAt:        item.CreatedAt,
 		HasThumbnail:     item.HasThumbnail,
 		HasPreview:       item.HasPreview,
@@ -204,6 +263,10 @@ func toImageSummary(item db.LibraryImageItem) ImageSummary {
 		ThumbnailHeight:  item.ThumbnailHeight,
 		TagCount:         item.TagCount,
 		Rating:           item.Rating,
+		PostID:           item.PostID,
+		PostSite:         item.PostSite,
+		PageIndex:        item.PageIndex,
+		PostImageCount:   postCount,
 	}
 }
 

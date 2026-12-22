@@ -1,6 +1,8 @@
 package storage
 
 import (
+	"log/slog"
+
 	"github.com/samber/do/v2"
 
 	"github.com/yasamari/tan/backend/internal/config"
@@ -14,5 +16,14 @@ var Package = do.Package(
 
 func provideLocalStorage(i do.Injector) (*LocalStorage, error) {
 	cfg := do.MustInvoke[config.Config](i)
-	return NewLocalStorage(cfg.Storage.Dir)
+	store, err := NewLocalStorage(cfg.Storage.Dir)
+	if err != nil {
+		return nil, err
+	}
+	if removed := store.SweepStaleStagingFiles(); removed > 0 {
+		if logger, lErr := do.Invoke[*slog.Logger](i); lErr == nil && logger != nil {
+			logger.Info("swept stale storage staging files", "count", removed)
+		}
+	}
+	return store, nil
 }

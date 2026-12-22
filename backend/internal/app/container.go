@@ -11,10 +11,12 @@ import (
 
 	"github.com/yasamari/tan/backend/internal/api"
 	"github.com/yasamari/tan/backend/internal/auth"
+	"github.com/yasamari/tan/backend/internal/classifier"
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/events"
 	"github.com/yasamari/tan/backend/internal/imaging"
+	"github.com/yasamari/tan/backend/internal/importer"
 	"github.com/yasamari/tan/backend/internal/jobs"
 	"github.com/yasamari/tan/backend/internal/media"
 	"github.com/yasamari/tan/backend/internal/ml"
@@ -38,10 +40,14 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		settings.Package,
 		storage.Package,
 		ml.Package,
+		classifier.Package,
 		tagger.Package,
+		importer.Package,
 		jobs.Package,
 		do.Bind[*db.Handle, api.Pinger](),
 		do.Bind[*jobs.JobEnqueuer, media.VariantJobEnqueuer](),
+		do.Bind[*jobs.JobEnqueuer, media.ValidationJobEnqueuer](),
+		do.Bind[*jobs.JobEnqueuer, importer.ImportJobEnqueuer](),
 		auth.Package,
 		media.Package,
 		do.Bind[*auth.Service, api.AuthService](),
@@ -50,6 +56,7 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		do.Bind[*media.TagService, api.TagService](),
 		do.Bind[*jobs.AdminService, jobs.AdminJobService](),
 		do.Bind[*settings.Service, api.SettingsService](),
+		do.Bind[*importer.Service, api.ImportService](),
 		do.Bind[*db.BunTagRepository, api.EmbeddingStatsProvider](),
 		api.Package,
 	)

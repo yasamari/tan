@@ -49,6 +49,7 @@ type stubLibraryService struct{ api.LibraryService }
 type stubTagService struct{ api.TagService }
 type stubAdminJobService struct{ jobs.AdminJobService }
 type stubSettingsService struct{ api.SettingsService }
+type stubImportService struct{ api.ImportService }
 type stubEmbeddingStats struct{ api.EmbeddingStatsProvider }
 
 func syntheticDBHandle(t *testing.T) *db.Handle {
@@ -123,8 +124,9 @@ func TestNewContainer_APIOnlyCreatesNoWorkerClient(t *testing.T) {
 		},
 		Worker: config.WorkerConfig{
 			EnableImageVariantWorker: false,
+			EnableValidationWorker:   false,
 			EnableTaggerWorker:       false,
-			EnableVectorIndexWorker:  false,
+			EnableImportWorker:       false,
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
@@ -136,6 +138,7 @@ func TestNewContainer_APIOnlyCreatesNoWorkerClient(t *testing.T) {
 	do.OverrideValue[api.TagService](inj, stubTagService{})
 	do.OverrideValue[jobs.AdminJobService](inj, stubAdminJobService{})
 	do.OverrideValue[api.SettingsService](inj, stubSettingsService{})
+	do.OverrideValue[api.ImportService](inj, stubImportService{})
 	do.OverrideValue[api.EmbeddingStatsProvider](inj, stubEmbeddingStats{})
 
 	srv, err := do.Invoke[*http.Server](inj)

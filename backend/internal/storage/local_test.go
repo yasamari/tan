@@ -157,3 +157,22 @@ func TestLocalStorage_DiscardAndErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.False(t, errors.Is(err, storage.ErrInvalidStoragePath))
 }
+
+func TestLocalStorage_SweepStaleStagingFiles(t *testing.T) {
+	baseDir := t.TempDir()
+	store, err := storage.NewLocalStorage(baseDir)
+	require.NoError(t, err)
+
+	tmpDir := filepath.Join(baseDir, ".tmp")
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "stage-leftover-1"), []byte("a"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "stage-leftover-2"), []byte("b"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(tmpDir, "unrelated-file"), []byte("c"), 0o600))
+
+	removed := store.SweepStaleStagingFiles()
+	assert.Equal(t, 2, removed)
+
+	entries, err := os.ReadDir(tmpDir)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	assert.Equal(t, "unrelated-file", entries[0].Name())
+}

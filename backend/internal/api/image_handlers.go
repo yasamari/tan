@@ -15,9 +15,10 @@ import (
 type ListImagesInput struct {
 	Tags        []string `query:"tags,explode" nullable:"false" doc:"Filter images having all of these tags (AND)"`
 	ExcludeTags []string `query:"exclude_tags,explode" nullable:"false" doc:"Exclude images having any of these tags (NOT)"`
-	Query       string   `query:"q" maxLength:"200" doc:"Substring search across filename and active tag names"`
+	Query       string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
 	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
-	Sort        string   `query:"sort" enum:"newest,oldest,largest,filename" default:"newest" doc:"Sort order"`
+	GroupBy     string   `query:"group_by" enum:"none,post" default:"none" doc:"Stack multi-image posts into a single cover item when set to post"`
+	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename" default:"newest" doc:"Sort order"`
 	Cursor      string   `query:"cursor" doc:"Opaque pagination cursor"`
 	Limit       int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
@@ -99,6 +100,7 @@ func registerImageRoutes(
 			ExcludeTags: input.ExcludeTags,
 			Query:       input.Query,
 			Tagged:      input.Tagged,
+			GroupBy:     input.GroupBy,
 			Sort:        input.Sort,
 			Cursor:      input.Cursor,
 			Limit:       input.Limit,
@@ -149,6 +151,57 @@ func registerImageRoutes(
 			})
 		}
 
+		postsResp := make([]ImagePostResponse, 0, len(detail.Posts))
+		for _, dp := range detail.Posts {
+			pages := make([]PostPageResponse, 0, len(dp.Pages))
+			for _, p := range dp.Pages {
+				pages = append(pages, PostPageResponse{
+					ID:        p.ID.String(),
+					PageIndex: p.PageIndex,
+					ThumbHash: p.ThumbHash,
+					Width:     p.Width,
+					Height:    p.Height,
+				})
+			}
+			var authorResp *PostAuthorResponse
+			if dp.Author != nil {
+				authorResp = &PostAuthorResponse{
+					ID:         dp.Author.ID.String(),
+					ExternalID: dp.Author.ExternalID,
+					Name:       dp.Author.Name,
+					Handle:     dp.Author.Handle,
+					URL:        dp.Author.URL,
+					TagID:      dp.Author.TagID,
+				}
+			}
+			postsResp = append(postsResp, ImagePostResponse{
+				ID:             dp.ID.String(),
+				Site:           dp.Site,
+				ExternalID:     dp.ExternalID,
+				SourceURL:      dp.SourceURL,
+				SourceMediaURL: dp.SourceMediaURL,
+				Title:          dp.Title,
+				Caption:        dp.Caption,
+				Author:         authorResp,
+				PostedAt:       dp.PostedAt,
+				PageIndex:      dp.PageIndex,
+				Pages:          pages,
+			})
+		}
+
+		var valResp *ImageValidationResponse
+		if detail.Validation != nil {
+			valResp = &ImageValidationResponse{
+				RealClsLabel: detail.Validation.RealClsLabel,
+				RealClsScore: detail.Validation.RealClsScore,
+				ClsLabel:     detail.Validation.ClsLabel,
+				ClsScore:     detail.Validation.ClsScore,
+				Decision:     detail.Validation.Decision,
+				Overridden:   detail.Validation.Overridden,
+				EvaluatedAt:  detail.Validation.EvaluatedAt,
+			}
+		}
+
 		return &GetImageOutput{
 			Body: ImageDetailResponse{
 				ID:               detail.Image.ID.String(),
@@ -163,6 +216,8 @@ func registerImageRoutes(
 				HasEmbedding:     detail.HasEmbedding,
 				Variants:         variants,
 				Tags:             toImageTagResponses(detail.Tags),
+				Posts:            postsResp,
+				Validation:       valResp,
 			},
 		}, nil
 	})

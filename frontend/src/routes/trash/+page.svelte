@@ -1,5 +1,11 @@
 <script lang="ts">
-	import { Button, Dialog, IconButton, LoadingIndicator } from 'noph-ui';
+	import {
+		Button,
+		ButtonGroup,
+		Dialog,
+		IconButton,
+		LoadingIndicator,
+	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
@@ -10,6 +16,7 @@
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
+		ListTrashedImagesReason,
 		TrashedImageResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import {
@@ -27,6 +34,7 @@
 
 	const PAGE_LIMIT = 60;
 
+	let reasonFilter = $state<ListTrashedImagesReason>('all');
 	let items = $state<TrashedImageResponse[]>([]);
 	let totalCount = $state(0);
 	let nextCursor = $state<string | undefined>(undefined);
@@ -67,7 +75,10 @@
 		loading = true;
 		errorMessage = '';
 		try {
-			const res = await listTrashedImages({ limit: PAGE_LIMIT });
+			const res = await listTrashedImages({
+				reason: reasonFilter,
+				limit: PAGE_LIMIT,
+			});
 			if (seq !== loadSeq) return;
 			items = res.items;
 			totalCount = res.total_count;
@@ -88,6 +99,7 @@
 		const seq = loadSeq;
 		try {
 			const res = await listTrashedImages({
+				reason: reasonFilter,
 				cursor: nextCursor,
 				limit: PAGE_LIMIT,
 			});
@@ -105,9 +117,17 @@
 	}
 
 	$effect(() => {
+		const _reason = reasonFilter;
+		void _reason;
 		const seq = ++loadSeq;
 		void loadInitial(seq);
 	});
+
+	function reasonBadgeLabel(reason?: string): string | null {
+		if (reason === 'validation_real') return '実写';
+		if (reason === 'validation_not_painting') return '対象外';
+		return null;
+	}
 
 	function setBusy(id: string, busy: boolean) {
 		if (busy) {
@@ -208,7 +228,11 @@
 			Boolean(loadedIds[item.id]) || libraryEvents.hasLoadedUrl(src)}
 		{@const isFailed = Boolean(failedIds[item.id])}
 		{@const isBusy = Boolean(busyIds[item.id]) || emptying}
+		{@const reasonLabel = reasonBadgeLabel(item.deleted_reason)}
 		<div class={['trash-card', isBusy && 'trash-card-busy']}>
+			{#if reasonLabel}
+				<span class="reason-badge">{reasonLabel}</span>
+			{/if}
 			{#if !isFailed}
 				{#if placeholder}
 					<div
@@ -269,8 +293,45 @@
 {/snippet}
 
 <div class="trash-page">
-	{#if !loading && totalCount > 0}
-		<div class="trash-toolbar">
+	<div class="trash-toolbar">
+		<ButtonGroup
+			variant="connected"
+			selection="single"
+			required
+			size="xs"
+			value={reasonFilter}
+			aria-label="ゴミ箱フィルタ"
+		>
+			<Button
+				variant="tonal"
+				value="all"
+				onclick={() => {
+					reasonFilter = 'all';
+				}}
+			>
+				すべて
+			</Button>
+			<Button
+				variant="tonal"
+				value="auto"
+				onclick={() => {
+					reasonFilter = 'auto';
+				}}
+			>
+				自動除外
+			</Button>
+			<Button
+				variant="tonal"
+				value="manual"
+				onclick={() => {
+					reasonFilter = 'manual';
+				}}
+			>
+				手動削除
+			</Button>
+		</ButtonGroup>
+
+		{#if !loading && totalCount > 0}
 			<Button
 				variant="tonal"
 				type="button"
@@ -284,8 +345,8 @@
 				{/snippet}
 				ゴミ箱を空にする
 			</Button>
-		</div>
-	{/if}
+		{/if}
+	</div>
 
 	{#if loading}
 		<div class="trash-loading">
@@ -400,7 +461,24 @@
 
 	.trash-toolbar {
 		display: flex;
-		justify-content: flex-end;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+	}
+
+	.reason-badge {
+		position: absolute;
+		inset-block-start: 0.5rem;
+		inset-inline-start: 0.5rem;
+		z-index: 3;
+		padding: 0.18rem 0.5rem;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.78);
+		color: #ffd9d9;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		pointer-events: none;
 	}
 
 	.trash-loading,

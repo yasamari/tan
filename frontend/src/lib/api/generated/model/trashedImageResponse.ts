@@ -11,6 +11,8 @@ export interface TrashedImageResponse {
   created_at: string;
   /** Timestamp when the image was moved to trash */
   deleted_at: string;
+  /** Reason the image was moved to trash (manual, validation_real, validation_not_painting) */
+  deleted_reason?: string;
   /** Whether a WebP preview variant is available */
   has_preview: boolean;
   /** Whether a WebP thumbnail variant is available */
@@ -23,6 +25,16 @@ export interface TrashedImageResponse {
   mime_type: string;
   /** Sanitized original filename */
   original_filename: string;
+  /** 0-based page index within the post */
+  page_index?: number;
+  /** Source post ID if imported from an external site */
+  post_id?: string;
+  /** Total active images belonging to the same source post (1 when standalone) */
+  post_image_count: number;
+  /** Normalized source site key */
+  post_site?: string;
+  /** Original publication timestamp from source post if available */
+  posted_at?: string;
   /** Primary rating tag if assigned */
   rating?: string;
   /** File size in bytes */

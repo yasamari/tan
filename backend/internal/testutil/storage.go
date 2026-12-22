@@ -44,7 +44,7 @@ func StoreOriginal(t *testing.T, store storage.Store, id uuid.UUID, data []byte)
 
 	sum := sha256.Sum256(data)
 	sumHex := hex.EncodeToString(sum[:])
-	key := path.Join("originals", sumHex[0:2], sumHex[2:4], id.String()+ext)
+	key := path.Join("originals", sumHex[0:2], sumHex[2:4], sumHex+ext)
 	sizeBytes, err := staged.Commit(key)
 	require.NoError(t, err)
 
@@ -58,18 +58,17 @@ func StoreOriginal(t *testing.T, store storage.Store, id uuid.UUID, data []byte)
 	}
 }
 
-// StoreVariant writes variant bytes into store under the canonical variant key for kind.
+// StoreVariant writes variant bytes into store under the canonical content-addressed variant key for kind.
 func StoreVariant(
 	t *testing.T,
 	store storage.Store,
 	kind imaging.VariantKind,
 	sha256Hex string,
-	imageID uuid.UUID,
 	data []byte,
 ) (key string, sizeBytes int64) {
 	t.Helper()
 
-	key, err := imaging.VariantKey(kind, sha256Hex, imageID)
+	key, err := imaging.VariantKey(kind, sha256Hex)
 	require.NoError(t, err)
 
 	staged, err := store.Stage()

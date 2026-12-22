@@ -67,28 +67,6 @@ func (w *TagImageWorker) SetNotifier(notifier events.Notifier) {
 	w.notifier = notifier
 }
 
-func (w *TagImageWorker) emitEvent(ctx context.Context, ev events.ImageEvent) {
-	if w.notifier == nil {
-		return
-	}
-	notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	defer cancel()
-	if err := w.notifier.NotifyImageEvent(notifyCtx, ev); err != nil {
-		w.logger.Warn("failed to emit image tagging event", "image_id", ev.ImageID, "type", ev.Type, "error", err)
-	}
-}
-
-func isTerminalTagJobError(job *river.Job[TagImageArgs], err error) bool {
-	if err == nil {
-		return false
-	}
-	var cancelErr *river.JobCancelError
-	if errors.As(err, &cancelErr) {
-		return true
-	}
-	return job != nil && job.MaxAttempts > 0 && job.Attempt >= job.MaxAttempts
-}
-
 // NewTagImageWorker constructs a TagImageWorker.
 func NewTagImageWorker(
 	repo db.ImageRepository,
@@ -121,46 +99,35 @@ func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs])
 		return errors.New("tagger service is not configured")
 	}
 
-	img, err := w.repo.GetImageByID(ctx, job.Args.ImageID)
+	img, err := loadActiveImageForJob(ctx, w.repo, job.Args.ImageID)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return river.JobCancel(fmt.Errorf("image %s does not exist: %w", job.Args.ImageID, err))
-		}
-		return fmt.Errorf("load image %s: %w", job.Args.ImageID, err)
+		return err
 	}
 
-	w.emitEvent(ctx, events.ImageEvent{
-		Type:     events.EventImageTaggingStarted,
-		ImageID:  img.ID,
-		Filename: img.OriginalFilename,
-		Attempt:  job.Attempt,
+	attempt := jobAttempt(job)
+	emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
+		Type:        events.EventImageTaggingStarted,
+		ImageID:     img.ID,
+		ImportRunID: img.ImportRunID,
+		Filename:    img.OriginalFilename,
+		Attempt:     attempt,
 	})
 	defer func() {
-		if retErr != nil && isTerminalTagJobError(job, retErr) {
-			w.emitEvent(ctx, events.ImageEvent{
-				Type:     events.EventImageTaggingFailed,
-				ImageID:  img.ID,
-				Filename: img.OriginalFilename,
-				Attempt:  job.Attempt,
-				Error:    retErr.Error(),
+		if retErr != nil && isTerminalRiverError(job, retErr) {
+			emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
+				Type:        events.EventImageTaggingFailed,
+				ImageID:     img.ID,
+				ImportRunID: img.ImportRunID,
+				Filename:    img.OriginalFilename,
+				Attempt:     attempt,
+				Error:       retErr.Error(),
 			})
 		}
 	}()
 
-	preview, err := w.repo.GetImageVariant(ctx, img.ID, db.VariantKindPreview)
+	previewReader, err := openPreviewVariantForJob(ctx, w.repo, w.store, img.ID)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
-			return fmt.Errorf("preview variant not yet available for image %s: %w", img.ID, err)
-		}
-		return fmt.Errorf("load preview variant for %s: %w", img.ID, err)
-	}
-
-	previewReader, err := w.store.Open(preview.StoragePath)
-	if err != nil {
-		if errors.Is(err, storage.ErrInvalidStoragePath) {
-			return river.JobCancel(fmt.Errorf("invalid preview storage path %q: %w", preview.StoragePath, err))
-		}
-		return fmt.Errorf("open preview variant for %s: %w", img.ID, err)
+		return err
 	}
 	defer func() { _ = previewReader.Close() }()
 
@@ -192,12 +159,13 @@ func (w *TagImageWorker) Work(ctx context.Context, job *river.Job[TagImageArgs])
 		return fmt.Errorf("save tagging result for %s: %w", img.ID, err)
 	}
 
-	w.emitEvent(ctx, events.ImageEvent{
-		Type:     events.EventImageTaggingReady,
-		ImageID:  img.ID,
-		Filename: img.OriginalFilename,
-		Attempt:  job.Attempt,
-		TagCount: len(tagInputs),
+	emitImageLifecycleEvent(ctx, w.notifier, w.logger, events.ImageEvent{
+		Type:        events.EventImageTaggingReady,
+		ImageID:     img.ID,
+		ImportRunID: img.ImportRunID,
+		Filename:    img.OriginalFilename,
+		Attempt:     attempt,
+		TagCount:    len(tagInputs),
 	})
 
 	w.logger.Info(

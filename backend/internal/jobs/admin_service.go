@@ -17,7 +17,13 @@ type AdminService struct {
 	imageRepo       db.ImageRepository
 	vectorIndexRepo db.VectorIndexRepository
 	tagIndexRepo    db.TagIndexRepository
+	importRepo      db.ImportRepository
 	logger          *slog.Logger
+}
+
+// SetImportRepository attaches an optional ImportRepository for triggering periodic import sources from AdminService.
+func (m *AdminService) SetImportRepository(repo db.ImportRepository) {
+	m.importRepo = repo
 }
 
 // NewAdminService constructs an AdminService using the insert-only River client from enqueuer.

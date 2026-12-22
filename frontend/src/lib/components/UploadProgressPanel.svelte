@@ -10,10 +10,30 @@
 		ListItem,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { cancelImportRun } from '#lib/api/generated/endpoints.ts';
 	import {
+		type ImportProgressItem,
 		type ProcessingTaskItem,
 		uploadProgress,
 	} from '#lib/events/upload-progress.svelte.ts';
+	import { toast } from '#lib/ui/toast.svelte.ts';
+
+	let cancellingRunIds = $state<Record<string, boolean>>({});
+
+	async function handleCancelImport(runId: string) {
+		if (cancellingRunIds[runId]) return;
+		cancellingRunIds = { ...cancellingRunIds, [runId]: true };
+		try {
+			await cancelImportRun(runId);
+			toast.show('取り込みを中断しました');
+		} catch {
+			toast.show('取り込みの中断に失敗しました');
+		} finally {
+			const next = { ...cancellingRunIds };
+			delete next[runId];
+			cancellingRunIds = next;
+		}
+	}
 
 	let {
 		withBottomBar = false,
@@ -35,20 +55,37 @@
 
 	let headerSubtitle = $derived.by(() => {
 		const active = uploadProgress.items.filter(
-			(item) => item.stage !== 'completed' && item.stage !== 'failed',
+			(item) =>
+				item.stage !== 'completed' &&
+				item.stage !== 'rejected' &&
+				item.stage !== 'failed',
 		);
-		if (active.length > 0) {
+		const activeImports = uploadProgress.imports.filter(
+			(imp) => imp.status === 'running',
+		).length;
+		if (active.length > 0 || activeImports > 0) {
 			const tagging = active.filter(
 				(item) =>
-					item.stage === 'tagging_running' || item.stage === 'variants_ready',
+					item.stage === 'tagging_running' ||
+					item.stage === 'validation_passed',
+			).length;
+			const validating = active.filter(
+				(item) =>
+					item.stage === 'validation_running' ||
+					item.stage === 'variants_ready',
 			).length;
 			const variants = active.filter(
 				(item) => item.stage === 'variants_running' || item.stage === 'queued',
 			).length;
 			const parts: string[] = [];
+			if (activeImports > 0) parts.push(`URL 取り込み ${activeImports}`);
 			if (variants > 0) parts.push(`サムネイル ${variants}`);
+			if (validating > 0) parts.push(`自動仕分け ${validating}`);
 			if (tagging > 0) parts.push(`タグ生成 ${tagging}`);
 			return parts.join(' ・ ');
+		}
+		if (uploadProgress.rejectedCount > 0 && uploadProgress.failedCount === 0) {
+			return `${uploadProgress.rejectedCount} 件を自動でゴミ箱へ移動`;
 		}
 		if (uploadProgress.failedCount > 0 && uploadProgress.completedCount > 0) {
 			return `完了 ${uploadProgress.completedCount} ・ 失敗 ${uploadProgress.failedCount}`;
@@ -56,7 +93,7 @@
 		if (uploadProgress.failedCount > 0) {
 			return '詳細を確認してください';
 		}
-		return 'すべての生成が完了しました';
+		return 'すべての処理が完了しました';
 	});
 
 	function stageLabel(item: ProcessingTaskItem): string {
@@ -66,16 +103,44 @@
 			case 'variants_running':
 				return 'サムネイル生成中...';
 			case 'variants_ready':
-				return 'サムネイル完了 ・ タグ待ち';
+				return 'サムネイル完了 ・ 判定待ち';
+			case 'validation_running':
+				return '画像を判定中...';
+			case 'validation_passed':
+				return '判定完了 ・ タグ待ち';
 			case 'tagging_running':
 				return 'タグ・埋め込み生成中...';
 			case 'completed':
 				return item.tagCount !== undefined
 					? `完了 ・ ${item.tagCount} タグ`
 					: '完了';
+			case 'rejected':
+				return item.reason === 'validation_real'
+					? '実写のためゴミ箱へ移動'
+					: '対象外の画像のためゴミ箱へ移動';
 			case 'failed':
 				return item.error || '処理に失敗しました';
 		}
+	}
+
+	function importLabel(imp: ImportProgressItem): string {
+		if (imp.status === 'failed') {
+			return imp.error || '取り込みに失敗しました';
+		}
+		const parts: string[] = [];
+		if (imp.importedCount > 0) parts.push(`取得 ${imp.importedCount}`);
+		if (imp.taggedCount > 0) parts.push(`解析完了 ${imp.taggedCount}`);
+		if (imp.rejectedCount > 0) parts.push(`ゴミ箱 ${imp.rejectedCount}`);
+		if (imp.skippedCount > 0) parts.push(`重複 ${imp.skippedCount}`);
+		if (imp.abortedEarly) parts.push('重複で終了');
+		if (imp.status === 'running') {
+			return parts.length > 0
+				? `取得中 ・ ${parts.join(' / ')}`
+				: 'URL から取得中...';
+		}
+		return parts.length > 0
+			? `完了 ・ ${parts.join(' / ')}`
+			: '完了（新着なし）';
 	}
 
 	function hasFinishedItems(): boolean {
@@ -160,14 +225,67 @@
 					<Divider />
 					<div class="task-list-scroll">
 						<List>
-							{#each uploadProgress.items as item, idx (item.imageId)}
+							{#each uploadProgress.imports as imp, idx (imp.runId)}
 								{#if idx > 0}
+									<Divider />
+								{/if}
+								<ListItem type="text" supportingText={importLabel(imp)}>
+									{#snippet start()}
+										{#if imp.status === 'completed'}
+											<span class="icon-done"><Icon>cloud_done</Icon></span>
+										{:else if imp.status === 'failed'}
+											<span class="icon-error"><Icon>error</Icon></span>
+										{:else}
+											<CircularProgress
+												indeterminate
+												aria-label={importLabel(imp)}
+												class="item-spinner"
+											/>
+										{/if}
+									{/snippet}
+
+									<a
+										href="/admin/imports"
+										class="item-link"
+										title={imp.targetUrl}
+									>
+										{imp.targetUrl}
+									</a>
+
+									{#snippet end()}
+										{#if imp.status === 'running'}
+											<IconButton
+												type="button"
+												title="取り込みを中断"
+												aria-label="取り込みを中断"
+												disabled={Boolean(cancellingRunIds[imp.runId])}
+												onclick={() => void handleCancelImport(imp.runId)}
+											>
+												<Icon>stop_circle</Icon>
+											</IconButton>
+										{:else}
+											<IconButton
+												type="button"
+												aria-label="閉じる"
+												onclick={() => uploadProgress.removeImport(imp.runId)}
+											>
+												<Icon>close</Icon>
+											</IconButton>
+										{/if}
+									{/snippet}
+								</ListItem>
+							{/each}
+
+							{#each uploadProgress.items as item, idx (item.imageId)}
+								{#if idx > 0 || uploadProgress.imports.length > 0}
 									<Divider />
 								{/if}
 								<ListItem type="text" supportingText={stageLabel(item)}>
 									{#snippet start()}
 										{#if item.stage === 'completed'}
 											<span class="icon-done"><Icon>check_circle</Icon></span>
+										{:else if item.stage === 'rejected'}
+											<span class="icon-warn"><Icon>delete_outline</Icon></span>
 										{:else if item.stage === 'failed'}
 											<span class="icon-error"><Icon>error</Icon></span>
 										{:else}
@@ -179,12 +297,19 @@
 										{/if}
 									{/snippet}
 
-									<a href={`/images/${item.imageId}`} class="item-link">
+									<a
+										href={item.stage === 'rejected'
+											? '/trash'
+											: `/images/${item.imageId}`}
+										class="item-link"
+									>
 										{item.filename}
 									</a>
 
 									{#snippet end()}
-										{#if item.stage === 'completed' || item.stage === 'failed'}
+										{#if item.stage === 'completed' ||
+											item.stage === 'rejected' ||
+											item.stage === 'failed'}
 											<IconButton
 												type="button"
 												aria-label={`${item.filename} を閉じる`}
@@ -362,6 +487,11 @@
 		color: var(--np-color-primary);
 	}
 
+	.icon-warn {
+		display: inline-flex;
+		color: var(--np-color-tertiary, var(--np-color-on-surface-variant));
+	}
+
 	.icon-error {
 		display: inline-flex;
 		color: var(--np-color-error);
@@ -469,8 +599,8 @@
 
 	@media (prefers-reduced-motion: no-preference) {
 		.progress-float.is-top {
-			animation: progress-panel-enter-top var(--np-motion-expressive-fast-spatial)
-				both;
+			animation: progress-panel-enter-top
+				var(--np-motion-expressive-fast-spatial) both;
 		}
 	}
 
@@ -479,11 +609,13 @@
 		border-radius: var(--np-shape-corner-large);
 	}
 
-	.progress-float.is-top:not(.is-expanded) :global(.np-card-container.progress-card) {
+	.progress-float.is-top:not(.is-expanded)
+		:global(.np-card-container.progress-card) {
 		min-height: 3rem;
 	}
 
-	.progress-float.is-top:not(.is-expanded) :global(.np-card-container.progress-card > .np-card-content) {
+	.progress-float.is-top:not(.is-expanded)
+		:global(.np-card-container.progress-card > .np-card-content) {
 		min-height: 3rem;
 		display: flex;
 		flex-direction: column;
@@ -546,11 +678,13 @@
 			border-radius: var(--np-shape-corner-large);
 		}
 
-		.progress-float:not(.is-top):not(.is-expanded) :global(.np-card-container.progress-card) {
+		.progress-float:not(.is-top):not(.is-expanded)
+			:global(.np-card-container.progress-card) {
 			min-height: 3.5rem;
 		}
 
-		.progress-float:not(.is-top):not(.is-expanded) :global(.np-card-container.progress-card > .np-card-content) {
+		.progress-float:not(.is-top):not(.is-expanded)
+			:global(.np-card-container.progress-card > .np-card-content) {
 			min-height: 3.5rem;
 			display: flex;
 			flex-direction: column;

@@ -173,13 +173,13 @@ func (r *BunTagIndexRepository) ReplaceTagIndex(ctx context.Context, params Repl
 		if _, err := tx.Exec(ctx, `
 			DELETE FROM tag_translations;
 			INSERT INTO tag_translations (tag_name, lang, label)
-			SELECT tag_name, lang, label
+			SELECT LOWER(tag_name), lang, label
 			FROM tmp_tag_translations
 			ON CONFLICT (tag_name, lang) DO UPDATE SET label = EXCLUDED.label;
 
 			DELETE FROM tag_search_aliases;
 			INSERT INTO tag_search_aliases (tag_name, terms)
-			SELECT tag_name, terms
+			SELECT LOWER(tag_name), terms
 			FROM tmp_tag_search_aliases
 			ON CONFLICT (tag_name) DO UPDATE SET terms = EXCLUDED.terms;
 		`); err != nil {

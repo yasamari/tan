@@ -53,6 +53,10 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 			CreatedAt:        time.Now().UTC(),
 		}))
 	}
+	t.Cleanup(func() {
+		_ = imgRepo.DeleteImage(context.Background(), img1ID)
+		_ = imgRepo.DeleteImage(context.Background(), img2ID)
+	})
 
 	emb1 := make([]float32, 1024)
 	emb1[0] = 1.0

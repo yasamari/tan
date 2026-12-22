@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yasamari/tan/backend/internal/db"
 	"github.com/yasamari/tan/backend/internal/imaging"
 	"github.com/yasamari/tan/backend/internal/storage"
 	"github.com/yasamari/tan/backend/internal/testutil"
@@ -78,11 +79,12 @@ func TestService_UploadAndCleanupOnDBOrEnqueueError(t *testing.T) {
 	require.Error(t, err)
 
 	// Simulate River enqueue failure: stored file must be deleted cleanly and repo rolled back
+	pngBytes2 := testutil.EncodePNG(t, 3, 3)
 	failingEnq := &fakeEnqueuer{err: errors.New("river insert failed")}
 	failingEnqSvc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, failingEnq)
 	_, err = failingEnqSvc.Upload(ctx, UploadParams{
 		OriginalFilename: "enqueue-fail.png",
-		Reader:           bytes.NewReader(pngBytes),
+		Reader:           bytes.NewReader(pngBytes2),
 	})
 	require.Error(t, err)
 	assert.Len(t, repo.Images(), 1)
@@ -178,4 +180,158 @@ func TestService_UploadRejections(t *testing.T) {
 	tmpEntries, err := os.ReadDir(filepath.Join(baseDir, ".tmp"))
 	require.NoError(t, err)
 	assert.Empty(t, tmpEntries)
+}
+
+type fakePostRepo struct {
+	authors map[string]*db.Author
+	posts   map[string]*db.Post
+	links   []db.ImagePostLink
+}
+
+func (f *fakePostRepo) UpsertAuthor(_ context.Context, author *db.Author, _ string) (*db.Author, error) {
+	if f.authors == nil {
+		f.authors = make(map[string]*db.Author)
+	}
+	key := author.Site + ":" + author.ExternalID
+	if existing, ok := f.authors[key]; ok {
+		existing.Handle = author.Handle
+		existing.Name = author.Name
+		return existing, nil
+	}
+	if author.ID == uuid.Nil {
+		author.ID = uuid.Must(uuid.NewV7())
+	}
+	cp := *author
+	f.authors[key] = &cp
+	return &cp, nil
+}
+
+func (f *fakePostRepo) UpsertPost(_ context.Context, post *db.Post) (*db.Post, error) {
+	if f.posts == nil {
+		f.posts = make(map[string]*db.Post)
+	}
+	key := post.Site + ":" + post.ExternalID
+	if existing, ok := f.posts[key]; ok {
+		return existing, nil
+	}
+	if post.ID == uuid.Nil {
+		post.ID = uuid.Must(uuid.NewV7())
+	}
+	cp := *post
+	f.posts[key] = &cp
+	return &cp, nil
+}
+
+func (f *fakePostRepo) LinkImagePost(_ context.Context, link *db.ImagePostLink) error {
+	for _, existing := range f.links {
+		if existing.ImageID == link.ImageID && existing.PostID == link.PostID {
+			return nil
+		}
+	}
+	f.links = append(f.links, *link)
+	return nil
+}
+
+func (f *fakePostRepo) GetPostByID(_ context.Context, _ uuid.UUID) (*db.Post, error) {
+	return nil, db.ErrNotFound
+}
+
+func (f *fakePostRepo) ListImagePosts(_ context.Context, _ uuid.UUID) ([]db.ImagePostDetail, error) {
+	return nil, nil
+}
+
+func (f *fakePostRepo) ListPostPages(_ context.Context, _ uuid.UUID) ([]db.PostPageSummary, error) {
+	return nil, nil
+}
+
+type fakeArchiveRecorder struct {
+	entries []string
+}
+
+func (f *fakeArchiveRecorder) RecordArchiveEntry(_ context.Context, entry string) error {
+	f.entries = append(f.entries, entry)
+	return nil
+}
+
+func TestService_IngestImportedDeduplicatesPostPageAndCommitsArchiveAtomically(t *testing.T) {
+	ctx := context.Background()
+	baseDir := t.TempDir()
+	store, err := storage.NewLocalStorage(baseDir)
+	require.NoError(t, err)
+
+	repo := testutil.NewMemoryImageRepo()
+	tagRepo := testutil.NewMemoryTagRepo(repo)
+	postRepo := &fakePostRepo{}
+	archiveRec := &fakeArchiveRecorder{}
+	enqueuer := &fakeEnqueuer{}
+
+	svc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 1024 * 1024 }, enqueuer)
+	svc.SetPostRepository(postRepo)
+	svc.SetArchiveRecorder(archiveRec)
+
+	pngBytes := testutil.EncodePNG(t, 4, 4)
+	page0 := 0
+	handle := "artist_one"
+
+	// First import succeeds and records archive key.
+	first, err := svc.IngestImported(ctx, IngestImportedParams{
+		OriginalFilename:   "p0.png",
+		Reader:             bytes.NewReader(pngBytes),
+		Author:             &db.Author{Site: "twitter", ExternalID: "42", Handle: &handle},
+		PreferredArtistTag: "twitter:artist_one",
+		Post:               &db.Post{Site: "twitter", ExternalID: "2134976828456763424", SourceURL: "https://x.com/artist_one/status/2134976828456763424"},
+		PageIndex:          &page0,
+		ArchiveKey:         "twitter:2134976828456763424_1",
+	})
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	require.Equal(t, []string{"twitter:2134976828456763424_1"}, archiveRec.entries)
+	require.Len(t, repo.Images(), 1)
+
+	// Re-importing the exact same image from a second site (e.g. Pixiv) merges the new post link
+	// onto the existing image without duplicating the blob or image row.
+	pixivHandle := "pixiv_artist"
+	merged, err := svc.IngestImported(ctx, IngestImportedParams{
+		OriginalFilename:   "99999_p0.png",
+		Reader:             bytes.NewReader(pngBytes),
+		Author:             &db.Author{Site: "pixiv", ExternalID: "777", Handle: &pixivHandle},
+		PreferredArtistTag: "pixiv:pixiv_artist",
+		Post:               &db.Post{Site: "pixiv", ExternalID: "99999", SourceURL: "https://www.pixiv.net/artworks/99999"},
+		PageIndex:          &page0,
+		ArchiveKey:         "pixiv:99999_0",
+		MetadataTags:       []db.PredictedTagInput{{Name: "pixiv:pixiv_artist", Category: db.TagCategoryArtist}},
+	})
+	require.ErrorIs(t, err, ErrDuplicateImage)
+	require.NotNil(t, merged)
+	assert.Equal(t, first.ID, merged.ID)
+	require.Len(t, repo.Images(), 1)
+	require.Len(t, postRepo.links, 2, "both Twitter and Pixiv posts should be linked to the single content-addressed image")
+
+	// Only 1 blob exists under originals/
+	var origFiles int
+	require.NoError(t, filepath.Walk(filepath.Join(baseDir, "originals"), func(_ string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if !info.IsDir() {
+			origFiles++
+		}
+		return nil
+	}))
+	assert.Equal(t, 1, origFiles)
+
+	// Failing ingest (oversize file) must NOT record an archive key.
+	tooLargeSvc := NewImageService(repo, tagRepo, repo, store, imaging.NewVipsProcessor(nil), func() int64 { return 8 }, enqueuer)
+	tooLargeSvc.SetPostRepository(postRepo)
+	tooLargeSvc.SetArchiveRecorder(archiveRec)
+	page1 := 1
+	_, err = tooLargeSvc.IngestImported(ctx, IngestImportedParams{
+		OriginalFilename: "p1.png",
+		Reader:           bytes.NewReader(pngBytes),
+		Post:             &db.Post{Site: "twitter", ExternalID: "2134976828456763424", SourceURL: "https://x.com/artist_one/status/2134976828456763424"},
+		PageIndex:        &page1,
+		ArchiveKey:       "twitter:2134976828456763424_2",
+	})
+	require.ErrorIs(t, err, ErrFileTooLarge)
+	assert.Equal(t, []string{"twitter:2134976828456763424_1", "pixiv:99999_0"}, archiveRec.entries)
 }
