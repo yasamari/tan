@@ -32,10 +32,46 @@
 		}
 		void auth.init();
 
+		const hadController =
+			'serviceWorker' in navigator &&
+			navigator.serviceWorker.controller !== null;
+		let refreshing = false;
+		let lastUpdateCheck = 0;
+
+		const checkServiceWorkerUpdate = () => {
+			if (!('serviceWorker' in navigator)) return;
+			const now = Date.now();
+			if (now - lastUpdateCheck < 60_000) return;
+			lastUpdateCheck = now;
+			void navigator.serviceWorker
+				.getRegistration()
+				.then((registration) => registration?.update())
+				.catch(() => {
+					// Ignore transient network errors when checking for updates.
+				});
+		};
+
+		const handleControllerChange = () => {
+			if (!hadController || refreshing) return;
+			if (uploadProgress.activeCount > 0) {
+				toast.show('新しいバージョンが利用可能です。再読み込みしてください');
+				return;
+			}
+			refreshing = true;
+			window.location.reload();
+		};
+
+		const handleVisibilityChange = () => {
+			if (document.visibilityState === 'visible') {
+				checkServiceWorkerUpdate();
+			}
+		};
+
 		const handleWindowFocus = () => {
 			if (theme.accentSource === 'device') {
 				theme.refreshDeviceAccent();
 			}
+			checkServiceWorkerUpdate();
 		};
 
 		// Prevent stray clicks from passing through to underlying elements when a
@@ -67,12 +103,26 @@
 		};
 
 		window.addEventListener('focus', handleWindowFocus);
+		document.addEventListener('visibilitychange', handleVisibilityChange);
 		document.addEventListener('pointerdown', handlePointerDown, true);
 		document.addEventListener('click', handleClickCapture, true);
+		if ('serviceWorker' in navigator) {
+			navigator.serviceWorker.addEventListener(
+				'controllerchange',
+				handleControllerChange,
+			);
+		}
 		return () => {
 			window.removeEventListener('focus', handleWindowFocus);
+			document.removeEventListener('visibilitychange', handleVisibilityChange);
 			document.removeEventListener('pointerdown', handlePointerDown, true);
 			document.removeEventListener('click', handleClickCapture, true);
+			if ('serviceWorker' in navigator) {
+				navigator.serviceWorker.removeEventListener(
+					'controllerchange',
+					handleControllerChange,
+				);
+			}
 		};
 	});
 

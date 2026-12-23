@@ -46,10 +46,11 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	require.Equal(t, http.StatusTooManyRequests, rec.Code)
 	assert.NotEmpty(t, rec.Header().Get("Retry-After"))
 
-	// SPA route fallback serves index.html
+	// SPA route fallback serves index.html without stale caching
 	spaRec := doJSON(t, h, http.MethodGet, "/settings", nil)
 	assert.Equal(t, http.StatusOK, spaRec.Code)
 	assert.Contains(t, spaRec.Body.String(), "<title>tan</title>")
+	assert.Equal(t, "no-cache", spaRec.Header().Get("Cache-Control"))
 
 	// Immutable asset sets immutable cache header
 	assetRec := doJSON(t, h, http.MethodGet, "/_app/immutable/app.js", nil)
@@ -65,6 +66,15 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	swRec := doJSON(t, h, http.MethodGet, "/service-worker.js", nil)
 	assert.Equal(t, http.StatusOK, swRec.Code)
 	assert.Equal(t, "no-cache", swRec.Header().Get("Cache-Control"))
+
+	indexRec := doJSON(t, h, http.MethodGet, "/index.html", nil)
+	assert.Equal(t, http.StatusMovedPermanently, indexRec.Code)
+	assert.Equal(t, "no-cache", indexRec.Header().Get("Cache-Control"))
+
+	require.NoError(t, os.WriteFile(filepath.Join(staticDir, "_app", "version.json"), []byte(`{"version":"1"}`), 0o644))
+	versionRec := doJSON(t, h, http.MethodGet, "/_app/version.json", nil)
+	assert.Equal(t, http.StatusOK, versionRec.Code)
+	assert.Equal(t, "no-cache", versionRec.Header().Get("Cache-Control"))
 
 	// Unknown /api/* route returns 404 JSON instead of SPA HTML
 	api404 := doJSON(t, h, http.MethodGet, "/api/v1/does-not-exist", nil)

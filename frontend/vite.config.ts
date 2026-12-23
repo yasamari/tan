@@ -18,6 +18,12 @@ export default defineConfig(({ mode }) => {
 					precompress: false,
 					strict: true,
 				}),
+				serviceWorker: {
+					register: true,
+					options: {
+						updateViaCache: 'none',
+					},
+				},
 			}),
 		],
 		server: {
