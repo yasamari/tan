@@ -24,6 +24,21 @@ import (
 
 var _ do.ShutdownerWithContextAndError = (*JobRuntime)(nil)
 
+// defaultImportRescueStuckJobsAfter overrides River's 1-hour default when the URL import worker
+// is enabled, so multi-hour/multi-day gallery-dl runs (which have their own 30m idle watchdog)
+// are not prematurely rescued as stuck while still actively streaming.
+const defaultImportRescueStuckJobsAfter = 7 * 24 * time.Hour
+
+func resolveRescueStuckJobsAfter(cfg config.WorkerConfig) time.Duration {
+	if cfg.RescueStuckJobsAfter > 0 {
+		return cfg.RescueStuckJobsAfter
+	}
+	if cfg.EnableImportWorker {
+		return defaultImportRescueStuckJobsAfter
+	}
+	return 0
+}
+
 type appliedImportSource struct {
 	handle          rivertype.PeriodicJobHandle
 	intervalMinutes int
@@ -81,7 +96,10 @@ func NewJobRuntime(
 		logger = slog.Default()
 	}
 
-	riverCfg := &river.Config{Logger: logger}
+	riverCfg := &river.Config{
+		Logger:               logger,
+		RescueStuckJobsAfter: resolveRescueStuckJobsAfter(cfg),
+	}
 	workers := river.NewWorkers()
 	queues := make(map[string]river.QueueConfig)
 
@@ -372,6 +390,7 @@ func (r *JobRuntime) Start(ctx context.Context) error {
 		"tagger_concurrency", r.cfg.TaggerConcurrency,
 		"url_import", r.cfg.EnableImportWorker,
 		"import_concurrency", r.cfg.ImportConcurrency,
+		"rescue_stuck_jobs_after", resolveRescueStuckJobsAfter(r.cfg),
 		"import_periodic_sources", len(r.importHandles),
 		"vector_index", r.hasVectorWorker && r.vectorApplied.Enabled,
 		"vector_index_interval_minutes", r.vectorApplied.MaintenanceIntervalMinutes,

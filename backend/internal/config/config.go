@@ -120,8 +120,9 @@ type WorkerConfig struct {
 	ValidationConcurrency    int  `envconfig:"TAN_VALIDATION_WORKER_CONCURRENCY" default:"1"`
 	EnableTaggerWorker       bool `envconfig:"TAN_ENABLE_TAGGER_WORKER" default:"true"`
 	TaggerConcurrency        int  `envconfig:"TAN_TAGGER_WORKER_CONCURRENCY" default:"1"`
-	EnableImportWorker       bool `envconfig:"TAN_ENABLE_IMPORT_WORKER" default:"true"`
-	ImportConcurrency        int  `envconfig:"TAN_IMPORT_WORKER_CONCURRENCY" default:"1"`
+	EnableImportWorker       bool          `envconfig:"TAN_ENABLE_IMPORT_WORKER" default:"true"`
+	ImportConcurrency        int           `envconfig:"TAN_IMPORT_WORKER_CONCURRENCY" default:"1"`
+	RescueStuckJobsAfter     time.Duration `envconfig:"TAN_WORKER_RESCUE_STUCK_JOBS_AFTER" default:"0s"`
 }
 
 // ImportConfig holds per-instance gallery-dl binary configuration.
@@ -263,6 +264,9 @@ func (c Config) Validate() error {
 	}
 	if c.Worker.EnableTaggerWorker && c.Worker.TaggerConcurrency < 1 {
 		return errors.New("TAN_TAGGER_WORKER_CONCURRENCY must be at least 1")
+	}
+	if c.Worker.RescueStuckJobsAfter < 0 {
+		return errors.New("TAN_WORKER_RESCUE_STUCK_JOBS_AFTER must be non-negative")
 	}
 	if c.Worker.NeedsONNX() {
 		if c.ONNX.ModelCacheDir == "" {

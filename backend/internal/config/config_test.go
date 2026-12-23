@@ -37,6 +37,9 @@ func clearEnv(t *testing.T) {
 		"TAN_IMAGE_VARIANT_WORKER_CONCURRENCY",
 		"TAN_ENABLE_TAGGER_WORKER",
 		"TAN_TAGGER_WORKER_CONCURRENCY",
+		"TAN_ENABLE_IMPORT_WORKER",
+		"TAN_IMPORT_WORKER_CONCURRENCY",
+		"TAN_WORKER_RESCUE_STUCK_JOBS_AFTER",
 		"TAN_MODEL_CACHE_DIR",
 		"TAN_HF_TOKEN",
 		"HF_TOKEN",
@@ -316,6 +319,23 @@ func TestLoadValidation(t *testing.T) {
 		t.Setenv("TAN_SESSION_TTL", "-1h")
 		_, err := Load()
 		require.Error(t, err)
+	})
+
+	t.Run("negative rescue stuck jobs after fails", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
+		t.Setenv("TAN_WORKER_RESCUE_STUCK_JOBS_AFTER", "-1h")
+		_, err := Load()
+		require.Error(t, err)
+	})
+
+	t.Run("valid rescue stuck jobs after loads", func(t *testing.T) {
+		clearEnv(t)
+		t.Setenv("TAN_PASSWORD_HASH", validTestHash)
+		t.Setenv("TAN_WORKER_RESCUE_STUCK_JOBS_AFTER", "48h")
+		cfg, err := Load()
+		require.NoError(t, err)
+		assert.Equal(t, 48*time.Hour, cfg.Worker.RescueStuckJobsAfter)
 	})
 
 	t.Run("negative tagger device or threads fail", func(t *testing.T) {
