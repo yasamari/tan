@@ -226,6 +226,7 @@ func (r *BunImportRepository) UpdateRun(ctx context.Context, run *ImportRun) err
 			"skipped_count",
 			"failed_count",
 			"aborted_early",
+			"resume_cursor",
 			"error_message",
 			"started_at",
 			"finished_at",

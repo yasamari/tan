@@ -1146,6 +1146,8 @@ components:
           type: string
         aborted_early:
           type: boolean
+        can_resume:
+          type: boolean
         created_at:
           format: date-time
           type: string
@@ -1168,6 +1170,8 @@ components:
         imported_count:
           format: int64
           type: integer
+        resumed_from_run_id:
+          type: string
         river_job_id:
           format: int64
           type: integer
@@ -1197,6 +1201,7 @@ components:
         - skipped_count
         - failed_count
         - aborted_early
+        - can_resume
         - created_at
       type: object
     ImportSourceResponse:
@@ -1521,6 +1526,22 @@ components:
       required:
         - id
         - page_index
+      type: object
+    ResumeImportRunInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ResumeImportRunInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        max_items:
+          description: Optional one-time max items override for the resumed run (0 = unlimited)
+          format: int64
+          minimum: 0
+          nullable: true
+          type: integer
       type: object
     RetryFailedAdminTaskOutputBody:
       additionalProperties: false
@@ -3700,6 +3721,43 @@ paths:
       security:
         - sessionCookie: []
       summary: Read gallery-dl log for an import run
+      tags:
+        - Imports
+  /api/v1/imports/runs/{id}/resume:
+    post:
+      description: Creates and queues a new gallery-dl import run continuing from the saved cursor of a previous interrupted or failed run.
+      operationId: resumeImportRun
+      parameters:
+        - description: Import run ID to resume from
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Import run ID to resume from
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResumeImportRunInputBody"
+        required: true
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportRunResponse"
+          description: Accepted
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Resume interrupted import run
       tags:
         - Imports
   /api/v1/imports/url:

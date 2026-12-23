@@ -83,6 +83,7 @@ func (e *JobEnqueuer) EnqueueImportURL(ctx context.Context, req importer.Enqueue
 		AbortAfterSkips: req.AbortAfterSkips,
 		MaxItems:        req.MaxItems,
 		CookieProfile:   req.CookieProfile,
+		Cursor:          req.Cursor,
 		ForceReimport:   req.ForceReimport,
 	}
 	var (

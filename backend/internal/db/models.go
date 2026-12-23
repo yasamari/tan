@@ -226,23 +226,27 @@ type ImportSource struct {
 type ImportRun struct {
 	bun.BaseModel `bun:"table:import_runs,alias:irun"`
 
-	ID              uuid.UUID  `bun:",pk,type:uuid"`
-	SourceID        *uuid.UUID `bun:"source_id,type:uuid"`
-	Trigger         string     `bun:"trigger,notnull"`
-	TargetURL       string     `bun:"target_url,notnull"`
-	SiteHint        *string    `bun:"site_hint"`
-	EnableRealCls   *bool      `bun:"enable_real_cls"`
-	Status          string     `bun:"status,notnull"`
-	RiverJobID      *int64     `bun:"river_job_id"`
-	DiscoveredCount int        `bun:"discovered_count,notnull,default:0"`
-	ImportedCount   int        `bun:"imported_count,notnull,default:0"`
-	SkippedCount    int        `bun:"skipped_count,notnull,default:0"`
-	FailedCount     int        `bun:"failed_count,notnull,default:0"`
-	AbortedEarly    bool       `bun:"aborted_early,notnull,default:false"`
-	ErrorMessage    *string    `bun:"error_message"`
-	StartedAt       *time.Time `bun:"started_at"`
-	FinishedAt      *time.Time `bun:"finished_at"`
-	CreatedAt       time.Time  `bun:",notnull,default:current_timestamp"`
+	ID               uuid.UUID  `bun:",pk,type:uuid"`
+	SourceID         *uuid.UUID `bun:"source_id,type:uuid"`
+	ResumedFromRunID *uuid.UUID `bun:"resumed_from_run_id,type:uuid"`
+	Trigger          string     `bun:"trigger,notnull"`
+	TargetURL        string     `bun:"target_url,notnull"`
+	SiteHint         *string    `bun:"site_hint"`
+	CookieProfile    *string    `bun:"cookie_profile"`
+	MaxItems         int        `bun:"max_items,notnull,default:0"`
+	EnableRealCls    *bool      `bun:"enable_real_cls"`
+	Status           string     `bun:"status,notnull"`
+	RiverJobID       *int64     `bun:"river_job_id"`
+	DiscoveredCount  int        `bun:"discovered_count,notnull,default:0"`
+	ImportedCount    int        `bun:"imported_count,notnull,default:0"`
+	SkippedCount     int        `bun:"skipped_count,notnull,default:0"`
+	FailedCount      int        `bun:"failed_count,notnull,default:0"`
+	AbortedEarly     bool       `bun:"aborted_early,notnull,default:false"`
+	ResumeCursor     *string    `bun:"resume_cursor"`
+	ErrorMessage     *string    `bun:"error_message"`
+	StartedAt        *time.Time `bun:"started_at"`
+	FinishedAt       *time.Time `bun:"finished_at"`
+	CreatedAt        time.Time  `bun:",notnull,default:current_timestamp"`
 }
 
 // ImageVariant represents a generated image derivative (e.g. thumbnail or preview).

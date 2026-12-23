@@ -27,6 +27,7 @@
 		listImportCredentials,
 		listImportRuns,
 		listImportSources,
+		resumeImportRun,
 		runImportSource,
 		updateImportSource,
 		upsertImportCredential,
@@ -142,6 +143,11 @@
 	let logFilter = $state<LogFilterMode>('all');
 	let logPreEl = $state<HTMLDivElement | null>(null);
 	let logRequestSeq = 0;
+	let resumingRunId = $state<string | null>(null);
+
+	const currentLogRun = $derived(
+		logRun ? (runs.find((r) => r.id === logRun?.id) ?? logRun) : null,
+	);
 
 	type ParsedLogLine = {
 		raw: string;
@@ -648,13 +654,38 @@
 		cancellingRunId = run.id;
 		try {
 			await cancelImportRun(run.id);
-			toast.show('取り込みを中断しました');
+			toast.show('取り込みを中断しました（再開カーソルを保存中…）');
 			await loadAll(true);
+			// Refresh again shortly after gallery-dl finishes handling SIGINT and persists resume_cursor.
+			setTimeout(() => {
+				void loadAll(true);
+			}, 2500);
 		} catch (err: unknown) {
 			const msg = handleError(err, '取り込みの中断に失敗しました');
 			if (msg) toast.show(msg);
 		} finally {
 			cancellingRunId = null;
+		}
+	}
+
+	async function handleResumeRun(
+		run: ImportRunResponse,
+		followInLogDialog = false,
+	) {
+		if (resumingRunId) return;
+		resumingRunId = run.id;
+		try {
+			const resumed = await resumeImportRun(run.id, {});
+			toast.show('中断位置から取り込みを再開しました');
+			await loadAll(true);
+			if (followInLogDialog) {
+				openLogDialog(resumed);
+			}
+		} catch (err: unknown) {
+			const msg = handleError(err, '取り込みの再開に失敗しました');
+			if (msg) toast.show(msg);
+		} finally {
+			resumingRunId = null;
 		}
 	}
 
@@ -983,7 +1014,7 @@
 							{/if}
 							<ListItem
 								type="text"
-								supportingText={`${runStatusLabel(run.status)} ・ 取得 ${run.imported_count} / 重複 ${run.skipped_count} / 失敗 ${run.failed_count}${run.aborted_early ? ' ・ 重複で終了' : ''} ・ ${formatDateTime(run.created_at)}${run.error_message ? ` ・ ${run.error_message}` : ''}`}
+								supportingText={`${runStatusLabel(run.status)}${run.resumed_from_run_id ? '（続き）' : ''} ・ 取得 ${run.imported_count} / 重複 ${run.skipped_count} / 失敗 ${run.failed_count}${run.aborted_early ? ' ・ 重複で終了' : ''}${run.can_resume ? ' ・ 再開可能' : ''} ・ ${formatDateTime(run.created_at)}${run.error_message ? ` ・ ${run.error_message}` : ''}`}
 							>
 								{#snippet start()}
 									<Icon>
@@ -999,6 +1030,17 @@
 								<span class="run-url">{run.target_url}</span>
 								{#snippet end()}
 									<div class="run-actions">
+										{#if run.can_resume}
+											<IconButton
+												type="button"
+												title="中断位置から再開"
+												aria-label="中断位置から再開"
+												disabled={resumingRunId === run.id}
+												onclick={() => void handleResumeRun(run)}
+											>
+												<Icon>play_circle</Icon>
+											</IconButton>
+										{/if}
 										<IconButton
 											type="button"
 											title="gallery-dl ログを表示"
@@ -1148,6 +1190,25 @@
 	</div>
 
 	{#snippet actions()}
+		{#if currentLogRun && (logStatus === 'queued' || logStatus === 'running')}
+			<Button
+				variant="tonal"
+				type="button"
+				disabled={cancellingRunId === currentLogRun.id}
+				onclick={() => void handleCancelRun(currentLogRun)}
+			>
+				中断
+			</Button>
+		{:else if currentLogRun?.can_resume}
+			<Button
+				variant="tonal"
+				type="button"
+				loading={resumingRunId === currentLogRun.id}
+				onclick={() => void handleResumeRun(currentLogRun, true)}
+			>
+				中断位置から再開
+			</Button>
+		{/if}
 		<Button
 			variant="text"
 			type="button"

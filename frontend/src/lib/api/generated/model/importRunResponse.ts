@@ -10,6 +10,7 @@ export interface ImportRunResponse {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
   aborted_early: boolean;
+  can_resume: boolean;
   created_at: string;
   discovered_count: number;
   enable_real_cls?: boolean;
@@ -18,6 +19,7 @@ export interface ImportRunResponse {
   finished_at?: string;
   id: string;
   imported_count: number;
+  resumed_from_run_id?: string;
   river_job_id?: number;
   site_hint?: string;
   skipped_count: number;

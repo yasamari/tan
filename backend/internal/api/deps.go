@@ -88,6 +88,7 @@ type ImportService interface {
 	ListRuns(ctx context.Context, sourceID *uuid.UUID, limit int) ([]db.ImportRun, error)
 	GetRunLog(ctx context.Context, id uuid.UUID, offset *int64, limit int) (*importer.RunLogResult, error)
 	CancelRun(ctx context.Context, id uuid.UUID) (*db.ImportRun, error)
+	ResumeRun(ctx context.Context, id uuid.UUID, maxItems *int) (*db.ImportRun, error)
 }
 
 // EmbeddingStatsProvider reports embedding model consistency statistics.

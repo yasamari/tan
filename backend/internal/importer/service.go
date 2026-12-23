@@ -23,6 +23,7 @@ var (
 	ErrSourceAlreadyRunning = errors.New("import source already has an active run")
 	ErrRunNotFound          = errors.New("import run not found")
 	ErrRunNotCancellable    = errors.New("import run is not queued or running")
+	ErrRunNotResumable      = errors.New("import run cannot be resumed")
 	ErrCredentialNotFound   = errors.New("import credential not found")
 	ErrInvalidInput         = errors.New("invalid import input")
 )
@@ -58,6 +59,7 @@ type EnqueueImportRequest struct {
 	AbortAfterSkips *int
 	MaxItems        *int
 	CookieProfile   string
+	Cursor          string
 	ForceReimport   bool
 }
 
@@ -394,11 +396,17 @@ func (s *Service) RunSourceNow(ctx context.Context, id uuid.UUID, abortAfterSkip
 	runAttempt := func() error {
 		execFn := func(ctx context.Context) error {
 			site := src.Site
+			effectiveMaxItems := src.MaxItemsPerRun
+			if maxItems != nil {
+				effectiveMaxItems = *maxItems
+			}
 			created, err := s.repo.CreateRun(ctx, &db.ImportRun{
 				SourceID:      &src.ID,
 				Trigger:       db.ImportTriggerManualSource,
 				TargetURL:     src.URL,
 				SiteHint:      &site,
+				CookieProfile: src.CookieProfile,
+				MaxItems:      effectiveMaxItems,
 				EnableRealCls: src.EnableRealCls,
 				Status:        db.ImportStatusQueued,
 			})
@@ -414,6 +422,7 @@ func (s *Service) RunSourceNow(ctx context.Context, id uuid.UUID, abortAfterSkip
 				cookieProfile = *src.CookieProfile
 			}
 			jobID, err := s.enqueuer.EnqueueImportURL(ctx, EnqueueImportRequest{
+				RunID:           &created.ID,
 				SourceID:        &src.ID,
 				Trigger:         db.ImportTriggerManualSource,
 				TargetURL:       src.URL,
@@ -481,10 +490,21 @@ func (s *Service) SubmitURL(ctx context.Context, in SubmitURLInput) (*db.ImportR
 	var run *db.ImportRun
 	execFn := func(ctx context.Context) error {
 		site := parser.DetectSiteFromURL(rawURL)
+		var cookiePtr *string
+		if cookieProfile != "" {
+			cp := cookieProfile
+			cookiePtr = &cp
+		}
+		storedMaxItems := 0
+		if in.MaxItems != nil {
+			storedMaxItems = *in.MaxItems
+		}
 		created, err := s.repo.CreateRun(ctx, &db.ImportRun{
 			Trigger:       db.ImportTriggerManualURL,
 			TargetURL:     rawURL,
 			SiteHint:      &site,
+			CookieProfile: cookiePtr,
+			MaxItems:      storedMaxItems,
 			EnableRealCls: in.EnableRealCls,
 			Status:        db.ImportStatusQueued,
 		})
@@ -574,6 +594,147 @@ func (s *Service) CancelRun(ctx context.Context, id uuid.UUID) (*db.ImportRun, e
 	}
 	if run.SourceID != nil {
 		_ = s.repo.UpdateSourceLastRun(ctx, *run.SourceID, now, db.ImportStatusCancelled, nil)
+	}
+	return run, nil
+}
+
+// ResumeRun creates a new queued import run continuing from a previous run's saved gallery-dl cursor.
+func (s *Service) ResumeRun(ctx context.Context, id uuid.UUID, maxItemsOverride *int) (*db.ImportRun, error) {
+	if maxItemsOverride != nil && *maxItemsOverride < 0 {
+		return nil, &ValidationError{Field: "max_items", Message: "must be >= 0"}
+	}
+	prev, err := s.repo.GetRunByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, ErrRunNotFound
+		}
+		return nil, err
+	}
+	if prev.Status == db.ImportStatusQueued || prev.Status == db.ImportStatusRunning {
+		return nil, ErrRunNotResumable
+	}
+	if prev.ResumeCursor == nil || strings.TrimSpace(*prev.ResumeCursor) == "" {
+		return nil, ErrRunNotResumable
+	}
+	if s.enqueuer == nil {
+		return nil, errors.New("import job enqueuer is not configured")
+	}
+
+	cursor := strings.TrimSpace(*prev.ResumeCursor)
+	targetURL := prev.TargetURL
+	site := ""
+	if prev.SiteHint != nil {
+		site = strings.TrimSpace(*prev.SiteHint)
+	}
+	if site == "" {
+		site = parser.DetectSiteFromURL(targetURL)
+	}
+	enableRealCls := prev.EnableRealCls
+	var cookieProfile string
+	if prev.CookieProfile != nil {
+		cookieProfile = strings.TrimSpace(*prev.CookieProfile)
+	}
+	effectiveMaxItems := prev.MaxItems
+	trigger := prev.Trigger
+	if trigger == db.ImportTriggerPeriodic {
+		trigger = db.ImportTriggerManualSource
+	}
+
+	var sourceID *uuid.UUID
+	if prev.SourceID != nil {
+		if src, srcErr := s.repo.GetSourceByID(ctx, *prev.SourceID); srcErr == nil && src != nil {
+			sid := src.ID
+			sourceID = &sid
+			targetURL = src.URL
+			site = src.Site
+			if enableRealCls == nil {
+				enableRealCls = src.EnableRealCls
+			}
+			if cookieProfile == "" && src.CookieProfile != nil {
+				cookieProfile = strings.TrimSpace(*src.CookieProfile)
+			}
+			if effectiveMaxItems == 0 {
+				effectiveMaxItems = src.MaxItemsPerRun
+			}
+		} else {
+			// Source was deleted; fall back to a standalone manual URL resume.
+			trigger = db.ImportTriggerManualURL
+		}
+	}
+	if maxItemsOverride != nil {
+		effectiveMaxItems = *maxItemsOverride
+	}
+
+	var cookiePtr *string
+	if cookieProfile != "" {
+		cp := cookieProfile
+		cookiePtr = &cp
+	}
+	abortAfterSkips := 0
+	maxItemsArg := effectiveMaxItems
+
+	var run *db.ImportRun
+	runAttempt := func() error {
+		execFn := func(ctx context.Context) error {
+			siteCopy := site
+			prevID := prev.ID
+			created, createErr := s.repo.CreateRun(ctx, &db.ImportRun{
+				SourceID:         sourceID,
+				ResumedFromRunID: &prevID,
+				Trigger:          trigger,
+				TargetURL:        targetURL,
+				SiteHint:         &siteCopy,
+				CookieProfile:    cookiePtr,
+				MaxItems:         effectiveMaxItems,
+				EnableRealCls:    enableRealCls,
+				Status:           db.ImportStatusQueued,
+			})
+			if createErr != nil {
+				if errors.Is(createErr, db.ErrActiveImportRunExists) {
+					return ErrSourceAlreadyRunning
+				}
+				return createErr
+			}
+
+			jobID, enqErr := s.enqueuer.EnqueueImportURL(ctx, EnqueueImportRequest{
+				RunID:           &created.ID,
+				SourceID:        sourceID,
+				Trigger:         trigger,
+				TargetURL:       targetURL,
+				SiteHint:        site,
+				EnableRealCls:   enableRealCls,
+				AbortAfterSkips: &abortAfterSkips,
+				MaxItems:        &maxItemsArg,
+				CookieProfile:   cookieProfile,
+				Cursor:          cursor,
+			})
+			if enqErr != nil {
+				return enqErr
+			}
+			created.RiverJobID = &jobID
+			if updErr := s.repo.UpdateRun(ctx, created); updErr != nil {
+				return updErr
+			}
+			run = created
+			return nil
+		}
+		if s.tx != nil {
+			return s.tx.RunInTx(ctx, execFn)
+		}
+		return execFn(ctx)
+	}
+
+	if err := runAttempt(); err != nil {
+		if errors.Is(err, ErrSourceAlreadyRunning) {
+			if recovered, recErr := s.repo.RecoverStaleRuns(ctx); recErr == nil && recovered > 0 {
+				s.logger.Warn("recovered stale import runs before retrying resume", "count", recovered, "prev_run_id", id)
+				if retryErr := runAttempt(); retryErr != nil {
+					return nil, retryErr
+				}
+				return run, nil
+			}
+		}
+		return nil, err
 	}
 	return run, nil
 }

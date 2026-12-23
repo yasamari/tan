@@ -38,6 +38,7 @@ import type {
   LoginInputBody,
   LoginOutputBody,
   MeOutputBody,
+  ResumeImportRunInputBody,
   RetryFailedAdminTaskOutputBody,
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
@@ -1338,6 +1339,30 @@ export const getImportRunLog = async (id: string,
     method: 'GET'
 
 
+  }
+);}
+
+
+
+export const getResumeImportRunUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/imports/runs/${id}/resume`
+}
+
+/**
+ * Creates and queues a new gallery-dl import run continuing from the saved cursor of a previous interrupted or failed run.
+ * @summary Resume interrupted import run
+ */
+export const resumeImportRun = async (id: string,
+    resumeImportRunInputBody: NonReadonly<ResumeImportRunInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ImportRunResponse> => {
+
+  return customFetch<ImportRunResponse>(getResumeImportRunUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', resumeImportRunInputBody, options?.headers)
   }
 );}
 

@@ -75,6 +75,7 @@ export * from './loginOutputBody.ts';
 export * from './meOutputBody.ts';
 export * from './postAuthorResponse.ts';
 export * from './postPageResponse.ts';
+export * from './resumeImportRunInputBody.ts';
 export * from './retryFailedAdminTaskOutputBody.ts';
 export * from './runAdminTaskInputBody.ts';
 export * from './runAdminTaskInputBodyScope.ts';

@@ -191,3 +191,45 @@ func TestSweepStaleTempDirsRemovesOnlyGDLPrefix(t *testing.T) {
 		t.Fatalf("expected unrelated dir to remain: %v", err)
 	}
 }
+
+func TestExtractResumeCursor(t *testing.T) {
+	tests := []struct {
+		line string
+		want string
+	}{
+		{
+			line: "[twitter][info] Use '-o cursor=1234567890_abc' to continue downloading from the current position",
+			want: "1234567890_abc",
+		},
+		{
+			line: `[pixiv][info] Use "-o cursor=offset:60" to continue downloading`,
+			want: "offset:60",
+		},
+		{
+			line: "downloads/twitter/0001_image.jpg",
+			want: "",
+		},
+	}
+	for _, tc := range tests {
+		if got := extractResumeCursor(tc.line); got != tc.want {
+			t.Fatalf("extractResumeCursor(%q) = %q, want %q", tc.line, got, tc.want)
+		}
+	}
+}
+
+func TestBuildConfigSetsCursorWhenProvided(t *testing.T) {
+	r := NewRunner(config.DBConfig{}, config.ImportConfig{}, nil)
+	doc, _, err := r.BuildConfig(RunOptions{
+		TargetURL: "https://x.com/i/bookmarks",
+		SiteHint:  "twitter",
+		Cursor:    "DAAHCgABG_test_cursor",
+		Settings:  settings.DefaultImporterSettings(),
+	}, "/tmp/dl", "postgresql://u:p@localhost/tan", "")
+	if err != nil {
+		t.Fatalf("BuildConfig failed: %v", err)
+	}
+	ext := doc["extractor"].(map[string]any)
+	if ext["cursor"] != "DAAHCgABG_test_cursor" {
+		t.Fatalf("expected extractor.cursor to be set, got %v", ext["cursor"])
+	}
+}

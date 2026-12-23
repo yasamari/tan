@@ -39,23 +39,25 @@ type ImportSourceResponse struct {
 }
 
 type ImportRunResponse struct {
-	ID              string     `json:"id" format:"uuid"`
-	SourceID        *string    `json:"source_id,omitempty"`
-	Trigger         string     `json:"trigger"`
-	TargetURL       string     `json:"target_url"`
-	SiteHint        *string    `json:"site_hint,omitempty"`
-	EnableRealCls   *bool      `json:"enable_real_cls,omitempty"`
-	Status          string     `json:"status"`
-	RiverJobID      *int64     `json:"river_job_id,omitempty"`
-	DiscoveredCount int        `json:"discovered_count"`
-	ImportedCount   int        `json:"imported_count"`
-	SkippedCount    int        `json:"skipped_count"`
-	FailedCount     int        `json:"failed_count"`
-	AbortedEarly    bool       `json:"aborted_early"`
-	ErrorMessage    *string    `json:"error_message,omitempty"`
-	StartedAt       *time.Time `json:"started_at,omitempty"`
-	FinishedAt      *time.Time `json:"finished_at,omitempty"`
-	CreatedAt       time.Time  `json:"created_at"`
+	ID               string     `json:"id" format:"uuid"`
+	SourceID         *string    `json:"source_id,omitempty"`
+	ResumedFromRunID *string    `json:"resumed_from_run_id,omitempty"`
+	Trigger          string     `json:"trigger"`
+	TargetURL        string     `json:"target_url"`
+	SiteHint         *string    `json:"site_hint,omitempty"`
+	EnableRealCls    *bool      `json:"enable_real_cls,omitempty"`
+	Status           string     `json:"status"`
+	RiverJobID       *int64     `json:"river_job_id,omitempty"`
+	DiscoveredCount  int        `json:"discovered_count"`
+	ImportedCount    int        `json:"imported_count"`
+	SkippedCount     int        `json:"skipped_count"`
+	FailedCount      int        `json:"failed_count"`
+	AbortedEarly     bool       `json:"aborted_early"`
+	CanResume        bool       `json:"can_resume"`
+	ErrorMessage     *string    `json:"error_message,omitempty"`
+	StartedAt        *time.Time `json:"started_at,omitempty"`
+	FinishedAt       *time.Time `json:"finished_at,omitempty"`
+	CreatedAt        time.Time  `json:"created_at"`
 }
 
 type SubmitURLImportInput struct {
@@ -119,6 +121,13 @@ type UpdateImportSourceInput struct {
 
 type ImportRunIDInput struct {
 	ID string `path:"id" format:"uuid" doc:"Import run ID"`
+}
+
+type ResumeImportRunInput struct {
+	ID   string `path:"id" format:"uuid" doc:"Import run ID to resume from"`
+	Body struct {
+		MaxItems *int `json:"max_items,omitempty" nullable:"true" minimum:"0" doc:"Optional one-time max items override for the resumed run (0 = unlimited)"`
+	}
 }
 
 type GetImportRunLogInput struct {
@@ -320,6 +329,29 @@ func registerImportRoutes(
 			return nil, err
 		}
 		run, err := importSvc.CancelRun(ctx, id)
+		if err != nil {
+			return nil, mapImportError(logger, err)
+		}
+		return &ImportRunOutput{Body: toImportRunResponse(*run)}, nil
+	})
+
+	huma.Register(authed, huma.Operation{
+		OperationID:   "resumeImportRun",
+		Method:        http.MethodPost,
+		Path:          "/imports/runs/{id}/resume",
+		Summary:       "Resume interrupted import run",
+		Description:   "Creates and queues a new gallery-dl import run continuing from the saved cursor of a previous interrupted or failed run.",
+		Tags:          []string{"Imports"},
+		DefaultStatus: http.StatusAccepted,
+	}, func(ctx context.Context, input *ResumeImportRunInput) (*ImportRunOutput, error) {
+		if err := ensureSvc(); err != nil {
+			return nil, err
+		}
+		id, err := parseUUIDPathParam(input.ID, "path.id")
+		if err != nil {
+			return nil, err
+		}
+		run, err := importSvc.ResumeRun(ctx, id, input.Body.MaxItems)
 		if err != nil {
 			return nil, mapImportError(logger, err)
 		}
@@ -570,24 +602,35 @@ func toImportRunResponse(run db.ImportRun) ImportRunResponse {
 		s := run.SourceID.String()
 		srcID = &s
 	}
+	var resumedFromID *string
+	if run.ResumedFromRunID != nil {
+		s := run.ResumedFromRunID.String()
+		resumedFromID = &s
+	}
+	canResume := run.Status != db.ImportStatusQueued &&
+		run.Status != db.ImportStatusRunning &&
+		run.ResumeCursor != nil &&
+		*run.ResumeCursor != ""
 	return ImportRunResponse{
-		ID:              run.ID.String(),
-		SourceID:        srcID,
-		Trigger:         run.Trigger,
-		TargetURL:       run.TargetURL,
-		SiteHint:        run.SiteHint,
-		EnableRealCls:   run.EnableRealCls,
-		Status:          run.Status,
-		RiverJobID:      run.RiverJobID,
-		DiscoveredCount: run.DiscoveredCount,
-		ImportedCount:   run.ImportedCount,
-		SkippedCount:    run.SkippedCount,
-		FailedCount:     run.FailedCount,
-		AbortedEarly:    run.AbortedEarly,
-		ErrorMessage:    run.ErrorMessage,
-		StartedAt:       run.StartedAt,
-		FinishedAt:      run.FinishedAt,
-		CreatedAt:       run.CreatedAt,
+		ID:               run.ID.String(),
+		SourceID:         srcID,
+		ResumedFromRunID: resumedFromID,
+		Trigger:          run.Trigger,
+		TargetURL:        run.TargetURL,
+		SiteHint:         run.SiteHint,
+		EnableRealCls:    run.EnableRealCls,
+		Status:           run.Status,
+		RiverJobID:       run.RiverJobID,
+		DiscoveredCount:  run.DiscoveredCount,
+		ImportedCount:    run.ImportedCount,
+		SkippedCount:     run.SkippedCount,
+		FailedCount:      run.FailedCount,
+		AbortedEarly:     run.AbortedEarly,
+		CanResume:        canResume,
+		ErrorMessage:     run.ErrorMessage,
+		StartedAt:        run.StartedAt,
+		FinishedAt:       run.FinishedAt,
+		CreatedAt:        run.CreatedAt,
 	}
 }
 
@@ -632,6 +675,9 @@ func mapImportError(logger *slog.Logger, err error) error {
 	}
 	if errors.Is(err, importer.ErrRunNotCancellable) {
 		return huma.Error409Conflict("Import run is already finished")
+	}
+	if errors.Is(err, importer.ErrRunNotResumable) {
+		return huma.Error409Conflict("Import run does not have a saved resume cursor or is still active")
 	}
 	logger.Error("import operation failed", "error", err)
 	return huma.Error500InternalServerError("Import operation failed")

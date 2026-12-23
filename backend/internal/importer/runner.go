@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -117,6 +119,7 @@ type RunOptions struct {
 	SleepReqMinSec  *float64
 	SleepReqMaxSec  *float64
 	CookieProfile   string
+	Cursor          string
 	ForceReimport   bool
 	ExtraOptions    json.RawMessage
 	Credentials     []ResolvedCredential
@@ -135,6 +138,7 @@ type RunOutput struct {
 	Files        []DownloadedFile
 	SkippedCount int
 	AbortedEarly bool
+	ResumeCursor string
 	ExitCode     int
 	Stderr       string
 	cleanupDir   string
@@ -318,6 +322,10 @@ func (r *Runner) BuildConfig(opts RunOptions, downloadDir, archiveURI, cookieFil
 
 	if opts.MaxItems > 0 {
 		extractor["image-range"] = fmt.Sprintf("1-%d", opts.MaxItems)
+	}
+
+	if cursor := strings.TrimSpace(opts.Cursor); cursor != "" {
+		extractor["cursor"] = cursor
 	}
 
 	credByName := make(map[string]ResolvedCredential, len(opts.Credentials))
@@ -538,11 +546,13 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process != nil {
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+			// Send SIGINT so Python raises KeyboardInterrupt and gallery-dl runs its finally
+			// block to emit the resume cursor (`Use '-o cursor=...'`) before exiting.
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
 		}
 		return nil
 	}
-	cmd.WaitDelay = 5 * time.Second
+	cmd.WaitDelay = 10 * time.Second
 
 	stdoutPipe, err := cmd.StdoutPipe()
 	if err != nil {
@@ -551,10 +561,22 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 		_ = os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
+	var (
+		cursorMu     sync.Mutex
+		resumeCursor string
+	)
+	captureCursor := func(line string) {
+		if c := extractResumeCursor(line); c != "" {
+			cursorMu.Lock()
+			resumeCursor = c
+			cursorMu.Unlock()
+		}
+	}
 	var stderrBuf tailBuffer
 	stderrBuf.limit = maxCapturedOutput
 	stderrBuf.onWrite = signalActivity
 	stderrBuf.onLine = func(line string) {
+		captureCursor(line)
 		opts.LogWriter.WriteLine("stderr", line)
 	}
 	cmd.Stderr = &stderrBuf
@@ -582,6 +604,7 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 		if line == "" {
 			continue
 		}
+		captureCursor(line)
 		opts.LogWriter.WriteLine("stdout", line)
 		// gallery-dl prefixes skipped/archived files with "# " in pipe output mode.
 		if strings.HasPrefix(line, "# ") {
@@ -655,10 +678,14 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 	}
 
 	abortedEarly := opts.AbortAfterSkips > 0 && skippedCount >= opts.AbortAfterSkips
+	cursorMu.Lock()
+	finalCursor := resumeCursor
+	cursorMu.Unlock()
 	out := &RunOutput{
 		Files:        files,
 		SkippedCount: skippedCount,
 		AbortedEarly: abortedEarly,
+		ResumeCursor: finalCursor,
 		ExitCode:     exitCode,
 		Stderr:       RedactLogLine(strings.TrimSpace(stderrBuf.String())),
 		cleanupDir:   tmpDir,
@@ -766,3 +793,14 @@ func (b *tailBuffer) String() string {
 }
 
 var _ io.Writer = (*tailBuffer)(nil)
+
+var resumeCursorRe = regexp.MustCompile(`Use\s+['"]-o\s+cursor=([^'"]+)['"]`)
+
+// extractResumeCursor parses gallery-dl's resume hint line, e.g.:
+// `[twitter][info] Use '-o cursor=123456' to continue downloading from the current position`
+func extractResumeCursor(line string) string {
+	if m := resumeCursorRe.FindStringSubmatch(line); len(m) == 2 {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}

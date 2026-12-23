@@ -49,6 +49,7 @@ type ImportMediaArgs struct {
 	AbortAfterSkips *int       `json:"abort_after_skips,omitempty"`
 	MaxItems        *int       `json:"max_items,omitempty"`
 	CookieProfile   string     `json:"cookie_profile,omitempty"`
+	Cursor          string     `json:"cursor,omitempty"`
 	ForceReimport   bool       `json:"force_reimport,omitempty"`
 }
 
@@ -296,9 +297,14 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 	if logErr != nil {
 		w.logger.Warn("failed to open import run log file; continuing without file log", "run_id", run.ID, "error", logErr)
 	}
+	cursor := strings.TrimSpace(job.Args.Cursor)
 	if logWriter != nil {
 		defer func() { _ = logWriter.Close() }()
-		logWriter.WriteLine("system", fmt.Sprintf("starting gallery-dl (site=%s, url=%s, max_items=%d, abort_after_skips=%d)", siteHint, targetURL, maxItems, abortAfterSkips))
+		if cursor != "" {
+			logWriter.WriteLine("system", fmt.Sprintf("resuming gallery-dl from saved cursor (site=%s, url=%s, max_items=%d, abort_after_skips=%d)", siteHint, targetURL, maxItems, abortAfterSkips))
+		} else {
+			logWriter.WriteLine("system", fmt.Sprintf("starting gallery-dl (site=%s, url=%s, max_items=%d, abort_after_skips=%d)", siteHint, targetURL, maxItems, abortAfterSkips))
+		}
 	}
 
 	runOpts := importer.RunOptions{
@@ -311,6 +317,7 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 		SleepReqMinSec:  sleepReqMin,
 		SleepReqMaxSec:  sleepReqMax,
 		CookieProfile:   cookieProfile,
+		Cursor:          cursor,
 		ForceReimport:   job.Args.ForceReimport,
 		ExtraOptions:    extraOpts,
 		Credentials:     resolvedCreds,
@@ -360,9 +367,13 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 
 	skippedCount := ingestSkippedCount
 	abortedEarly := false
+	var resumeCursor *string
 	if out != nil {
 		skippedCount += out.SkippedCount
 		abortedEarly = out.AbortedEarly
+		if c := strings.TrimSpace(out.ResumeCursor); c != "" {
+			resumeCursor = &c
+		}
 	}
 
 	finishedAt := time.Now().UTC()
@@ -371,6 +382,7 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 	run.SkippedCount = skippedCount
 	run.FailedCount = failedCount
 	run.AbortedEarly = abortedEarly
+	run.ResumeCursor = resumeCursor
 	run.FinishedAt = &finishedAt
 
 	var finalErr error
@@ -400,6 +412,9 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 
 	if runErr != nil {
 		logWriter.WriteLine("system", fmt.Sprintf("gallery-dl error: %v", runErr))
+	}
+	if resumeCursor != nil {
+		logWriter.WriteLine("system", "captured resume cursor; this run can be resumed from the stopped position")
 	}
 	logWriter.WriteLine("system", fmt.Sprintf("finished (status=%s, imported=%d, skipped=%d, failed=%d, aborted_early=%v)", run.Status, importedCount, skippedCount, failedCount, abortedEarly))
 
