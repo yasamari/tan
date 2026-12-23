@@ -292,6 +292,15 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 		return fmt.Errorf("load import credentials: %w", err)
 	}
 
+	logWriter, logErr := w.runner.OpenRunLog(run.ID)
+	if logErr != nil {
+		w.logger.Warn("failed to open import run log file; continuing without file log", "run_id", run.ID, "error", logErr)
+	}
+	if logWriter != nil {
+		defer func() { _ = logWriter.Close() }()
+		logWriter.WriteLine("system", fmt.Sprintf("starting gallery-dl (site=%s, url=%s, max_items=%d, abort_after_skips=%d)", siteHint, targetURL, maxItems, abortAfterSkips))
+	}
+
 	runOpts := importer.RunOptions{
 		TargetURL:       targetURL,
 		SiteHint:        siteHint,
@@ -306,6 +315,7 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 		ExtraOptions:    extraOpts,
 		Credentials:     resolvedCreds,
 		Settings:        impCfg,
+		LogWriter:       logWriter,
 	}
 
 	importedCount := 0
@@ -327,6 +337,7 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 				if firstIngestErr == nil {
 					firstIngestErr = err
 				}
+				logWriter.WriteLine("system", fmt.Sprintf("ingest failed for %s: %v", filepath.Base(file.ImagePath), err))
 				w.logger.Warn("failed to ingest downloaded file", "run_id", run.ID, "file", filepath.Base(file.ImagePath), "error", err)
 			}
 		} else {
@@ -386,6 +397,11 @@ func (w *ImportMediaWorker) Work(ctx context.Context, job *river.Job[ImportMedia
 	default:
 		run.Status = db.ImportStatusCompleted
 	}
+
+	if runErr != nil {
+		logWriter.WriteLine("system", fmt.Sprintf("gallery-dl error: %v", runErr))
+	}
+	logWriter.WriteLine("system", fmt.Sprintf("finished (status=%s, imported=%d, skipped=%d, failed=%d, aborted_early=%v)", run.Status, importedCount, skippedCount, failedCount, abortedEarly))
 
 	// Use WithoutCancel so status persistence still commits when the job context was cancelled.
 	persistCtx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)

@@ -86,6 +86,7 @@ type ImportService interface {
 	RunSourceNow(ctx context.Context, id uuid.UUID, abortAfterSkips *int, maxItems *int) (*db.ImportRun, error)
 	SubmitURL(ctx context.Context, in importer.SubmitURLInput) (*db.ImportRun, error)
 	ListRuns(ctx context.Context, sourceID *uuid.UUID, limit int) ([]db.ImportRun, error)
+	GetRunLog(ctx context.Context, id uuid.UUID, offset *int64, limit int) (*importer.RunLogResult, error)
 	CancelRun(ctx context.Context, id uuid.UUID) (*db.ImportRun, error)
 }
 

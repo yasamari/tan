@@ -116,12 +116,18 @@ type Service struct {
 	enqueuer ImportJobEnqueuer
 	notifier events.Notifier
 	cipher   *CredentialCipher
+	logDir   string
 	logger   *slog.Logger
 }
 
 // SetTransactor attaches a Transactor so run creation and River job enqueueing commit atomically.
 func (s *Service) SetTransactor(tx db.Transactor) {
 	s.tx = tx
+}
+
+// SetLogDir configures the directory where per-run gallery-dl log files are stored.
+func (s *Service) SetLogDir(dir string) {
+	s.logDir = strings.TrimSpace(dir)
 }
 
 // NewService constructs an importer Service.
@@ -518,6 +524,26 @@ func (s *Service) SubmitURL(ctx context.Context, in SubmitURLInput) (*db.ImportR
 
 func (s *Service) ListRuns(ctx context.Context, sourceID *uuid.UUID, limit int) ([]db.ImportRun, error) {
 	return s.repo.ListRuns(ctx, sourceID, limit)
+}
+
+// GetRunLog reads a byte-range or tail chunk of the gallery-dl log for the specified import run.
+func (s *Service) GetRunLog(ctx context.Context, id uuid.UUID, offset *int64, limit int) (*RunLogResult, error) {
+	run, err := s.repo.GetRunByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, ErrRunNotFound
+		}
+		return nil, err
+	}
+	chunk, err := ReadRunLog(s.logDir, run.ID, offset, limit)
+	if err != nil {
+		return nil, err
+	}
+	return &RunLogResult{
+		RunID:  run.ID,
+		Status: run.Status,
+		Chunk:  *chunk,
+	}, nil
 }
 
 // CancelRun cancels a queued or running import run, requesting River job cancellation so any active

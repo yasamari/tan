@@ -121,6 +121,28 @@ type ImportRunIDInput struct {
 	ID string `path:"id" format:"uuid" doc:"Import run ID"`
 }
 
+type GetImportRunLogInput struct {
+	ID     string `path:"id" format:"uuid" doc:"Import run ID"`
+	Offset int64  `query:"offset" default:"-1" minimum:"-1" doc:"Byte offset to read from (-1 returns the tail of the log)"`
+	Limit  int    `query:"limit" default:"65536" minimum:"1024" maximum:"262144" doc:"Maximum bytes to return"`
+}
+
+type ImportRunLogResponse struct {
+	RunID      string `json:"run_id" format:"uuid"`
+	Status     string `json:"status"`
+	Content    string `json:"content"`
+	Offset     int64  `json:"offset"`
+	NextOffset int64  `json:"next_offset"`
+	TotalBytes int64  `json:"total_bytes"`
+	Truncated  bool   `json:"truncated"`
+	HasMore    bool   `json:"has_more"`
+	Exists     bool   `json:"exists"`
+}
+
+type ImportRunLogOutput struct {
+	Body ImportRunLogResponse
+}
+
 type ImportSourceIDInput struct {
 	ID string `path:"id" format:"uuid" doc:"Import source ID"`
 }
@@ -241,6 +263,45 @@ func registerImportRoutes(
 		out := &ListImportRunsOutput{}
 		out.Body.Items = items
 		return out, nil
+	})
+
+	huma.Register(authed, huma.Operation{
+		OperationID: "getImportRunLog",
+		Method:      http.MethodGet,
+		Path:        "/imports/runs/{id}/log",
+		Summary:     "Read gallery-dl log for an import run",
+		Description: "Returns the tail or an incremental byte range of the gallery-dl execution log for the specified import run.",
+		Tags:        []string{"Imports"},
+	}, func(ctx context.Context, input *GetImportRunLogInput) (*ImportRunLogOutput, error) {
+		if err := ensureSvc(); err != nil {
+			return nil, err
+		}
+		id, err := parseUUIDPathParam(input.ID, "path.id")
+		if err != nil {
+			return nil, err
+		}
+		var offset *int64
+		if input.Offset >= 0 {
+			o := input.Offset
+			offset = &o
+		}
+		res, err := importSvc.GetRunLog(ctx, id, offset, input.Limit)
+		if err != nil {
+			return nil, mapImportError(logger, err)
+		}
+		return &ImportRunLogOutput{
+			Body: ImportRunLogResponse{
+				RunID:      res.RunID.String(),
+				Status:     res.Status,
+				Content:    res.Chunk.Content,
+				Offset:     res.Chunk.Offset,
+				NextOffset: res.Chunk.NextOffset,
+				TotalBytes: res.Chunk.TotalBytes,
+				Truncated:  res.Chunk.Truncated,
+				HasMore:    res.Chunk.HasMore,
+				Exists:     res.Chunk.Exists,
+			},
+		}, nil
 	})
 
 	huma.Register(authed, huma.Operation{

@@ -23,6 +23,7 @@
 		createImportSource,
 		deleteImportCredential,
 		deleteImportSource,
+		getImportRunLog,
 		listImportCredentials,
 		listImportRuns,
 		listImportSources,
@@ -117,6 +118,23 @@
 	let formRealCls = $state<RealClsChoice>('default');
 	let formError = $state('');
 	let saving = $state(false);
+
+	// Run log viewer dialog state
+	const MAX_DISPLAY_LOG_CHARS = 512 * 1024;
+	let logDialogOpen = $state(false);
+	let logRun = $state<ImportRunResponse | null>(null);
+	let logStatus = $state('');
+	let logContent = $state('');
+	let logNextOffset = $state(0);
+	let logTotalBytes = $state(0);
+	let logTruncated = $state(false);
+	let logHasMore = $state(false);
+	let logExists = $state(false);
+	let logLoading = $state(false);
+	let logError = $state('');
+	let logAutoScroll = $state(true);
+	let logPreEl = $state<HTMLPreElement | null>(null);
+	let logRequestSeq = 0;
 
 	// Site credential modal state
 	let credDialogOpen = $state(false);
@@ -471,6 +489,120 @@
 			runningId = null;
 		}
 	}
+
+	function formatLogBytes(bytes: number): string {
+		if (bytes < 1024) return `${bytes} B`;
+		if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+		return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
+	}
+
+	function scrollLogToBottom() {
+		requestAnimationFrame(() => {
+			if (logPreEl) {
+				logPreEl.scrollTop = logPreEl.scrollHeight;
+			}
+		});
+	}
+
+	function handleLogScroll() {
+		if (!logPreEl) return;
+		const distFromBottom =
+			logPreEl.scrollHeight - logPreEl.scrollTop - logPreEl.clientHeight;
+		logAutoScroll = distFromBottom <= 24;
+	}
+
+	async function fetchRunLog(mode: 'tail' | 'start' | 'incremental') {
+		if (!logRun) return;
+		const runId = logRun.id;
+		const seq = ++logRequestSeq;
+		if (mode !== 'incremental') {
+			logLoading = true;
+		}
+		logError = '';
+		try {
+			const params =
+				mode === 'start'
+					? { offset: 0, limit: 262144 }
+					: mode === 'incremental'
+						? { offset: logNextOffset, limit: 65536 }
+						: { limit: 65536 };
+			const res = await getImportRunLog(runId, params);
+			if (seq !== logRequestSeq || logRun?.id !== runId) return;
+			logStatus = res.status;
+			logExists = res.exists;
+			logTotalBytes = res.total_bytes;
+			logNextOffset = res.next_offset;
+			logHasMore = res.has_more;
+			if (mode === 'incremental') {
+				if (res.content) {
+					const combined = logContent + res.content;
+					if (combined.length > MAX_DISPLAY_LOG_CHARS) {
+						logContent = combined.slice(combined.length - MAX_DISPLAY_LOG_CHARS);
+						logTruncated = true;
+					} else {
+						logContent = combined;
+					}
+					if (logAutoScroll) {
+						scrollLogToBottom();
+					}
+				}
+			} else {
+				logContent = res.content;
+				logTruncated = res.truncated;
+				if (mode === 'tail') {
+					logAutoScroll = true;
+					scrollLogToBottom();
+				}
+			}
+		} catch (err: unknown) {
+			if (seq !== logRequestSeq) return;
+			const msg = handleError(err, 'ログの取得に失敗しました');
+			if (msg) logError = msg;
+		} finally {
+			if (seq === logRequestSeq) {
+				logLoading = false;
+			}
+		}
+	}
+
+	function openLogDialog(run: ImportRunResponse) {
+		logRun = run;
+		logStatus = run.status;
+		logContent = '';
+		logNextOffset = 0;
+		logTotalBytes = 0;
+		logTruncated = false;
+		logHasMore = false;
+		logExists = false;
+		logError = '';
+		logAutoScroll = true;
+		logDialogOpen = true;
+		void fetchRunLog('tail');
+	}
+
+	async function copyLogContent() {
+		if (!logContent) return;
+		try {
+			await navigator.clipboard.writeText(logContent);
+			toast.show('ログをコピーしました');
+		} catch {
+			toast.show('クリップボードへのコピーに失敗しました');
+		}
+	}
+
+	$effect(() => {
+		if (
+			!logDialogOpen ||
+			!logRun ||
+			(logStatus !== 'queued' && logStatus !== 'running')
+		) {
+			return;
+		}
+		const timer = setInterval(() => {
+			void fetchRunLog(logExists ? 'incremental' : 'tail');
+		}, 2000);
+		return () => clearInterval(timer);
+	});
 
 	async function handleCancelRun(run: ImportRunResponse) {
 		if (cancellingRunId) return;
@@ -827,17 +959,27 @@
 								{/snippet}
 								<span class="run-url">{run.target_url}</span>
 								{#snippet end()}
-									{#if run.status === 'queued' || run.status === 'running'}
+									<div class="run-actions">
 										<IconButton
 											type="button"
-											title="取り込みを中断"
-											aria-label="取り込みを中断"
-											disabled={cancellingRunId === run.id}
-											onclick={() => void handleCancelRun(run)}
+											title="gallery-dl ログを表示"
+											aria-label="gallery-dl ログを表示"
+											onclick={() => openLogDialog(run)}
 										>
-											<Icon>stop_circle</Icon>
+											<Icon>terminal</Icon>
 										</IconButton>
-									{/if}
+										{#if run.status === 'queued' || run.status === 'running'}
+											<IconButton
+												type="button"
+												title="取り込みを中断"
+												aria-label="取り込みを中断"
+												disabled={cancellingRunId === run.id}
+												onclick={() => void handleCancelRun(run)}
+											>
+												<Icon>stop_circle</Icon>
+											</IconButton>
+										{/if}
+									</div>
 								{/snippet}
 							</ListItem>
 						{/each}
@@ -847,6 +989,113 @@
 		</section>
 	{/if}
 </div>
+
+<!-- Run Log Viewer Dialog -->
+<Dialog
+	bind:open={logDialogOpen}
+	headline="gallery-dl 実行ログ"
+	closedby="any"
+>
+	<div class="log-dialog-body">
+		{#if logRun}
+			<div class="log-meta-bar">
+				<span class="log-meta-url" title={logRun.target_url}>
+					{logRun.target_url}
+				</span>
+				<span class="log-meta-status">
+					{runStatusLabel(logStatus || logRun.status)}
+					{#if logStatus === 'running' || logStatus === 'queued'}
+						<span class="live-dot" title="自動更新中">LIVE</span>
+					{/if}
+					{#if logExists}
+						・ {formatLogBytes(logTotalBytes)}
+					{/if}
+				</span>
+			</div>
+		{/if}
+
+		<div class="log-toolbar">
+			<div class="log-toolbar-left">
+				{#if logTruncated}
+					<Button
+						variant="text"
+						size="xs"
+						type="button"
+						disabled={logLoading}
+						onclick={() => void fetchRunLog('start')}
+					>
+						先頭から読む
+					</Button>
+				{/if}
+				{#if logHasMore}
+					<Button
+						variant="text"
+						size="xs"
+						type="button"
+						disabled={logLoading}
+						onclick={() => void fetchRunLog('incremental')}
+					>
+						続きを読み込む
+					</Button>
+				{/if}
+			</div>
+			<div class="log-toolbar-right">
+				<Button
+					variant="text"
+					size="xs"
+					type="button"
+					disabled={logLoading}
+					onclick={() => void fetchRunLog('tail')}
+				>
+					最新へ
+				</Button>
+				<Button
+					variant="text"
+					size="xs"
+					type="button"
+					disabled={!logContent}
+					onclick={() => void copyLogContent()}
+				>
+					コピー
+				</Button>
+			</div>
+		</div>
+
+		{#if logError}
+			<p class="error-text" role="alert">{logError}</p>
+		{:else if logLoading && !logContent}
+			<div class="log-empty">
+				<LoadingIndicator contained aria-label="ログを読み込み中" />
+			</div>
+		{:else if !logExists}
+			<p class="muted-text log-empty">
+				{logStatus === 'queued'
+					? 'ジョブの開始待ちです。開始されると自動でログが表示されます。'
+					: 'この実行のログファイルはありません。'}
+			</p>
+		{:else if !logContent}
+			<p class="muted-text log-empty">ログ出力はまだありません。</p>
+		{:else}
+			<pre
+				bind:this={logPreEl}
+				class="log-console"
+				onscroll={handleLogScroll}
+			>{logContent}</pre>
+		{/if}
+	</div>
+
+	{#snippet actions()}
+		<Button
+			variant="text"
+			type="button"
+			onclick={() => {
+				logDialogOpen = false;
+			}}
+		>
+			閉じる
+		</Button>
+	{/snippet}
+</Dialog>
 
 <!-- Guided Site Credential Setup Dialog -->
 <Dialog
@@ -1481,6 +1730,92 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+
+	.run-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.125rem;
+	}
+
+	.log-dialog-body {
+		display: flex;
+		flex-direction: column;
+		gap: 0.625rem;
+		width: min(46rem, calc(100vw - 4rem));
+	}
+
+	.log-meta-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		font-size: 0.75rem;
+		color: var(--np-color-on-surface-variant);
+	}
+
+	.log-meta-url {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		max-width: 28rem;
+	}
+
+	.log-meta-status {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		white-space: nowrap;
+	}
+
+	.live-dot {
+		display: inline-flex;
+		align-items: center;
+		padding: 0.0625rem 0.375rem;
+		border-radius: 999px;
+		font-size: 0.6875rem;
+		font-weight: 600;
+		background: var(--np-color-primary-container);
+		color: var(--np-color-on-primary-container);
+	}
+
+	.log-toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+
+	.log-toolbar-left,
+	.log-toolbar-right {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.25rem;
+	}
+
+	.log-console {
+		margin: 0;
+		padding: 0.75rem;
+		border-radius: var(--np-shape-corner-medium);
+		background: var(--np-color-surface-container-highest);
+		color: var(--np-color-on-surface);
+		font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+		font-size: 0.75rem;
+		line-height: 1.5;
+		white-space: pre-wrap;
+		word-break: break-all;
+		max-height: min(60vh, 30rem);
+		min-height: 12rem;
+		overflow-y: auto;
+	}
+
+	.log-empty {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		min-height: 8rem;
+		text-align: center;
 	}
 
 	.editor-form {

@@ -14,11 +14,13 @@ import type {
   ClearFailedAdminTaskOutputBody,
   EmptyTrashOutputBody,
   GetImageFileParams,
+  GetImportRunLogParams,
   HealthOutputBody,
   ImageDetailResponse,
   ImageResponse,
   ImageTagsOutputBody,
   ImportCredentialResponse,
+  ImportRunLogResponse,
   ImportRunResponse,
   ImportSourceResponse,
   ListImagesOutputBody,
@@ -1300,6 +1302,40 @@ export const cancelImportRun = async (id: string, options?: Parameters<typeof cu
   {
     ...options,
     method: 'POST'
+
+
+  }
+);}
+
+
+
+export const getGetImportRunLogUrl = (id: string,
+    params?: GetImportRunLogParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/imports/runs/${id}/log?${stringifiedParams}` : `/api/v1/imports/runs/${id}/log`
+}
+
+/**
+ * Returns the tail or an incremental byte range of the gallery-dl execution log for the specified import run.
+ * @summary Read gallery-dl log for an import run
+ */
+export const getImportRunLog = async (id: string,
+    params?: GetImportRunLogParams, options?: Parameters<typeof customFetch>[1]): Promise<ImportRunLogResponse> => {
+
+  return customFetch<ImportRunLogResponse>(getGetImportRunLogUrl(id,params),
+  {
+    ...options,
+    method: 'GET'
 
 
   }

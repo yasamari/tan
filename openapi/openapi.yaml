@@ -1093,6 +1093,48 @@ components:
         - created_at
         - updated_at
       type: object
+    ImportRunLogResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ImportRunLogResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        content:
+          type: string
+        exists:
+          type: boolean
+        has_more:
+          type: boolean
+        next_offset:
+          format: int64
+          type: integer
+        offset:
+          format: int64
+          type: integer
+        run_id:
+          format: uuid
+          type: string
+        status:
+          type: string
+        total_bytes:
+          format: int64
+          type: integer
+        truncated:
+          type: boolean
+      required:
+        - run_id
+        - status
+        - content
+        - offset
+        - next_offset
+        - total_bytes
+        - truncated
+        - has_more
+        - exists
+      type: object
     ImportRunResponse:
       additionalProperties: false
       properties:
@@ -3606,6 +3648,58 @@ paths:
       security:
         - sessionCookie: []
       summary: Cancel active import run
+      tags:
+        - Imports
+  /api/v1/imports/runs/{id}/log:
+    get:
+      description: Returns the tail or an incremental byte range of the gallery-dl execution log for the specified import run.
+      operationId: getImportRunLog
+      parameters:
+        - description: Import run ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Import run ID
+            format: uuid
+            type: string
+        - description: Byte offset to read from (-1 returns the tail of the log)
+          explode: false
+          in: query
+          name: offset
+          schema:
+            default: -1
+            description: Byte offset to read from (-1 returns the tail of the log)
+            format: int64
+            minimum: -1
+            type: integer
+        - description: Maximum bytes to return
+          explode: false
+          in: query
+          name: limit
+          schema:
+            default: 65536
+            description: Maximum bytes to return
+            format: int64
+            maximum: 262144
+            minimum: 1024
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImportRunLogResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Read gallery-dl log for an import run
       tags:
         - Imports
   /api/v1/imports/url:

@@ -18,6 +18,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/yasamari/tan/backend/internal/config"
 	"github.com/yasamari/tan/backend/internal/settings"
 )
@@ -119,6 +121,7 @@ type RunOptions struct {
 	ExtraOptions    json.RawMessage
 	Credentials     []ResolvedCredential
 	Settings        settings.ImporterSettings
+	LogWriter       *RunLogWriter
 }
 
 // DownloadedFile pairs a downloaded image file with its optional sidecar metadata JSON.
@@ -150,6 +153,7 @@ type Runner struct {
 	dbCfg       config.DBConfig
 	importCfg   config.ImportConfig
 	workRoot    string
+	logDir      string
 	idleTimeout time.Duration
 	logger      *slog.Logger
 }
@@ -170,6 +174,30 @@ func NewRunner(dbCfg config.DBConfig, importCfg config.ImportConfig, logger *slo
 // download workspaces instead of the system /tmp directory.
 func (r *Runner) SetWorkRoot(dir string) {
 	r.workRoot = strings.TrimSpace(dir)
+}
+
+// SetLogDir configures the directory where per-run gallery-dl log files are written.
+func (r *Runner) SetLogDir(dir string) {
+	r.logDir = strings.TrimSpace(dir)
+}
+
+// OpenRunLog opens a per-run gallery-dl log writer when a log directory is configured.
+// Returns (nil, nil) if log storage is not configured.
+func (r *Runner) OpenRunLog(runID uuid.UUID) (*RunLogWriter, error) {
+	if r.logDir == "" || runID == uuid.Nil {
+		return nil, nil
+	}
+	return OpenRunLog(r.logDir, runID)
+}
+
+// SweepOldLogs removes expired or excess per-run gallery-dl log files.
+func (r *Runner) SweepOldLogs() {
+	if r.logDir == "" {
+		return
+	}
+	if removed := SweepOldLogs(r.logDir, defaultLogMaxAge, defaultLogMaxFiles); removed > 0 {
+		r.logger.Info("swept old gallery-dl log files", "count", removed, "dir", r.logDir)
+	}
 }
 
 // SweepStaleTempDirs removes leftover gdl-* download workspaces from prior interrupted/crashed runs.
@@ -523,9 +551,12 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 		_ = os.RemoveAll(tmpDir)
 		return nil, fmt.Errorf("stdout pipe: %w", err)
 	}
-	var stderrBuf limitedBuffer
+	var stderrBuf tailBuffer
 	stderrBuf.limit = maxCapturedOutput
 	stderrBuf.onWrite = signalActivity
+	stderrBuf.onLine = func(line string) {
+		opts.LogWriter.WriteLine("stderr", line)
+	}
 	cmd.Stderr = &stderrBuf
 
 	if err := cmd.Start(); err != nil {
@@ -551,6 +582,7 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 		if line == "" {
 			continue
 		}
+		opts.LogWriter.WriteLine("stdout", line)
 		// gallery-dl prefixes skipped/archived files with "# " in pipe output mode.
 		if strings.HasPrefix(line, "# ") {
 			skippedCount++
@@ -590,6 +622,7 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 	}
 
 	waitErr := cmd.Wait()
+	stderrBuf.FlushLine()
 	exitCode := 0
 	if waitErr != nil {
 		var exitErr *exec.ExitError
@@ -627,7 +660,7 @@ func (r *Runner) RunStreaming(ctx context.Context, opts RunOptions, onFile func(
 		SkippedCount: skippedCount,
 		AbortedEarly: abortedEarly,
 		ExitCode:     exitCode,
-		Stderr:       strings.TrimSpace(stderrBuf.String()),
+		Stderr:       RedactLogLine(strings.TrimSpace(stderrBuf.String())),
 		cleanupDir:   tmpDir,
 	}
 
@@ -679,25 +712,57 @@ func ScanDownloadedFiles(downloadDir string) ([]DownloadedFile, error) {
 	return out, nil
 }
 
-type limitedBuffer struct {
-	buf     bytes.Buffer
+// tailBuffer retains the last `limit` bytes written (ring-like tail) and forwards each
+// complete newline-delimited line to onLine for live log streaming.
+type tailBuffer struct {
+	buf     []byte
 	limit   int
+	lineBuf bytes.Buffer
 	onWrite func()
+	onLine  func(string)
 }
 
-func (b *limitedBuffer) Write(p []byte) (int, error) {
+func (b *tailBuffer) Write(p []byte) (int, error) {
 	if b.onWrite != nil && len(p) > 0 {
 		b.onWrite()
 	}
-	if remaining := b.limit - b.buf.Len(); remaining > 0 {
-		n := min(len(p), remaining)
-		b.buf.Write(p[:n])
+	if b.limit > 0 && len(p) > 0 {
+		if len(p) >= b.limit {
+			b.buf = append(b.buf[:0], p[len(p)-b.limit:]...)
+		} else {
+			if overflow := len(b.buf) + len(p) - b.limit; overflow > 0 {
+				copy(b.buf, b.buf[overflow:])
+				b.buf = b.buf[:len(b.buf)-overflow]
+			}
+			b.buf = append(b.buf, p...)
+		}
+	}
+	if b.onLine != nil && len(p) > 0 {
+		rem := p
+		for len(rem) > 0 {
+			idx := bytes.IndexByte(rem, '\n')
+			if idx < 0 {
+				b.lineBuf.Write(rem)
+				break
+			}
+			b.lineBuf.Write(rem[:idx])
+			b.onLine(b.lineBuf.String())
+			b.lineBuf.Reset()
+			rem = rem[idx+1:]
+		}
 	}
 	return len(p), nil
 }
 
-func (b *limitedBuffer) String() string {
-	return b.buf.String()
+func (b *tailBuffer) FlushLine() {
+	if b.onLine != nil && b.lineBuf.Len() > 0 {
+		b.onLine(b.lineBuf.String())
+		b.lineBuf.Reset()
+	}
 }
 
-var _ io.Writer = (*limitedBuffer)(nil)
+func (b *tailBuffer) String() string {
+	return string(b.buf)
+}
+
+var _ io.Writer = (*tailBuffer)(nil)

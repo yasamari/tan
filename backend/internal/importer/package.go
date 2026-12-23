@@ -33,6 +33,8 @@ func provideRunner(i do.Injector) (*Runner, error) {
 	if dir := strings.TrimSpace(cfg.Storage.Dir); dir != "" {
 		r.SetWorkRoot(filepath.Join(dir, ".tmp", "imports"))
 		r.SweepStaleTempDirs()
+		r.SetLogDir(filepath.Join(dir, ".logs", "imports"))
+		r.SweepOldLogs()
 	}
 	return r, nil
 }
@@ -42,6 +44,7 @@ func provideParserRegistry(_ do.Injector) (*parser.Registry, error) {
 }
 
 func provideService(i do.Injector) (*Service, error) {
+	cfg := do.MustInvoke[config.Config](i)
 	repo := do.MustInvoke[db.ImportRepository](i)
 	enqueuer := do.MustInvoke[ImportJobEnqueuer](i)
 	cipher := do.MustInvoke[*CredentialCipher](i)
@@ -53,6 +56,9 @@ func provideService(i do.Injector) (*Service, error) {
 	svc := NewService(repo, enqueuer, notifier, cipher, logger)
 	if tx, err := do.Invoke[db.Transactor](i); err == nil {
 		svc.SetTransactor(tx)
+	}
+	if dir := strings.TrimSpace(cfg.Storage.Dir); dir != "" {
+		svc.SetLogDir(filepath.Join(dir, ".logs", "imports"))
 	}
 	return svc, nil
 }
