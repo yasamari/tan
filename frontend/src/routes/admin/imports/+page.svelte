@@ -120,6 +120,11 @@
 	let saving = $state(false);
 
 	// Run log viewer dialog state
+	type LogFilterMode = 'all' | 'issues';
+	const logFilterOptions = [
+		{ value: 'all', label: 'すべて' },
+		{ value: 'issues', label: '警告・エラー' },
+	];
 	const MAX_DISPLAY_LOG_CHARS = 512 * 1024;
 	let logDialogOpen = $state(false);
 	let logRun = $state<ImportRunResponse | null>(null);
@@ -133,8 +138,42 @@
 	let logLoading = $state(false);
 	let logError = $state('');
 	let logAutoScroll = $state(true);
-	let logPreEl = $state<HTMLPreElement | null>(null);
+	let logWrap = $state(false);
+	let logFilter = $state<LogFilterMode>('all');
+	let logPreEl = $state<HTMLDivElement | null>(null);
 	let logRequestSeq = 0;
+
+	type ParsedLogLine = {
+		raw: string;
+		kind: 'stderr' | 'system' | 'skip' | 'stdout';
+	};
+
+	const parsedLogLines = $derived.by<ParsedLogLine[]>(() => {
+		if (!logContent) return [];
+		const rawLines = logContent.split('\n');
+		if (rawLines.length > 0 && rawLines[rawLines.length - 1] === '') {
+			rawLines.pop();
+		}
+		return rawLines.map((line) => {
+			if (line.includes(' [stderr] ')) {
+				return { raw: line, kind: 'stderr' };
+			}
+			if (line.includes(' [system] ')) {
+				return { raw: line, kind: 'system' };
+			}
+			if (line.includes(' [stdout] # ')) {
+				return { raw: line, kind: 'skip' };
+			}
+			return { raw: line, kind: 'stdout' };
+		});
+	});
+
+	const visibleLogLines = $derived.by<ParsedLogLine[]>(() => {
+		if (logFilter === 'all') return parsedLogLines;
+		return parsedLogLines.filter(
+			(l) => l.kind === 'stderr' || l.kind === 'system',
+		);
+	});
 
 	// Site credential modal state
 	let credDialogOpen = $state(false);
@@ -995,6 +1034,7 @@
 	bind:open={logDialogOpen}
 	headline="gallery-dl 実行ログ"
 	closedby="any"
+	class="log-viewer-dialog"
 >
 	<div class="log-dialog-body">
 		{#if logRun}
@@ -1016,6 +1056,11 @@
 
 		<div class="log-toolbar">
 			<div class="log-toolbar-left">
+				<SegmentedButton
+					name="import-log-filter"
+					options={logFilterOptions}
+					bind:group={logFilter}
+				/>
 				{#if logTruncated}
 					<Button
 						variant="text"
@@ -1040,6 +1085,16 @@
 				{/if}
 			</div>
 			<div class="log-toolbar-right">
+				<Button
+					variant={logWrap ? 'tonal' : 'text'}
+					size="xs"
+					type="button"
+					onclick={() => {
+						logWrap = !logWrap;
+					}}
+				>
+					折り返し
+				</Button>
 				<Button
 					variant="text"
 					size="xs"
@@ -1073,14 +1128,22 @@
 					? 'ジョブの開始待ちです。開始されると自動でログが表示されます。'
 					: 'この実行のログファイルはありません。'}
 			</p>
-		{:else if !logContent}
-			<p class="muted-text log-empty">ログ出力はまだありません。</p>
+		{:else if visibleLogLines.length === 0}
+			<p class="muted-text log-empty">
+				{logFilter === 'issues' && parsedLogLines.length > 0
+					? '警告・エラー行はありません。'
+					: 'ログ出力はまだありません。'}
+			</p>
 		{:else}
-			<pre
+			<div
 				bind:this={logPreEl}
-				class="log-console"
+				class={['log-console', logWrap && 'is-wrapped']}
 				onscroll={handleLogScroll}
-			>{logContent}</pre>
+			>
+				{#each visibleLogLines as line, i (i)}
+					<div class={['log-line', `is-${line.kind}`]}>{line.raw}</div>
+				{/each}
+			</div>
 		{/if}
 	</div>
 
@@ -1738,11 +1801,18 @@
 		gap: 0.125rem;
 	}
 
+	:global(.log-viewer-dialog) {
+		--np-dialog-container-width: min(72rem, 96vw);
+		--np-dialog-max-height: 92dvh;
+		--np-dialog-inset: 1rem;
+	}
+
 	.log-dialog-body {
 		display: flex;
 		flex-direction: column;
 		gap: 0.625rem;
-		width: min(46rem, calc(100vw - 4rem));
+		width: 100%;
+		min-width: 0;
 	}
 
 	.log-meta-bar {
@@ -1751,7 +1821,7 @@
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
-		font-size: 0.75rem;
+		font-size: 0.8125rem;
 		color: var(--np-color-on-surface-variant);
 	}
 
@@ -1759,7 +1829,7 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-		max-width: 28rem;
+		max-width: min(44rem, 100%);
 	}
 
 	.log-meta-status {
@@ -1782,6 +1852,7 @@
 
 	.log-toolbar {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.5rem;
@@ -1790,31 +1861,52 @@
 	.log-toolbar-left,
 	.log-toolbar-right {
 		display: inline-flex;
+		flex-wrap: wrap;
 		align-items: center;
-		gap: 0.25rem;
+		gap: 0.375rem;
 	}
 
 	.log-console {
 		margin: 0;
-		padding: 0.75rem;
+		padding: 0.75rem 0.875rem;
 		border-radius: var(--np-shape-corner-medium);
 		background: var(--np-color-surface-container-highest);
 		color: var(--np-color-on-surface);
 		font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-		font-size: 0.75rem;
-		line-height: 1.5;
+		font-size: 0.8125rem;
+		line-height: 1.55;
+		white-space: pre;
+		height: min(64dvh, 42rem);
+		overflow: auto;
+	}
+
+	.log-console.is-wrapped {
 		white-space: pre-wrap;
-		word-break: break-all;
-		max-height: min(60vh, 30rem);
-		min-height: 12rem;
-		overflow-y: auto;
+		overflow-wrap: anywhere;
+	}
+
+	.log-line {
+		min-height: 1.25em;
+	}
+
+	.log-line.is-stderr {
+		color: var(--np-color-error);
+	}
+
+	.log-line.is-system {
+		color: var(--np-color-primary);
+		font-weight: 500;
+	}
+
+	.log-line.is-skip {
+		color: var(--np-color-on-surface-variant);
 	}
 
 	.log-empty {
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		min-height: 8rem;
+		min-height: 14rem;
 		text-align: center;
 	}
 
