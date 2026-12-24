@@ -78,6 +78,7 @@
 		seed: string;
 		tagged: ListImagesTagged;
 		groupBy: ListImagesGroupBy;
+		postId: string;
 	} {
 		const seen = new Set<string>();
 		const tokens: SearchTagToken[] = [];
@@ -114,8 +115,9 @@
 			rawTagged && VALID_TAGGED.has(rawTagged) ? rawTagged : 'all';
 		const rawGroupBy = searchParams.get('group_by');
 		const groupBy: ListImagesGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
+		const postId = (searchParams.get('post_id') ?? '').trim();
 
-		return { tokens, query, sort, seed, tagged, groupBy };
+		return { tokens, query, sort, seed, tagged, groupBy, postId };
 	}
 
 	const initialSearch = untrack(() => page.url.search);
@@ -128,6 +130,7 @@
 	let seed = $state(initialUrlState.seed);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
 	let groupBy = $state<ListImagesGroupBy>(initialUrlState.groupBy);
+	let postId = $state(initialUrlState.postId);
 	let density = $state<MasonryDensity>(
 		initialCachedView ? initialCachedView.density : 'comfortable',
 	);
@@ -170,11 +173,15 @@
 			seed: sort === 'shuffle' ? seed : undefined,
 			tagged,
 			groupBy,
+			postId: postId || undefined,
 		}),
 	);
 
 	let hasActiveFilters = $derived(
-		tokens.length > 0 || query.length > 0 || tagged !== 'all',
+		tokens.length > 0 ||
+			query.length > 0 ||
+			tagged !== 'all' ||
+			postId.length > 0,
 	);
 
 	if (initialCachedView) {
@@ -248,6 +255,7 @@
 		seed = parsed.seed;
 		tagged = parsed.tagged;
 		groupBy = parsed.groupBy;
+		postId = parsed.postId;
 
 		const cached = libraryEvents.getLibraryView(search);
 		if (cached) {
@@ -265,6 +273,9 @@
 			return;
 		}
 
+		if (typeof window !== 'undefined') {
+			window.scrollTo({ top: 0, behavior: 'auto' });
+		}
 		void loadInitial(false);
 	});
 
@@ -341,6 +352,7 @@
 			q: query || undefined,
 			tagged,
 			group_by: groupBy,
+			post_id: postId || undefined,
 			sort,
 			seed: sort === 'shuffle' && seed ? seed : undefined,
 			cursor,
@@ -463,6 +475,7 @@
 		tokens = [];
 		query = '';
 		tagged = 'all';
+		postId = '';
 		syncUrlAndReload(true);
 	}
 </script>
@@ -484,6 +497,24 @@
 	<div class="library-body">
 		<div class="library-toolbar">
 			<div class="toolbar-summary">
+				{#if postId}
+					<InputChip
+						selected
+						label={items.length > 0
+							? `投稿内の画像 (${items.length} 枚)`
+							: '投稿内の画像'}
+						removeAriaLabel="投稿の絞り込みを解除"
+						onremove={() => {
+							postId = '';
+							syncUrlAndReload(true);
+						}}
+					>
+						{#snippet icon()}
+							<Icon>layers</Icon>
+						{/snippet}
+					</InputChip>
+				{/if}
+
 				{#if query}
 					<InputChip
 						selected
@@ -559,69 +590,71 @@
 					</Button>
 				{/if}
 
-				<Button
-					variant={groupBy === 'post' ? 'filled' : 'tonal'}
-					size="xs"
-					type="button"
-					title="同一投稿の複数画像をまとめて表示"
-					onclick={toggleGroupByPost}
-				>
-					{#snippet start()}
-						<Icon>layers</Icon>
-					{/snippet}
-					投稿まとめ
-				</Button>
-
-				<div class="sort-menu-wrap">
+				{#if !postId}
 					<Button
-						bind:element={sortMenuAnchor}
-						variant="tonal"
+						variant={groupBy === 'post' ? 'filled' : 'tonal'}
 						size="xs"
 						type="button"
-						onclick={() => {
-							sortMenuOpen = !sortMenuOpen;
-						}}
+						title="同一投稿の複数画像をまとめて表示"
+						onclick={toggleGroupByPost}
 					>
 						{#snippet start()}
-							<Icon>{sort === 'shuffle' ? 'shuffle' : 'sort'}</Icon>
+							<Icon>layers</Icon>
 						{/snippet}
-						{SORT_LABELS[sort]}
+						投稿まとめ
 					</Button>
-					<Menu
-						anchor={sortMenuAnchor}
-						bind:open={sortMenuOpen}
-						aria-label="並び替え"
-					>
-						{#each Object.entries(SORT_LABELS) as [value, label] (value)}
-							<MenuItem
-								role="menuitemradio"
-								selected={sort === value}
-								aria-checked={sort === value}
-								onclick={() => handleSortSelect(value as ListImagesSort)}
-							>
-								{#snippet start()}
-									{#if sort === value}
-										<Icon>check</Icon>
-									{/if}
-								{/snippet}
-								{label}
-							</MenuItem>
-						{/each}
-					</Menu>
-				</div>
 
-				<IconButton
-					variant={sort === 'shuffle' ? 'filled' : 'tonal'}
-					size="xs"
-					type="button"
-					title={sort === 'shuffle' ? '別の順番にシャッフル' : 'シャッフル'}
-					aria-label={sort === 'shuffle'
-						? '別の順番にシャッフル'
-						: 'シャッフル'}
-					onclick={handleShuffle}
-				>
-					<Icon>shuffle</Icon>
-				</IconButton>
+					<div class="sort-menu-wrap">
+						<Button
+							bind:element={sortMenuAnchor}
+							variant="tonal"
+							size="xs"
+							type="button"
+							onclick={() => {
+								sortMenuOpen = !sortMenuOpen;
+							}}
+						>
+							{#snippet start()}
+								<Icon>{sort === 'shuffle' ? 'shuffle' : 'sort'}</Icon>
+							{/snippet}
+							{SORT_LABELS[sort]}
+						</Button>
+						<Menu
+							anchor={sortMenuAnchor}
+							bind:open={sortMenuOpen}
+							aria-label="並び替え"
+						>
+							{#each Object.entries(SORT_LABELS) as [value, label] (value)}
+								<MenuItem
+									role="menuitemradio"
+									selected={sort === value}
+									aria-checked={sort === value}
+									onclick={() => handleSortSelect(value as ListImagesSort)}
+								>
+									{#snippet start()}
+										{#if sort === value}
+											<Icon>check</Icon>
+										{/if}
+									{/snippet}
+									{label}
+								</MenuItem>
+							{/each}
+						</Menu>
+					</div>
+
+					<IconButton
+						variant={sort === 'shuffle' ? 'filled' : 'tonal'}
+						size="xs"
+						type="button"
+						title={sort === 'shuffle' ? '別の順番にシャッフル' : 'シャッフル'}
+						aria-label={sort === 'shuffle'
+							? '別の順番にシャッフル'
+							: 'シャッフル'}
+						onclick={handleShuffle}
+					>
+						<Icon>shuffle</Icon>
+					</IconButton>
+				{/if}
 
 				<ButtonGroup
 					variant="connected"
@@ -725,6 +758,16 @@
 					lastGridWidth = width;
 					lastGridMargin = margin;
 				}}
+				showPageIndex={Boolean(postId)}
+				getCardHref={groupBy === 'post' && !postId
+					? (item) =>
+							item.post_image_count > 1 && item.post_id
+								? buildLibrarySearchUrl({
+										postId: item.post_id,
+										groupBy: 'post',
+									})
+								: undefined
+					: undefined}
 			/>
 
 			{#if loadingMore}

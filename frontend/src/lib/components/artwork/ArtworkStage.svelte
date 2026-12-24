@@ -24,7 +24,6 @@
 		prevHref,
 		nextHref,
 		sheetMode = false,
-		multiPage = false,
 		immersive = false,
 		showNavButtons = true,
 		disableShortcuts = false,
@@ -41,7 +40,6 @@
 		prevHref?: string;
 		nextHref?: string;
 		sheetMode?: boolean;
-		multiPage?: boolean;
 		immersive?: boolean;
 		showNavButtons?: boolean;
 		disableShortcuts?: boolean;
@@ -627,7 +625,6 @@
 		class={[
 			'stage-viewport',
 			sheetMode && 'stage-viewport-sheet-mode',
-			multiPage && !zoomActual && 'stage-viewport-multipage',
 			Boolean(onSwipeUp) && !zoomActual && 'stage-viewport-sheet',
 			swipeDragging && activeSwipeSurface === 'stage' && 'swipe-dragging',
 			zoomActual && 'stage-viewport-zoom',
@@ -679,15 +676,10 @@
 					<div
 						class="stage-media-frame"
 						style:width={activeDims
-							? multiPage
-								? `min(100%, calc(var(--stage-max-h) * ${activeDims.width} / ${activeDims.height}), ${activeDims.width}px)`
-								: `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}), ${activeDims.width}px)`
+							? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}), ${activeDims.width}px)`
 							: undefined}
-						style:height={activeDims && !multiPage
+						style:height={activeDims
 							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}), ${activeDims.height}px)`
-							: undefined}
-						style:aspect-ratio={activeDims && multiPage
-							? `${activeDims.width} / ${activeDims.height}`
 							: undefined}
 					>
 						{#if placeholderUrl && activeDims}
@@ -976,7 +968,6 @@
 
 	.stage-viewport {
 		--_swipe-gap: 1rem;
-		--stage-max-h: calc(100dvh - 4rem);
 		position: relative;
 		display: flex;
 		align-items: center;
@@ -994,13 +985,7 @@
 	}
 
 	.stage-viewport-sheet-mode {
-		--stage-max-h: 100dvh;
 		height: 100dvh;
-	}
-
-	.stage-viewport-multipage {
-		height: auto;
-		align-items: flex-start;
 	}
 
 	.stage-viewport-sheet {
@@ -1043,15 +1028,6 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-	}
-
-	.stage-viewport-multipage .swipe-track,
-	.stage-viewport-multipage .swipe-slide-current {
-		height: auto;
-	}
-
-	.stage-viewport-multipage .swipe-slide-current {
-		container-type: normal;
 	}
 
 	.swipe-slide-prev {

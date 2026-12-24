@@ -27,7 +27,6 @@
 	import ArtworkMetaPanel from '#lib/components/artwork/ArtworkMetaPanel.svelte';
 	import ArtworkStage from '#lib/components/artwork/ArtworkStage.svelte';
 	import ArtworkTagPanel from '#lib/components/artwork/ArtworkTagPanel.svelte';
-	import PostPagesStream from '#lib/components/artwork/PostPagesStream.svelte';
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import {
@@ -317,6 +316,17 @@
 			detail?.posts?.[0]?.pages ??
 			[],
 	);
+	let currentPostPageIdx = $derived(
+		postPages.findIndex((p) => p.id === detail?.id),
+	);
+	let prevPostPage = $derived(
+		currentPostPageIdx > 0 ? postPages[currentPostPageIdx - 1] : undefined,
+	);
+	let nextPostPage = $derived(
+		currentPostPageIdx >= 0 && currentPostPageIdx < postPages.length - 1
+			? postPages[currentPostPageIdx + 1]
+			: undefined,
+	);
 
 	function navigateNeighbor(href: string) {
 		navigatingNeighbor = true;
@@ -511,11 +521,10 @@
 						prevHref={navBounds.prevHref}
 						nextHref={navBounds.nextHref}
 						sheetMode={useBottomSheet}
-						multiPage={postPages.length > 1}
 						immersive={useBottomSheet && immersiveMode}
 						showNavButtons={!isTouchDevice}
 						disableShortcuts={detailsSheetRaised}
-						onSwipeUp={useBottomSheet && postPages.length <= 1
+						onSwipeUp={useBottomSheet
 							? () => {
 									immersiveMode = false;
 									detailsSheetSnap = 'half';
@@ -528,15 +537,58 @@
 						bind:lightboxOpen
 					/>
 
-					{#if postPages.length > 1}
-						<PostPagesStream
-							pages={postPages}
-							currentImageId={detail.id}
-							{showOriginal}
-							{zoomActual}
-							sheetMode={useBottomSheet}
-							onOpenPage={(id) => navigateNeighbor(`/images/${id}`)}
-						/>
+					{#if postPages.length > 1 && !(useBottomSheet && immersiveMode)}
+						<nav class="post-pager" aria-label="投稿内ページ切り替え">
+							<IconButton
+								type="button"
+								size="xs"
+								variant="tonal"
+								disabled={!prevPostPage}
+								aria-label="前のページ"
+								onclick={() =>
+									prevPostPage &&
+									navigateNeighbor(`/images/${prevPostPage.id}`)}
+							>
+								<Icon>chevron_left</Icon>
+							</IconButton>
+
+							<div class="post-pager-pills">
+								{#each postPages as p, idx (p.id)}
+									<button
+										type="button"
+										class={[
+											'post-page-pill',
+											p.id === detail.id && 'is-current',
+										]}
+										aria-current={p.id === detail.id ? 'page' : undefined}
+										onclick={() => {
+											if (p.id !== detail?.id) {
+												navigateNeighbor(`/images/${p.id}`);
+											}
+										}}
+									>
+										{idx + 1}
+									</button>
+								{/each}
+							</div>
+
+							<span class="post-pager-count">
+								{currentPostPageIdx + 1} / {postPages.length}
+							</span>
+
+							<IconButton
+								type="button"
+								size="xs"
+								variant="tonal"
+								disabled={!nextPostPage}
+								aria-label="次のページ"
+								onclick={() =>
+									nextPostPage &&
+									navigateNeighbor(`/images/${nextPostPage.id}`)}
+							>
+								<Icon>chevron_right</Icon>
+							</IconButton>
+						</nav>
 					{/if}
 				</div>
 
@@ -744,6 +796,51 @@
 		min-width: 0;
 		display: flex;
 		flex-direction: column;
+	}
+
+	.post-pager {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.5rem;
+		padding: 0.5rem 1rem;
+		background-color: var(--np-color-surface-container-low);
+		border-bottom: 1px solid var(--np-color-outline-variant);
+	}
+
+	.post-pager-pills {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		overflow-x: auto;
+		max-width: 100%;
+		padding-block: 0.125rem;
+	}
+
+	.post-page-pill {
+		appearance: none;
+		border: 0;
+		background: var(--np-color-surface-container-highest);
+		color: var(--np-color-on-surface-variant);
+		min-width: 1.75rem;
+		height: 1.75rem;
+		padding-inline: 0.45rem;
+		border-radius: var(--np-shape-corner-full);
+		font-size: 0.75rem;
+		font-weight: 500;
+		cursor: pointer;
+	}
+
+	.post-page-pill.is-current {
+		background: var(--np-color-primary);
+		color: var(--np-color-on-primary);
+	}
+
+	.post-pager-count {
+		font-size: 0.75rem;
+		color: var(--np-color-on-surface-variant);
+		font-variant-numeric: tabular-nums;
+		white-space: nowrap;
 	}
 
 	.artwork-aside {
