@@ -5,9 +5,11 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"strings"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
+	"github.com/google/uuid"
 
 	"github.com/yasamari/tan/backend/internal/media"
 )
@@ -18,6 +20,7 @@ type ListImagesInput struct {
 	Query       string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
 	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
 	GroupBy     string   `query:"group_by" enum:"none,post" default:"none" doc:"Stack multi-image posts into a single cover item when set to post"`
+	PostID      string   `query:"post_id" format:"uuid" doc:"Filter images belonging to a specific post (ordered by page index)"`
 	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
 	Seed        string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
 	Cursor      string   `query:"cursor" doc:"Opaque pagination cursor"`
@@ -96,12 +99,26 @@ func registerImageRoutes(
 		Description: "Lists library images with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ListImagesInput) (*ListImagesOutput, error) {
+		var postID *uuid.UUID
+		if trimmed := strings.TrimSpace(input.PostID); trimmed != "" {
+			parsed, err := uuid.Parse(trimmed)
+			if err != nil {
+				return nil, huma.Error422UnprocessableEntity("invalid post_id", &huma.ErrorDetail{
+					Location: "query.post_id",
+					Message:  "must be a valid UUID",
+					Value:    input.PostID,
+				})
+			}
+			postID = &parsed
+		}
+
 		page, nextCursor, err := librarySvc.ListImages(ctx, media.ListImagesParams{
 			Tags:        input.Tags,
 			ExcludeTags: input.ExcludeTags,
 			Query:       input.Query,
 			Tagged:      input.Tagged,
 			GroupBy:     input.GroupBy,
+			PostID:      postID,
 			Sort:        input.Sort,
 			Seed:        input.Seed,
 			Cursor:      input.Cursor,
