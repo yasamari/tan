@@ -14,12 +14,14 @@
 		detailHasEmbedding,
 		eager = false,
 		compact = false,
+		returnUrl,
 		onLoaded,
 	}: {
 		imageId: string;
 		detailHasEmbedding: boolean;
 		eager?: boolean;
 		compact?: boolean;
+		returnUrl?: string;
 		onLoaded?: (imageId: string) => void;
 	} = $props();
 
@@ -80,7 +82,7 @@
 
 	let similarNavContext = $derived<LibraryNavContext>({
 		imageIds: items.map((item) => item.id),
-		returnUrl: `/images/${imageId}`,
+		returnUrl: returnUrl ?? `/images/${imageId}`,
 		fromSimilar: true,
 	});
 

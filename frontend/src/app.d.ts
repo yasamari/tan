@@ -4,6 +4,7 @@ declare global {
 	namespace App {
 		interface PageState {
 			navContext?: LibraryNavContext;
+			fromArtwork?: boolean;
 		}
 	}
 }

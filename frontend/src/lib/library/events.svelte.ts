@@ -36,8 +36,6 @@ export interface SimilarArtworksCacheEntry {
 
 export interface ArtworkScrollSnapshot {
 	scrollY: number;
-	sheetSnap: 'peek' | 'half' | 'full';
-	sheetScrollTop: number;
 }
 
 function setBoundedMapEntry<K, V>(

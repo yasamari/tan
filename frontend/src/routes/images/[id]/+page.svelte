@@ -6,6 +6,7 @@
 		Divider,
 		IconButton,
 		LoadingIndicator,
+		Toolbar,
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { tick, untrack } from 'svelte';
@@ -21,9 +22,6 @@
 		imageFileUrl,
 	} from '#lib/api/media-url.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
-	import ArtworkBottomSheet, {
-		type BottomSheetSnap,
-	} from '#lib/components/artwork/ArtworkBottomSheet.svelte';
 	import ArtworkMetaPanel from '#lib/components/artwork/ArtworkMetaPanel.svelte';
 	import ArtworkStage from '#lib/components/artwork/ArtworkStage.svelte';
 	import ArtworkTagPanel from '#lib/components/artwork/ArtworkTagPanel.svelte';
@@ -69,10 +67,6 @@
 			? window.matchMedia(TOUCH_MEDIA_QUERY).matches
 			: false,
 	);
-	let detailsSheetSnap = $state<BottomSheetSnap>('peek');
-	let detailsSheetRaised = $derived(
-		useBottomSheet && detailsSheetSnap !== 'peek',
-	);
 	let immersiveMode = $state(false);
 	let overlayHeader = $derived(useBottomSheet && Boolean(detail));
 
@@ -82,7 +76,6 @@
 
 	let pageTitle = $derived(detail ? detail.original_filename : '作品詳細');
 
-	let sheetBodyElement = $state<HTMLDivElement | undefined>(undefined);
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
 	let pendingScrollRestore = $state<
@@ -93,8 +86,6 @@
 		if (navigation.willUnload || navigatingNeighbor || !imageId) return;
 		libraryEvents.saveArtworkScroll(imageId, {
 			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
-			sheetSnap: detailsSheetSnap,
-			sheetScrollTop: sheetBodyElement?.scrollTop ?? 0,
 		});
 	});
 
@@ -146,7 +137,6 @@
 			if (event.matches) {
 				lightboxOpen = false;
 			} else {
-				detailsSheetSnap = 'peek';
 				immersiveMode = false;
 			}
 		};
@@ -189,9 +179,6 @@
 		untrack(() => {
 			zoomActual = false;
 			similarLoadedId = '';
-			if (pendingScrollRestore?.imageId !== id) {
-				detailsSheetSnap = 'peek';
-			}
 			const seq = ++loadSeq;
 			void loadDetail(id, seq);
 		});
@@ -204,51 +191,15 @@
 			pendingScrollRestore = null;
 			return;
 		}
-		if (similarLoadedId !== target.imageId) return;
-
 		if (useBottomSheet) {
-			detailsSheetSnap = target.sheetSnap;
-			if (
-				typeof window === 'undefined' ||
-				target.sheetSnap === 'peek' ||
-				target.sheetScrollTop <= 0
-			) {
-				pendingScrollRestore = null;
-				return;
-			}
-			let cancelled = false;
-			let attempts = 0;
-
-			const tryRestoreSheet = () => {
-				if (cancelled) return;
-				const body = sheetBodyElement;
-				if (body && !body.classList.contains('sheet-body-peek')) {
-					const maxScroll = Math.max(0, body.scrollHeight - body.clientHeight);
-					if (maxScroll >= target.sheetScrollTop || attempts >= 24) {
-						body.scrollTop = Math.min(target.sheetScrollTop, maxScroll);
-						pendingScrollRestore = null;
-						return;
-					}
-				}
-				attempts += 1;
-				requestAnimationFrame(tryRestoreSheet);
-			};
-
-			requestAnimationFrame(tryRestoreSheet);
-			return () => {
-				cancelled = true;
-			};
+			pendingScrollRestore = null;
+			return;
 		}
+		if (similarLoadedId !== target.imageId) return;
 
 		return scheduleWindowScrollRestore(target.scrollY, () => {
 			pendingScrollRestore = null;
 		});
-	});
-
-	$effect(() => {
-		if (lightboxOpen) {
-			detailsSheetSnap = 'peek';
-		}
 	});
 
 	async function loadDetail(id: string, seq: number) {
@@ -288,20 +239,17 @@
 					notFound = true;
 					detail = null;
 					lightboxOpen = false;
-					detailsSheetSnap = 'peek';
 					immersiveMode = false;
 					return;
 				}
 				errorMessage = err.detail;
 				detail = null;
 				lightboxOpen = false;
-				detailsSheetSnap = 'peek';
 				immersiveMode = false;
 			} else {
 				errorMessage = '作品情報の読み込みに失敗しました';
 				detail = null;
 				lightboxOpen = false;
-				detailsSheetSnap = 'peek';
 				immersiveMode = false;
 			}
 		} finally {
@@ -350,11 +298,15 @@
 
 	function toggleImmersiveMode() {
 		if (!useBottomSheet) return;
-		if (detailsSheetSnap !== 'peek') {
-			detailsSheetSnap = 'peek';
-			return;
-		}
 		immersiveMode = !immersiveMode;
+	}
+
+	function handleSubPageClick(event: MouseEvent, href: string) {
+		if (!isPlainLeftClick(event)) return;
+		event.preventDefault();
+		void goto(href, {
+			state: { fromArtwork: true },
+		});
 	}
 
 	function handleTagsUpdated(nextTags: ImageTagResponse[]) {
@@ -523,13 +475,6 @@
 						sheetMode={useBottomSheet}
 						immersive={useBottomSheet && immersiveMode}
 						showNavButtons={!isTouchDevice}
-						disableShortcuts={detailsSheetRaised}
-						onSwipeUp={useBottomSheet
-							? () => {
-									immersiveMode = false;
-									detailsSheetSnap = 'half';
-								}
-							: undefined}
 						onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
 						onNavigate={navigateNeighbor}
 						bind:showOriginal
@@ -653,34 +598,59 @@
 </Dialog>
 
 {#if useBottomSheet && detail}
-	<ArtworkBottomSheet
-		bind:snap={detailsSheetSnap}
-		bind:bodyElement={sheetBodyElement}
-		hidden={immersiveMode}
+	{@const currentId = detail.id}
+	<div
+		class={[
+			'artwork-mobile-toolbar-wrap',
+			immersiveMode && 'artwork-mobile-toolbar-hidden',
+		]}
+		inert={immersiveMode}
+		aria-hidden={immersiveMode ? 'true' : undefined}
 	>
-		<div class="artwork-sheet-content">
-			<ArtworkTagPanel
-				imageId={detail.id}
-				tags={detail.tags}
-				hasEmbedding={detail.has_embedding}
-				onTagsUpdated={handleTagsUpdated}
-			/>
-			<Divider />
-			<ArtworkMetaPanel {detail} />
-			<Divider />
-			<div class="sheet-similar-section">
-				<SimilarArtworksSection
-					imageId={detail.id}
-					detailHasEmbedding={detail.has_embedding}
-					eager={pendingScrollRestore?.imageId === detail.id}
-					compact
-					onLoaded={(loadedId) => {
-						similarLoadedId = loadedId;
-					}}
-				/>
-			</div>
-		</div>
-	</ArtworkBottomSheet>
+		<Toolbar
+			variant="floating"
+			placement="bottom"
+			class="artwork-mobile-toolbar"
+			aria-label="作品メニュー"
+		>
+			<Button
+				variant="text"
+				size="s"
+				href={`/images/${currentId}/details`}
+				onclick={(event) =>
+					handleSubPageClick(event, `/images/${currentId}/details`)}
+			>
+				{#snippet start()}
+					<Icon>info</Icon>
+				{/snippet}
+				詳細
+			</Button>
+			<Button
+				variant="text"
+				size="s"
+				href={`/images/${currentId}/tags`}
+				onclick={(event) =>
+					handleSubPageClick(event, `/images/${currentId}/tags`)}
+			>
+				{#snippet start()}
+					<Icon>sell</Icon>
+				{/snippet}
+				タグ
+			</Button>
+			<Button
+				variant="text"
+				size="s"
+				href={`/images/${currentId}/similar`}
+				onclick={(event) =>
+					handleSubPageClick(event, `/images/${currentId}/similar`)}
+			>
+				{#snippet start()}
+					<Icon>auto_awesome</Icon>
+				{/snippet}
+				関連画像
+			</Button>
+		</Toolbar>
+	</div>
 {/if}
 
 <style>
@@ -746,18 +716,34 @@
 		}
 	}
 
-	.artwork-sheet-content :global(.tag-panel-inner) {
-		padding: 0.25rem 1rem 0.75rem;
-		gap: 0.75rem;
+	.artwork-mobile-toolbar-wrap {
+		position: fixed;
+		inset-block-end: calc(1rem + env(safe-area-inset-bottom));
+		inset-inline: 0;
+		z-index: 16;
+		display: flex;
+		justify-content: center;
+		pointer-events: none;
+		transform: translateY(0);
+		opacity: 1;
 	}
 
-	.artwork-sheet-content :global(.meta-panel-inner) {
-		padding: 0.75rem 1rem;
-		gap: 0.625rem;
+	.artwork-mobile-toolbar-wrap :global(.artwork-mobile-toolbar) {
+		position: static;
+		pointer-events: auto;
 	}
 
-	.sheet-similar-section {
-		padding: 0.75rem 1rem 0.5rem;
+	.artwork-mobile-toolbar-hidden {
+		transform: translateY(calc(100% + 2rem));
+		opacity: 0;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.artwork-mobile-toolbar-wrap {
+			transition:
+				transform var(--np-motion-expressive-default-effects),
+				opacity var(--np-motion-expressive-default-effects);
+		}
 	}
 
 	.artwork-loading {
