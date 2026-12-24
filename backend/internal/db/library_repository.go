@@ -61,7 +61,6 @@ type LibraryCursor struct {
 	SizeBytes         int64     `json:"size_bytes"`
 	OriginalFilename  string    `json:"original_filename"`
 	ShuffleKey        string    `json:"shuffle_key,omitempty"`
-	PageIndex         int       `json:"page_index,omitempty"`
 }
 
 // ShuffleKey computes the deterministic hex digest used to order images when sort=shuffle.
@@ -169,7 +168,6 @@ type LibraryFilter struct {
 	Query       string
 	Tagged      string
 	GroupBy     string
-	PostID      *uuid.UUID
 	Sort        string
 	Seed        string
 	Cursor      *LibraryCursor
@@ -196,7 +194,6 @@ type LibraryImageItem struct {
 	PostID           *uuid.UUID `bun:"post_id"`
 	PostSite         *string    `bun:"post_site"`
 	PageIndex        *int       `bun:"page_index"`
-	FilterPageIndex  *int       `bun:"filter_page_index"`
 	PostImageCount   int        `bun:"post_image_count"`
 }
 
@@ -279,17 +276,10 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 
 	conn := r.conn(ctx)
 	var pageQ *bun.SelectQuery
-	filterByPost := filter.PostID != nil && *filter.PostID != uuid.Nil
 	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
 		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll
 
-	if filterByPost {
-		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
-			ColumnExpr("ip_filter.page_index AS filter_page_index").
-			Join("INNER JOIN image_posts AS ip_filter ON ip_filter.image_id = i.id AND ip_filter.post_id = ?", *filter.PostID).
-			Where("i.deleted_at IS NULL")
-		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
-	} else if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
+	if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
 		// Fast path: scan images in index/cursor order and skip non-cover pages via index-assisted NOT EXISTS.
 		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
 			Where("i.deleted_at IS NULL").
@@ -329,28 +319,14 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 		pageQ = pageQ.Where("i.deleted_at IS NULL")
 		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
 	}
-	if filterByPost {
-		if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
-			pageQ = pageQ.Where("(ip_filter.page_index, i.id) > (?, ?)", filter.Cursor.PageIndex, filter.Cursor.ID)
-		}
-		pageQ = pageQ.OrderExpr("ip_filter.page_index ASC, i.id ASC").Limit(int64(limit + 1))
-	} else {
-		if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
-			pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.Cursor)
-		}
-		pageQ = applyLibraryOrder(pageQ, sortMode, filter.Seed).Limit(int64(limit + 1))
+	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
+		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.Cursor)
 	}
+	pageQ = applyLibraryOrder(pageQ, sortMode, filter.Seed).Limit(int64(limit + 1))
 
 	items := make([]LibraryImageItem, 0, min(limit, 32))
 	if err := pageQ.Scan(ctx, &items); err != nil {
 		return nil, fmt.Errorf("query library images: %w", err)
-	}
-	if filterByPost {
-		for idx := range items {
-			if items[idx].FilterPageIndex != nil {
-				items[idx].PageIndex = items[idx].FilterPageIndex
-			}
-		}
 	}
 
 	var nextCursor *LibraryCursor
@@ -362,12 +338,8 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 			effectivePostedAt = last.PostedAt.UTC()
 		}
 		var shuffleKey string
-		if !filterByPost && sortMode == LibrarySortShuffle {
+		if sortMode == LibrarySortShuffle {
 			shuffleKey = ShuffleKey(filter.Seed, last.ID)
-		}
-		var pageIndex int
-		if filterByPost && last.FilterPageIndex != nil {
-			pageIndex = *last.FilterPageIndex
 		}
 		nextCursor = &LibraryCursor{
 			ID:                last.ID,
@@ -376,7 +348,6 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 			SizeBytes:         last.SizeBytes,
 			OriginalFilename:  last.OriginalFilename,
 			ShuffleKey:        shuffleKey,
-			PageIndex:         pageIndex,
 		}
 	}
 

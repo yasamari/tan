@@ -207,7 +207,6 @@ export interface LibrarySearchLinkOptions {
 	seed?: string;
 	tagged?: string;
 	groupBy?: string;
-	postId?: string;
 }
 
 /** Builds a `/` Library URL preserving tag filters and query options. */
@@ -228,8 +227,6 @@ export function buildLibrarySearchUrl(opts: LibrarySearchLinkOptions): string {
 	if (opts.tagged && opts.tagged !== 'all') params.set('tagged', opts.tagged);
 	if (opts.groupBy && opts.groupBy !== 'none')
 		params.set('group_by', opts.groupBy);
-	const postId = opts.postId?.trim();
-	if (postId) params.set('post_id', postId);
 
 	const qs = params.toString();
 	return qs ? `/?${qs}` : '/';

@@ -23,8 +23,6 @@ export type ListImagesParams = {
   tagged?: ListImagesTagged;
   /** Stack multi-image posts into a single cover item when set to post */
   group_by?: ListImagesGroupBy;
-  /** Filter images belonging to a specific post (ordered by page index) */
-  post_id?: string;
   /** Sort order */
   sort?: ListImagesSort;
   /**

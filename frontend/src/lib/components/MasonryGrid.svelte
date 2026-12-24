@@ -27,8 +27,6 @@
 		initialScrollMargin = 0,
 		initialScrollY,
 		onLayoutMetrics,
-		getCardHref,
-		showPageIndex = false,
 		renderItem,
 	}: {
 		items: ImageSummaryResponse[];
@@ -41,8 +39,6 @@
 		initialScrollMargin?: number;
 		initialScrollY?: number;
 		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
-		getCardHref?: (item: ImageSummaryResponse) => string | undefined;
-		showPageIndex?: boolean;
 		renderItem?: Snippet<[ImageSummaryResponse]>;
 	} = $props();
 
@@ -207,13 +203,7 @@
 				{#if renderItem}
 					{@render renderItem(item)}
 				{:else}
-					<ImageCard
-						{item}
-						fillHeight
-						{navContext}
-						cardHref={getCardHref?.(item)}
-						{showPageIndex}
-					/>
+					<ImageCard {item} fillHeight {navContext} />
 				{/if}
 			</div>
 		{/if}

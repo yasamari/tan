@@ -3287,14 +3287,6 @@ paths:
               - none
               - post
             type: string
-        - description: Filter images belonging to a specific post (ordered by page index)
-          explode: false
-          in: query
-          name: post_id
-          schema:
-            description: Filter images belonging to a specific post (ordered by page index)
-            format: uuid
-            type: string
         - description: Sort order
           explode: false
           in: query

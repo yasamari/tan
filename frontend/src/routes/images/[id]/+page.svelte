@@ -27,6 +27,7 @@
 	import ArtworkMetaPanel from '#lib/components/artwork/ArtworkMetaPanel.svelte';
 	import ArtworkStage from '#lib/components/artwork/ArtworkStage.svelte';
 	import ArtworkTagPanel from '#lib/components/artwork/ArtworkTagPanel.svelte';
+	import PostPagesStream from '#lib/components/artwork/PostPagesStream.svelte';
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import {
@@ -338,6 +339,20 @@
 		});
 	}
 
+	function scrollToPostPage(pageId: string) {
+		if (typeof document === 'undefined') return;
+		if (pageId === detail?.id) {
+			window.scrollTo({ top: 0, behavior: 'smooth' });
+			return;
+		}
+		const target = document.getElementById(`post-page-${pageId}`);
+		if (target) {
+			target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+			return;
+		}
+		navigateNeighbor(`/images/${pageId}`);
+	}
+
 	function handleBackClick(event: MouseEvent) {
 		if (!isPlainLeftClick(event)) return;
 		if (!isSimilarContext) {
@@ -524,7 +539,7 @@
 						immersive={useBottomSheet && immersiveMode}
 						showNavButtons={!isTouchDevice}
 						disableShortcuts={detailsSheetRaised}
-						onSwipeUp={useBottomSheet
+						onSwipeUp={useBottomSheet && postPages.length <= 1
 							? () => {
 									immersiveMode = false;
 									detailsSheetSnap = 'half';
@@ -561,11 +576,7 @@
 											p.id === detail.id && 'is-current',
 										]}
 										aria-current={p.id === detail.id ? 'page' : undefined}
-										onclick={() => {
-											if (p.id !== detail?.id) {
-												navigateNeighbor(`/images/${p.id}`);
-											}
-										}}
+										onclick={() => scrollToPostPage(p.id)}
 									>
 										{idx + 1}
 									</button>
@@ -589,6 +600,16 @@
 								<Icon>chevron_right</Icon>
 							</IconButton>
 						</nav>
+					{/if}
+
+					{#if postPages.length > 1}
+						<PostPagesStream
+							pages={postPages}
+							currentImageId={detail.id}
+							{showOriginal}
+							sheetMode={useBottomSheet}
+							onOpenPage={(id) => navigateNeighbor(`/images/${id}`)}
+						/>
 					{/if}
 				</div>
 

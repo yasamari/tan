@@ -18,15 +18,11 @@
 		similarity,
 		fillHeight = false,
 		navContext,
-		cardHref,
-		showPageIndex = false,
 	}: {
 		item: ImageSummaryResponse;
 		similarity?: number;
 		fillHeight?: boolean;
 		navContext?: LibraryNavContext;
-		cardHref?: string;
-		showPageIndex?: boolean;
 	} = $props();
 
 	let cardElement = $state<HTMLAnchorElement | undefined>(undefined);
@@ -53,7 +49,7 @@
 	});
 
 	function handleClick(event: MouseEvent) {
-		if (cardHref || !navContext || !isPlainLeftClick(event)) return;
+		if (!navContext || !isPlainLeftClick(event)) return;
 		event.preventDefault();
 		void goto(`/images/${item.id}`, {
 			state: { navContext: cloneNavContext(navContext) },
@@ -63,13 +59,11 @@
 
 <a
 	bind:this={cardElement}
-	href={cardHref ?? `/images/${item.id}`}
+	href={`/images/${item.id}`}
 	onclick={handleClick}
 	class={['image-card', fillHeight && 'image-card-fill']}
 	style={!fillHeight ? `aspect-ratio: ${ratio};` : undefined}
-	aria-label={cardHref
-		? `${item.original_filename}（${item.post_image_count} 枚の投稿を表示）`
-		: item.original_filename}
+	aria-label={item.original_filename}
 >
 	{#if !failed}
 		{#if placeholderUrl}
@@ -100,11 +94,7 @@
 		</div>
 	{/if}
 
-	{#if showPageIndex && item.page_index !== undefined}
-		<span class="stack-badge" title={`${item.page_index + 1} ページ目`}>
-			<span>{item.page_index + 1}</span>
-		</span>
-	{:else if item.post_image_count > 1}
+	{#if item.post_image_count > 1}
 		<span class="stack-badge" title={`${item.post_image_count} 枚の投稿`}>
 			<Icon>layers</Icon>
 			<span>{item.post_image_count}</span>
