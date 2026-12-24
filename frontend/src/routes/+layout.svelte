@@ -46,11 +46,18 @@
 			lastUpdateCheck = now;
 			void navigator.serviceWorker
 				.getRegistration()
-				.then((registration) => registration?.update())
+				.then((registration) => {
+					if (registration?.waiting) {
+						registration.waiting.postMessage({ type: 'SKIP_WAITING' });
+					}
+					return registration?.update();
+				})
 				.catch(() => {
 					// Ignore transient network errors when checking for updates.
 				});
 		};
+
+		checkServiceWorkerUpdate();
 
 		const handleControllerChange = () => {
 			if (!hadController || refreshing) return;

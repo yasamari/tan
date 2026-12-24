@@ -2,9 +2,11 @@ package api_test
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/samber/do/v2"
 	"github.com/stretchr/testify/assert"
@@ -66,6 +68,36 @@ func TestAPI_RateLimitingAndSPAFallback(t *testing.T) {
 	swRec := doJSON(t, h, http.MethodGet, "/service-worker.js", nil)
 	assert.Equal(t, http.StatusOK, swRec.Code)
 	assert.Equal(t, "no-cache", swRec.Header().Get("Cache-Control"))
+	assert.NotEmpty(t, swRec.Header().Get("ETag"))
+	assert.Empty(t, swRec.Header().Get("Last-Modified"))
+
+	// Nix-store files all share mtime=1970-01-01T00:00:01Z; If-Modified-Since must not cause false 304,
+	// while matching ETag returns 304 and updated content returns 200 with a new ETag.
+	nixEpoch := time.Unix(1, 0).UTC()
+	swPath := filepath.Join(staticDir, "service-worker.js")
+	require.NoError(t, os.Chtimes(swPath, nixEpoch, nixEpoch))
+
+	imsReq := httptest.NewRequest(http.MethodGet, "/service-worker.js", nil)
+	imsReq.Header.Set("If-Modified-Since", nixEpoch.Format(http.TimeFormat))
+	imsRec := httptest.NewRecorder()
+	h.ServeHTTP(imsRec, imsReq)
+	assert.Equal(t, http.StatusOK, imsRec.Code)
+
+	inmReq := httptest.NewRequest(http.MethodGet, "/service-worker.js", nil)
+	inmReq.Header.Set("If-None-Match", swRec.Header().Get("ETag"))
+	inmRec := httptest.NewRecorder()
+	h.ServeHTTP(inmRec, inmReq)
+	assert.Equal(t, http.StatusNotModified, inmRec.Code)
+
+	require.NoError(t, os.WriteFile(swPath, []byte("// sw v2"), 0o644))
+	require.NoError(t, os.Chtimes(swPath, nixEpoch, nixEpoch))
+	swV2Req := httptest.NewRequest(http.MethodGet, "/service-worker.js", nil)
+	swV2Req.Header.Set("If-None-Match", swRec.Header().Get("ETag"))
+	swV2Rec := httptest.NewRecorder()
+	h.ServeHTTP(swV2Rec, swV2Req)
+	assert.Equal(t, http.StatusOK, swV2Rec.Code)
+	assert.Equal(t, "// sw v2", swV2Rec.Body.String())
+	assert.NotEqual(t, swRec.Header().Get("ETag"), swV2Rec.Header().Get("ETag"))
 
 	indexRec := doJSON(t, h, http.MethodGet, "/index.html", nil)
 	assert.Equal(t, http.StatusMovedPermanently, indexRec.Code)
