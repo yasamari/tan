@@ -18,6 +18,7 @@ type ListImagesParams struct {
 	Tagged      string
 	GroupBy     string
 	Sort        string
+	Seed        string
 	Cursor      string
 	Limit       int
 }
@@ -46,6 +47,7 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 		Tagged:      params.Tagged,
 		GroupBy:     params.GroupBy,
 		Sort:        params.Sort,
+		Seed:        strings.TrimSpace(params.Seed),
 		Cursor:      cursor,
 		Limit:       params.Limit,
 	})

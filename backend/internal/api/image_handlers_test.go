@@ -192,6 +192,67 @@ func TestAPI_ListImagesFilterSortAndCursorPagination(t *testing.T) {
 	assert.Equal(t, "c_landscape.png", filtered.Items[2].OriginalFilename)
 }
 
+func TestAPI_ListImagesShuffleWithSeedAndPagination(t *testing.T) {
+	harness := setupTestRouter(t, config.Config{
+		HTTP: config.HTTPConfig{EnableAPI: true},
+	})
+	h := harness.Router.Handler
+	store, err := do.Invoke[storage.Store](harness.Injector)
+	require.NoError(t, err)
+
+	cookie := loginTestUser(t, h)
+
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	expectedIDs := make(map[string]struct{}, 10)
+	for i := range 10 {
+		img := seedTestImage(t, harness, store, "img_"+strconv.Itoa(i)+".png", 4, 4, base.Add(time.Duration(i)*time.Minute), false)
+		expectedIDs[img.ID.String()] = struct{}{}
+	}
+
+	fetchAll := func(seed string, limit int) []string {
+		var ids []string
+		cursor := ""
+		for range 20 {
+			u := "/api/v1/images?sort=shuffle&seed=" + seed + "&limit=" + strconv.Itoa(limit)
+			if cursor != "" {
+				u += "&cursor=" + cursor
+			}
+			rec := doJSON(t, h, http.MethodGet, u, nil, cookie)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var resp struct {
+				Items      []api.ImageSummaryResponse `json:"items"`
+				NextCursor string                     `json:"next_cursor"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			for _, item := range resp.Items {
+				ids = append(ids, item.ID)
+			}
+			if resp.NextCursor == "" {
+				break
+			}
+			cursor = resp.NextCursor
+		}
+		return ids
+	}
+
+	// Deterministic across repeated requests and identical whether fetched in 1 page or paginated.
+	seedAFull := fetchAll("seed-alpha", 20)
+	seedAPaged := fetchAll("seed-alpha", 3)
+	require.Len(t, seedAFull, 10)
+	assert.Equal(t, seedAFull, seedAPaged)
+
+	seen := make(map[string]struct{}, len(seedAPaged))
+	for _, id := range seedAPaged {
+		seen[id] = struct{}{}
+	}
+	assert.Equal(t, expectedIDs, seen)
+
+	// A different seed produces a different ordering.
+	seedBFull := fetchAll("seed-beta", 20)
+	require.Len(t, seedBFull, 10)
+	assert.NotEqual(t, seedAFull, seedBFull)
+}
+
 func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
 		HTTP: config.HTTPConfig{EnableAPI: true},

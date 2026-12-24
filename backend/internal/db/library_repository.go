@@ -2,8 +2,10 @@ package db
 
 import (
 	"context"
+	"crypto/md5"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,7 @@ const (
 	LibrarySortPostedOldest = "posted_oldest"
 	LibrarySortLargest      = "largest"
 	LibrarySortFilename     = "filename"
+	LibrarySortShuffle      = "shuffle"
 
 	LibraryTaggedAll      = "all"
 	LibraryTaggedOnly     = "tagged"
@@ -57,6 +60,14 @@ type LibraryCursor struct {
 	EffectivePostedAt time.Time `json:"effective_posted_at,omitempty"`
 	SizeBytes         int64     `json:"size_bytes"`
 	OriginalFilename  string    `json:"original_filename"`
+	ShuffleKey        string    `json:"shuffle_key,omitempty"`
+}
+
+// ShuffleKey computes the deterministic hex digest used to order images when sort=shuffle.
+// It matches PostgreSQL's md5(seed || ':' || id::text).
+func ShuffleKey(seed string, id uuid.UUID) string {
+	sum := md5.Sum([]byte(seed + ":" + id.String()))
+	return hex.EncodeToString(sum[:])
 }
 
 // EncodeLibraryCursor serializes cursor into an opaque URL-safe string.
@@ -158,6 +169,7 @@ type LibraryFilter struct {
 	Tagged      string
 	GroupBy     string
 	Sort        string
+	Seed        string
 	Cursor      *LibraryCursor
 	Limit       int
 }
@@ -308,9 +320,9 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
 	}
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
-		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Cursor)
+		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.Cursor)
 	}
-	pageQ = pageQ.OrderExpr(libraryOrderBySQL(sortMode)).Limit(int64(limit + 1))
+	pageQ = applyLibraryOrder(pageQ, sortMode, filter.Seed).Limit(int64(limit + 1))
 
 	items := make([]LibraryImageItem, 0, min(limit, 32))
 	if err := pageQ.Scan(ctx, &items); err != nil {
@@ -325,12 +337,17 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 		if last.PostedAt != nil {
 			effectivePostedAt = last.PostedAt.UTC()
 		}
+		var shuffleKey string
+		if sortMode == LibrarySortShuffle {
+			shuffleKey = ShuffleKey(filter.Seed, last.ID)
+		}
 		nextCursor = &LibraryCursor{
 			ID:                last.ID,
 			CreatedAt:         last.CreatedAt.UTC(),
 			EffectivePostedAt: effectivePostedAt,
 			SizeBytes:         last.SizeBytes,
 			OriginalFilename:  last.OriginalFilename,
+			ShuffleKey:        shuffleKey,
 		}
 	}
 
@@ -963,7 +980,7 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 	return q
 }
 
-func applyLibraryCursor(q *bun.SelectQuery, sortMode string, cursor *LibraryCursor) *bun.SelectQuery {
+func applyLibraryCursor(q *bun.SelectQuery, sortMode, seed string, cursor *LibraryCursor) *bun.SelectQuery {
 	effectivePostedAt := cursor.EffectivePostedAt
 	if effectivePostedAt.IsZero() {
 		effectivePostedAt = cursor.CreatedAt
@@ -979,6 +996,12 @@ func applyLibraryCursor(q *bun.SelectQuery, sortMode string, cursor *LibraryCurs
 		return q.Where("(i.size_bytes, i.id) < (?, ?)", cursor.SizeBytes, cursor.ID)
 	case LibrarySortFilename:
 		return q.Where("(i.original_filename, i.id) > (?, ?)", cursor.OriginalFilename, cursor.ID)
+	case LibrarySortShuffle:
+		shuffleKey := cursor.ShuffleKey
+		if shuffleKey == "" {
+			shuffleKey = ShuffleKey(seed, cursor.ID)
+		}
+		return q.Where("(md5(? || ':' || i.id::text), i.id) > (?, ?)", seed, shuffleKey, cursor.ID)
 	default:
 		return q.Where("(i.created_at, i.id) < (?, ?)", cursor.CreatedAt, cursor.ID)
 	}
@@ -995,19 +1018,21 @@ func applyTrashReasonFilter(q *bun.SelectQuery, prefix, reason string) *bun.Sele
 	}
 }
 
-func libraryOrderBySQL(sortMode string) string {
+func applyLibraryOrder(q *bun.SelectQuery, sortMode, seed string) *bun.SelectQuery {
 	switch sortMode {
 	case LibrarySortOldest:
-		return "i.created_at ASC, i.id ASC"
+		return q.OrderExpr("i.created_at ASC, i.id ASC")
 	case LibrarySortPostedNewest:
-		return "COALESCE(i.posted_at, i.created_at) DESC, i.id DESC"
+		return q.OrderExpr("COALESCE(i.posted_at, i.created_at) DESC, i.id DESC")
 	case LibrarySortPostedOldest:
-		return "COALESCE(i.posted_at, i.created_at) ASC, i.id ASC"
+		return q.OrderExpr("COALESCE(i.posted_at, i.created_at) ASC, i.id ASC")
 	case LibrarySortLargest:
-		return "i.size_bytes DESC, i.id DESC"
+		return q.OrderExpr("i.size_bytes DESC, i.id DESC")
 	case LibrarySortFilename:
-		return "i.original_filename ASC, i.id ASC"
+		return q.OrderExpr("i.original_filename ASC, i.id ASC")
+	case LibrarySortShuffle:
+		return q.OrderExpr("md5(? || ':' || i.id::text) ASC, i.id ASC", seed)
 	default:
-		return "i.created_at DESC, i.id DESC"
+		return q.OrderExpr("i.created_at DESC, i.id DESC")
 	}
 }

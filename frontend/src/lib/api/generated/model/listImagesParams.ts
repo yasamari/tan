@@ -25,6 +25,11 @@ export type ListImagesParams = {
   group_by?: ListImagesGroupBy;
   /** Sort order */
   sort?: ListImagesSort;
+  /**
+   * Deterministic seed for shuffle sort order
+   * @maxLength 64
+   */
+  seed?: string;
   /** Opaque pagination cursor */
   cursor?: string;
   /**

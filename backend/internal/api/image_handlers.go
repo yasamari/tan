@@ -18,7 +18,8 @@ type ListImagesInput struct {
 	Query       string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
 	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
 	GroupBy     string   `query:"group_by" enum:"none,post" default:"none" doc:"Stack multi-image posts into a single cover item when set to post"`
-	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename" default:"newest" doc:"Sort order"`
+	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
+	Seed        string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
 	Cursor      string   `query:"cursor" doc:"Opaque pagination cursor"`
 	Limit       int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
@@ -102,6 +103,7 @@ func registerImageRoutes(
 			Tagged:      input.Tagged,
 			GroupBy:     input.GroupBy,
 			Sort:        input.Sort,
+			Seed:        input.Seed,
 			Cursor:      input.Cursor,
 			Limit:       input.Limit,
 		})

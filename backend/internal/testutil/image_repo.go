@@ -376,11 +376,11 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 		matched = append(matched, buildLibraryItem(img, variantsCopy[img.ID], tags))
 	}
 
-	sortLibraryItems(matched, sortMode)
+	sortLibraryItems(matched, sortMode, filter.Seed)
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
 		filtered := matched[:0]
 		for _, item := range matched {
-			if matchesLibraryCursor(item, sortMode, filter.Cursor) {
+			if matchesLibraryCursor(item, sortMode, filter.Seed, filter.Cursor) {
 				filtered = append(filtered, item)
 			}
 		}
@@ -391,11 +391,16 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	if len(matched) > limit {
 		matched = matched[:limit]
 		last := matched[len(matched)-1]
+		var shuffleKey string
+		if sortMode == db.LibrarySortShuffle {
+			shuffleKey = db.ShuffleKey(filter.Seed, last.ID)
+		}
 		nextCursor = &db.LibraryCursor{
 			ID:               last.ID,
 			CreatedAt:        last.CreatedAt.UTC(),
 			SizeBytes:        last.SizeBytes,
 			OriginalFilename: last.OriginalFilename,
+			ShuffleKey:       shuffleKey,
 		}
 	}
 	if matched == nil {
@@ -926,7 +931,7 @@ func effectivePostedAt(item db.LibraryImageItem) time.Time {
 	return item.CreatedAt
 }
 
-func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
+func sortLibraryItems(items []db.LibraryImageItem, sortMode, seed string) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		switch sortMode {
@@ -957,6 +962,12 @@ func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
 				return a.OriginalFilename < b.OriginalFilename
 			}
 			return a.ID.String() < b.ID.String()
+		case db.LibrarySortShuffle:
+			ka, kb := db.ShuffleKey(seed, a.ID), db.ShuffleKey(seed, b.ID)
+			if ka != kb {
+				return ka < kb
+			}
+			return a.ID.String() < b.ID.String()
 		default:
 			if !a.CreatedAt.Equal(b.CreatedAt) {
 				return a.CreatedAt.After(b.CreatedAt)
@@ -966,7 +977,7 @@ func sortLibraryItems(items []db.LibraryImageItem, sortMode string) {
 	})
 }
 
-func matchesLibraryCursor(item db.LibraryImageItem, sortMode string, cursor *db.LibraryCursor) bool {
+func matchesLibraryCursor(item db.LibraryImageItem, sortMode, seed string, cursor *db.LibraryCursor) bool {
 	cursorPosted := cursor.EffectivePostedAt
 	if cursorPosted.IsZero() {
 		cursorPosted = cursor.CreatedAt
@@ -997,6 +1008,16 @@ func matchesLibraryCursor(item db.LibraryImageItem, sortMode string, cursor *db.
 	case db.LibrarySortFilename:
 		if item.OriginalFilename != cursor.OriginalFilename {
 			return item.OriginalFilename > cursor.OriginalFilename
+		}
+		return item.ID.String() > cursor.ID.String()
+	case db.LibrarySortShuffle:
+		cursorKey := cursor.ShuffleKey
+		if cursorKey == "" {
+			cursorKey = db.ShuffleKey(seed, cursor.ID)
+		}
+		itemKey := db.ShuffleKey(seed, item.ID)
+		if itemKey != cursorKey {
+			return itemKey > cursorKey
 		}
 		return item.ID.String() > cursor.ID.String()
 	default:

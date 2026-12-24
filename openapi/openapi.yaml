@@ -3301,6 +3301,15 @@ paths:
               - posted_oldest
               - largest
               - filename
+              - shuffle
+            type: string
+        - description: Deterministic seed for shuffle sort order
+          explode: false
+          in: query
+          name: seed
+          schema:
+            description: Deterministic seed for shuffle sort order
+            maxLength: 64
             type: string
         - description: Opaque pagination cursor
           explode: false

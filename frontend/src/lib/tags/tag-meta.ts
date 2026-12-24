@@ -204,6 +204,7 @@ export interface LibrarySearchLinkOptions {
 	exclude?: string[];
 	q?: string;
 	sort?: string;
+	seed?: string;
 	tagged?: string;
 	groupBy?: string;
 }
@@ -222,6 +223,7 @@ export function buildLibrarySearchUrl(opts: LibrarySearchLinkOptions): string {
 	const q = opts.q?.trim();
 	if (q) params.set('q', q);
 	if (opts.sort && opts.sort !== 'newest') params.set('sort', opts.sort);
+	if (opts.sort === 'shuffle' && opts.seed) params.set('seed', opts.seed);
 	if (opts.tagged && opts.tagged !== 'all') params.set('tagged', opts.tagged);
 	if (opts.groupBy && opts.groupBy !== 'none')
 		params.set('group_by', opts.groupBy);

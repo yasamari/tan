@@ -46,6 +46,7 @@
 		posted_oldest: '投稿日時の古い順',
 		largest: 'サイズ順',
 		filename: 'ファイル名順',
+		shuffle: 'シャッフル',
 	};
 
 	const VALID_SORTS = new Set<ListImagesSort>([
@@ -55,8 +56,18 @@
 		'posted_oldest',
 		'largest',
 		'filename',
+		'shuffle',
 	]);
 	const VALID_TAGGED = new Set<ListImagesTagged>(['all', 'tagged', 'untagged']);
+
+	function generateShuffleSeed(): string {
+		if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
+			const bytes = new Uint8Array(4);
+			crypto.getRandomValues(bytes);
+			return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+		}
+		return Math.random().toString(36).slice(2, 10);
+	}
 
 	function parseUrlState(
 		searchParams: Pick<URLSearchParams, 'get' | 'getAll'>,
@@ -64,6 +75,7 @@
 		tokens: SearchTagToken[];
 		query: string;
 		sort: ListImagesSort;
+		seed: string;
 		tagged: ListImagesTagged;
 		groupBy: ListImagesGroupBy;
 	} {
@@ -95,13 +107,15 @@
 		const rawSort = searchParams.get('sort') as ListImagesSort | null;
 		const sort: ListImagesSort =
 			rawSort && VALID_SORTS.has(rawSort) ? rawSort : 'newest';
+		const rawSeed = (searchParams.get('seed') ?? '').trim().slice(0, 64);
+		const seed = sort === 'shuffle' ? rawSeed : '';
 		const rawTagged = searchParams.get('tagged') as ListImagesTagged | null;
 		const tagged: ListImagesTagged =
 			rawTagged && VALID_TAGGED.has(rawTagged) ? rawTagged : 'all';
 		const rawGroupBy = searchParams.get('group_by');
 		const groupBy: ListImagesGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
 
-		return { tokens, query, sort, tagged, groupBy };
+		return { tokens, query, sort, seed, tagged, groupBy };
 	}
 
 	const initialSearch = untrack(() => page.url.search);
@@ -111,6 +125,7 @@
 	let tokens = $state<SearchTagToken[]>(initialUrlState.tokens);
 	let query = $state(initialUrlState.query);
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
+	let seed = $state(initialUrlState.seed);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
 	let groupBy = $state<ListImagesGroupBy>(initialUrlState.groupBy);
 	let density = $state<MasonryDensity>(
@@ -152,6 +167,7 @@
 			exclude: tokens.filter((t) => t.mode === 'exclude').map((t) => t.name),
 			q: query,
 			sort,
+			seed: sort === 'shuffle' ? seed : undefined,
 			tagged,
 			groupBy,
 		}),
@@ -229,6 +245,7 @@
 		tokens = parsed.tokens;
 		query = parsed.query;
 		sort = parsed.sort;
+		seed = parsed.seed;
 		tagged = parsed.tagged;
 		groupBy = parsed.groupBy;
 
@@ -325,6 +342,7 @@
 			tagged,
 			group_by: groupBy,
 			sort,
+			seed: sort === 'shuffle' && seed ? seed : undefined,
 			cursor,
 			limit: 60,
 		};
@@ -422,10 +440,22 @@
 		syncUrlAndReload(true);
 	}
 
+	function handleShuffle() {
+		sortMenuOpen = false;
+		sort = 'shuffle';
+		seed = generateShuffleSeed();
+		syncUrlAndReload(true);
+	}
+
 	function handleSortSelect(next: ListImagesSort) {
 		sortMenuOpen = false;
+		if (next === 'shuffle') {
+			handleShuffle();
+			return;
+		}
 		if (sort === next) return;
 		sort = next;
+		seed = '';
 		syncUrlAndReload(true);
 	}
 
@@ -553,7 +583,7 @@
 						}}
 					>
 						{#snippet start()}
-							<Icon>sort</Icon>
+							<Icon>{sort === 'shuffle' ? 'shuffle' : 'sort'}</Icon>
 						{/snippet}
 						{SORT_LABELS[sort]}
 					</Button>
@@ -579,6 +609,19 @@
 						{/each}
 					</Menu>
 				</div>
+
+				<IconButton
+					variant={sort === 'shuffle' ? 'filled' : 'tonal'}
+					size="xs"
+					type="button"
+					title={sort === 'shuffle' ? '別の順番にシャッフル' : 'シャッフル'}
+					aria-label={sort === 'shuffle'
+						? '別の順番にシャッフル'
+						: 'シャッフル'}
+					onclick={handleShuffle}
+				>
+					<Icon>shuffle</Icon>
+				</IconButton>
 
 				<ButtonGroup
 					variant="connected"

@@ -16,4 +16,5 @@ export const ListImagesSort = {
   posted_oldest: 'posted_oldest',
   largest: 'largest',
   filename: 'filename',
+  shuffle: 'shuffle',
 } as const;
