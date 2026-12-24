@@ -28,6 +28,7 @@
 		initialScrollY,
 		onLayoutMetrics,
 		getCardHref,
+		showStackBadge = false,
 		showPageIndex = false,
 		renderItem,
 	}: {
@@ -42,6 +43,7 @@
 		initialScrollY?: number;
 		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
 		getCardHref?: (item: ImageSummaryResponse) => string | undefined;
+		showStackBadge?: boolean;
 		showPageIndex?: boolean;
 		renderItem?: Snippet<[ImageSummaryResponse]>;
 	} = $props();
@@ -212,6 +214,7 @@
 						fillHeight
 						{navContext}
 						cardHref={getCardHref?.(item)}
+						{showStackBadge}
 						{showPageIndex}
 					/>
 				{/if}

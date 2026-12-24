@@ -758,6 +758,7 @@
 					lastGridWidth = width;
 					lastGridMargin = margin;
 				}}
+				showStackBadge={groupBy === 'post' && !postId}
 				showPageIndex={Boolean(postId)}
 				getCardHref={groupBy === 'post' && !postId
 					? (item) =>

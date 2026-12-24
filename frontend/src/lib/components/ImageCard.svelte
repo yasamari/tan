@@ -19,6 +19,7 @@
 		fillHeight = false,
 		navContext,
 		cardHref,
+		showStackBadge = false,
 		showPageIndex = false,
 	}: {
 		item: ImageSummaryResponse;
@@ -26,6 +27,7 @@
 		fillHeight?: boolean;
 		navContext?: LibraryNavContext;
 		cardHref?: string;
+		showStackBadge?: boolean;
 		showPageIndex?: boolean;
 	} = $props();
 
@@ -104,7 +106,7 @@
 		<span class="stack-badge" title={`${item.page_index + 1} ページ目`}>
 			<span>{item.page_index + 1}</span>
 		</span>
-	{:else if item.post_image_count > 1}
+	{:else if showStackBadge && item.post_image_count > 1}
 		<span class="stack-badge" title={`${item.post_image_count} 枚の投稿`}>
 			<Icon>layers</Icon>
 			<span>{item.post_image_count}</span>
