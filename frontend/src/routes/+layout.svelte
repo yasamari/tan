@@ -27,6 +27,7 @@
 
 	onMount(() => {
 		theme.init();
+		theme.syncThemeColor();
 		if (theme.accentSource === 'device') {
 			theme.refreshDeviceAccent();
 		}

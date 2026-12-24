@@ -260,7 +260,7 @@ function rgbBytesToHex(r: number, g: number, b: number): string {
 	return `#${toByte(r)}${toByte(g)}${toByte(b)}`;
 }
 
-function parseResolvedCssColorToHex(value: string): string | null {
+export function parseResolvedCssColorToHex(value: string): string | null {
 	const trimmed = value.trim();
 	const directHex = normalizeHexColor(trimmed);
 	if (directHex) return directHex;

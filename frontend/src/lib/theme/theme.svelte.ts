@@ -7,6 +7,7 @@ import {
 	findThemePreset,
 	normalizeHexColor,
 	type PresetId,
+	parseResolvedCssColorToHex,
 } from './material-theme.ts';
 
 export type ThemeMode = 'system' | 'light' | 'dark';
@@ -104,6 +105,14 @@ class ThemeStore {
 
 		this.refreshDeviceAccent(false);
 		this.apply();
+
+		window
+			.matchMedia('(prefers-color-scheme: dark)')
+			.addEventListener('change', () => {
+				if (this.mode === 'system') {
+					this.syncThemeColor();
+				}
+			});
 	}
 
 	setMode(next: ThemeMode): void {
@@ -217,6 +226,40 @@ class ThemeStore {
 				applyMaterial3Theme(root, this.customColor, Variant.CONTENT);
 				break;
 		}
+
+		this.syncThemeColor();
+	}
+
+	syncThemeColor(): void {
+		if (typeof document === 'undefined' || typeof window === 'undefined') {
+			return;
+		}
+		const isDark =
+			this.mode === 'dark' ||
+			(this.mode === 'system' &&
+				window.matchMedia('(prefers-color-scheme: dark)').matches);
+		const fallback = isDark ? '#0c0f0d' : '#f9faf6';
+		const resolved =
+			parseResolvedCssColorToHex(
+				window.getComputedStyle(document.documentElement).backgroundColor,
+			) ?? fallback;
+
+		const existing = document.head.querySelectorAll('meta[name="theme-color"]');
+		let meta: HTMLMetaElement | null = null;
+		for (const el of existing) {
+			if (!meta && el instanceof HTMLMetaElement) {
+				meta = el;
+			} else {
+				el.remove();
+			}
+		}
+		if (!meta) {
+			meta = document.createElement('meta');
+			meta.name = 'theme-color';
+			document.head.appendChild(meta);
+		}
+		meta.removeAttribute('media');
+		meta.content = resolved;
 	}
 }
 
