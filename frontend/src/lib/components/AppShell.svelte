@@ -186,6 +186,12 @@
 	}
 </script>
 
+<svelte:head>
+	{#if !isArtworkRoute}
+		<title>{routeMeta.title} - tan</title>
+	{/if}
+</svelte:head>
+
 <div class={['shell', `shell-${breakpoint}`]}>
 	{#if showNavRail}
 		<aside class="shell-rail-pane">

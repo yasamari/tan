@@ -80,6 +80,8 @@
 	let deleting = $state(false);
 	let loadSeq = 0;
 
+	let pageTitle = $derived(detail ? detail.original_filename : '作品詳細');
+
 	let sheetBodyElement = $state<HTMLDivElement | undefined>(undefined);
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
@@ -394,6 +396,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>{pageTitle} - tan</title>
+</svelte:head>
+
 <div
 	class={[
 		'artwork-page',
@@ -405,7 +411,7 @@
 	<AppBar
 		class="artwork-app-bar"
 		variant="small"
-		headline={detail ? detail.original_filename : '作品詳細'}
+		headline={pageTitle}
 		subtitle={detail
 			? `${formatDimensions(detail.width, detail.height)} ・ ${formatBytes(detail.size_bytes)}`
 			: undefined}

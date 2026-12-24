@@ -50,6 +50,10 @@
 	}
 </script>
 
+<svelte:head>
+	<title>ログイン - tan</title>
+</svelte:head>
+
 <AuthLayout
 	title="ログイン"
 	subtitle="続行するにはパスワードを入力してください。"
