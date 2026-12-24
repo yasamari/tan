@@ -613,42 +613,33 @@
 			class="artwork-mobile-toolbar"
 			aria-label="作品メニュー"
 		>
-			<Button
-				variant="text"
-				size="s"
+			<IconButton
 				href={`/images/${currentId}/details`}
+				aria-label="詳細"
+				title="詳細"
 				onclick={(event) =>
 					handleSubPageClick(event, `/images/${currentId}/details`)}
 			>
-				{#snippet start()}
-					<Icon>info</Icon>
-				{/snippet}
-				詳細
-			</Button>
-			<Button
-				variant="text"
-				size="s"
+				<Icon>info</Icon>
+			</IconButton>
+			<IconButton
 				href={`/images/${currentId}/tags`}
+				aria-label="タグ"
+				title="タグ"
 				onclick={(event) =>
 					handleSubPageClick(event, `/images/${currentId}/tags`)}
 			>
-				{#snippet start()}
-					<Icon>sell</Icon>
-				{/snippet}
-				タグ
-			</Button>
-			<Button
-				variant="text"
-				size="s"
+				<Icon>sell</Icon>
+			</IconButton>
+			<IconButton
 				href={`/images/${currentId}/similar`}
+				aria-label="関連画像"
+				title="関連画像"
 				onclick={(event) =>
 					handleSubPageClick(event, `/images/${currentId}/similar`)}
 			>
-				{#snippet start()}
-					<Icon>auto_awesome</Icon>
-				{/snippet}
-				関連画像
-			</Button>
+				<Icon>auto_awesome</Icon>
+			</IconButton>
 		</Toolbar>
 	</div>
 {/if}
