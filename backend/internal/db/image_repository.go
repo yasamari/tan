@@ -35,7 +35,7 @@ type ImageRepository interface {
 	ListDeletedBlobs(ctx context.Context, limit int) ([]string, error)
 	AckDeletedBlobs(ctx context.Context, paths []string) error
 	DeleteImage(ctx context.Context, id uuid.UUID) error
-	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error)
+	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) ([]SimilarImageItem, bool, error)
 }
 
 // BunImageRepository implements ImageRepository using Bun on PostgreSQL.

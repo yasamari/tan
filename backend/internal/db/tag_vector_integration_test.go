@@ -166,7 +166,7 @@ func TestPostgresIntegration_TagsAndVectorChord(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, img1ID, detail.Image.ID)
 
-	similar, hasEmb, err := imgRepo.ListSimilarImages(ctx, img1ID, 10)
+	similar, hasEmb, err := imgRepo.ListSimilarImages(ctx, img1ID, 10, false)
 	require.NoError(t, err)
 	assert.True(t, hasEmb)
 	require.Len(t, similar, 1)

@@ -201,6 +201,7 @@ type TagListFilter struct {
 	Sort           string
 	OnlyUsed       bool
 	IncludeSamples bool
+	SafeMode       bool
 	Limit          int
 	Offset         int
 }

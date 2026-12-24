@@ -21,6 +21,7 @@ type ListImagesInput struct {
 	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
 	GroupBy     string   `query:"group_by" enum:"none,post" default:"none" doc:"Stack multi-image posts into a single cover item when set to post"`
 	PostID      string   `query:"post_id" format:"uuid" doc:"Filter images belonging to a specific post (ordered by page index)"`
+	SafeMode    bool     `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) artworks"`
 	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
 	Seed        string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
 	Cursor      string   `query:"cursor" doc:"Opaque pagination cursor"`
@@ -49,8 +50,9 @@ type GetImageFileInput struct {
 }
 
 type ListSimilarImagesInput struct {
-	ID    string `path:"id" format:"uuid" doc:"Source image ID"`
-	Limit int    `query:"limit" minimum:"1" maximum:"48" default:"16" doc:"Maximum similar images to return"`
+	ID       string `path:"id" format:"uuid" doc:"Source image ID"`
+	Limit    int    `query:"limit" minimum:"1" maximum:"48" default:"16" doc:"Maximum similar images to return"`
+	SafeMode bool   `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) artworks"`
 }
 
 type SimilarImageResponse struct {
@@ -119,6 +121,7 @@ func registerImageRoutes(
 			Tagged:      input.Tagged,
 			GroupBy:     input.GroupBy,
 			PostID:      postID,
+			SafeMode:    input.SafeMode,
 			Sort:        input.Sort,
 			Seed:        input.Seed,
 			Cursor:      input.Cursor,
@@ -319,7 +322,7 @@ func registerImageRoutes(
 			return nil, err
 		}
 
-		result, err := librarySvc.ListSimilarImages(ctx, imageID, input.Limit)
+		result, err := librarySvc.ListSimilarImages(ctx, imageID, input.Limit, input.SafeMode)
 		if err != nil {
 			return nil, mapMediaError(logger, err)
 		}

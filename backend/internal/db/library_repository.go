@@ -40,6 +40,8 @@ const (
 	TagSortName   = "name"
 	TagSortRecent = "recent"
 
+	SafeModeRating = "rating:g"
+
 	defaultLibraryLimit = 60
 	maxLibraryLimit     = 120
 	defaultSimilarLimit = 16
@@ -170,6 +172,7 @@ type LibraryFilter struct {
 	Tagged      string
 	GroupBy     string
 	PostID      *uuid.UUID
+	SafeMode    bool
 	Sort        string
 	Seed        string
 	Cursor      *LibraryCursor
@@ -226,6 +229,7 @@ type TagListFilter struct {
 	Sort           string
 	OnlyUsed       bool
 	IncludeSamples bool
+	SafeMode       bool
 	Limit          int
 	Offset         int
 }
@@ -281,14 +285,14 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	var pageQ *bun.SelectQuery
 	filterByPost := filter.PostID != nil && *filter.PostID != uuid.Nil
 	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
-		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll
+		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll || filter.SafeMode
 
 	if filterByPost {
 		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
 			ColumnExpr("ip_filter.page_index AS filter_page_index").
 			Join("INNER JOIN image_posts AS ip_filter ON ip_filter.image_id = i.id AND ip_filter.post_id = ?", *filter.PostID).
 			Where("i.deleted_at IS NULL")
-		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode)
 	} else if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
 		// Fast path: scan images in index/cursor order and skip non-cover pages via index-assisted NOT EXISTS.
 		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
@@ -316,7 +320,7 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 					i.id ASC
 			) AS rn`).
 			Where("i.deleted_at IS NULL")
-		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode)
 
 		pageQ = applyLibrarySummarySelect(
 			conn.NewSelect().
@@ -327,7 +331,7 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	} else {
 		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
 		pageQ = pageQ.Where("i.deleted_at IS NULL")
-		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode)
+		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode)
 	}
 	if filterByPost {
 		if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
@@ -814,7 +818,7 @@ func (r *BunImageRepository) DeleteImage(ctx context.Context, id uuid.UUID) erro
 }
 
 // ListSimilarImages returns visually similar images ordered by cosine similarity using the VectorChord index.
-func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]SimilarImageItem, bool, error) {
+func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) ([]SimilarImageItem, bool, error) {
 	if limit <= 0 {
 		limit = defaultSimilarLimit
 	}
@@ -852,7 +856,11 @@ func (r *BunImageRepository) ListSimilarImages(ctx context.Context, imageID uuid
 			Join("JOIN images AS i ON i.id = ie.image_id"),
 	).
 		ColumnExpr("GREATEST(0.0, LEAST(1.0, 1.0 - (ie.embedding <=> ?::vector)))::double precision AS similarity", embeddingLiteral).
-		Where("ie.image_id <> ? AND i.deleted_at IS NULL", imageID).
+		Where("ie.image_id <> ? AND i.deleted_at IS NULL", imageID)
+	if safeMode {
+		q = applySafeModeWhere(q)
+	}
+	q = q.
 		OrderExpr("ie.embedding <=> ?::vector ASC, i.id DESC", embeddingLiteral).
 		Limit(int64(limit))
 
@@ -920,7 +928,19 @@ func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
 		) rt ON TRUE`, TagCategoryRating, TagSourceManualAdded)
 }
 
-func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string) *bun.SelectQuery {
+func applySafeModeWhere(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.Where(`(
+		SELECT t_r.name
+		FROM image_tags AS it_r
+		JOIN tags AS t_r ON t_r.id = it_r.tag_id
+		WHERE it_r.image_id = i.id
+			AND t_r.category = ?
+		ORDER BY (it_r.source = ?) DESC, it_r.confidence DESC NULLS LAST, t_r.name ASC
+		LIMIT 1
+	) = ?`, TagCategoryRating, TagSourceManualAdded, SafeModeRating)
+}
+
+func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string, safeMode bool) *bun.SelectQuery {
 	for _, rawTag := range tags {
 		norm := NormalizeTagName(rawTag)
 		if norm == "" {
@@ -1004,6 +1024,10 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 			FROM image_tags AS it
 			WHERE it.image_id = i.id
 		)`)
+	}
+
+	if safeMode {
+		q = applySafeModeWhere(q)
 	}
 
 	return q

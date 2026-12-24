@@ -720,7 +720,21 @@ SELECT
                    ROW_NUMBER() OVER (ORDER BY i.created_at DESC, i.id DESC) AS rn
             FROM image_tags AS it
             JOIN images AS i ON i.id = it.image_id
-            WHERE it.tag_id = o.id AND i.deleted_at IS NULL
+            WHERE it.tag_id = o.id AND i.deleted_at IS NULL`)
+		if filter.SafeMode {
+			sql.WriteString(`
+              AND (
+                SELECT t_r.name
+                FROM image_tags AS it_r
+                JOIN tags AS t_r ON t_r.id = it_r.tag_id
+                WHERE it_r.image_id = i.id
+                  AND t_r.category = ?
+                ORDER BY (it_r.source = ?) DESC, it_r.confidence DESC NULLS LAST, t_r.name ASC
+                LIMIT 1
+              ) = ?`)
+			args = append(args, TagCategoryRating, TagSourceManualAdded, SafeModeRating)
+		}
+		sql.WriteString(`
             ORDER BY i.created_at DESC, i.id DESC
             LIMIT 4
           ) AS s

@@ -25,6 +25,8 @@ export type ListImagesParams = {
   group_by?: ListImagesGroupBy;
   /** Filter images belonging to a specific post (ordered by page index) */
   post_id?: string;
+  /** Only include general-rated (rating:g) artworks */
+  safe_mode?: boolean;
   /** Sort order */
   sort?: ListImagesSort;
   /**

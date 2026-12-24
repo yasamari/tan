@@ -373,7 +373,11 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 			}
 		}
 
-		matched = append(matched, buildLibraryItem(img, variantsCopy[img.ID], tags))
+		item := buildLibraryItem(img, variantsCopy[img.ID], tags)
+		if filter.SafeMode && (item.Rating == nil || *item.Rating != db.SafeModeRating) {
+			continue
+		}
+		matched = append(matched, item)
 	}
 
 	sortLibraryItems(matched, sortMode, filter.Seed)
@@ -767,7 +771,7 @@ func (m *MemoryImageRepo) DeleteImage(_ context.Context, id uuid.UUID) error {
 	return nil
 }
 
-func (m *MemoryImageRepo) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) ([]db.SimilarImageItem, bool, error) {
+func (m *MemoryImageRepo) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) ([]db.SimilarImageItem, bool, error) {
 	if limit <= 0 {
 		limit = 16
 	}
@@ -835,9 +839,13 @@ func (m *MemoryImageRepo) ListSimilarImages(ctx context.Context, imageID uuid.UU
 		if err != nil {
 			return nil, false, err
 		}
+		libItem := buildLibraryItem(img, variantsCopy[otherID], tags)
+		if safeMode && (libItem.Rating == nil || *libItem.Rating != db.SafeModeRating) {
+			continue
+		}
 		sim := cosineSimilarity(targetVec, otherVec)
 		results = append(results, db.SimilarImageItem{
-			LibraryImageItem: buildLibraryItem(img, variantsCopy[otherID], tags),
+			LibraryImageItem: libItem,
 			Similarity:       sim,
 		})
 	}

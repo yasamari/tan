@@ -24,6 +24,8 @@ export type ListTagsParams = {
   only_used?: boolean;
   /** Include up to 4 recent sample image IDs per tag */
   include_samples?: boolean;
+  /** Only include general-rated (rating:g) sample images */
+  safe_mode?: boolean;
   /**
    * Maximum tags per page
    * @minimum 1

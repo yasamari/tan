@@ -8,6 +8,7 @@
 		type LibraryNavContext,
 		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
+	import { safeMode } from '#lib/settings/safe-mode.svelte.ts';
 
 	let {
 		imageId,
@@ -89,6 +90,7 @@
 	$effect(() => {
 		const id = imageId;
 		const expectedEmbedding = detailHasEmbedding;
+		const isSafe = safeMode.enabled;
 		if (!shouldLoad) return;
 		const seq = ++requestSeq;
 		const cached = libraryEvents.getSimilarCache(id);
@@ -111,7 +113,10 @@
 
 		void (async () => {
 			try {
-				const res = await listSimilarImages(id, { limit: 12 });
+				const res = await listSimilarImages(id, {
+					limit: 12,
+					safe_mode: isSafe || undefined,
+				});
 				if (seq !== requestSeq) return;
 				items = res.items;
 				hasEmbedding = res.has_embedding;

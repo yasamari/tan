@@ -13,4 +13,6 @@ export type ListSimilarImagesParams = {
    * @maximum 48
    */
   limit?: number;
+  /** Only include general-rated (rating:g) artworks */
+  safe_mode?: boolean;
 };

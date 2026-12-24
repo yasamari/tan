@@ -3295,6 +3295,14 @@ paths:
             description: Filter images belonging to a specific post (ordered by page index)
             format: uuid
             type: string
+        - description: Only include general-rated (rating:g) artworks
+          explode: false
+          in: query
+          name: safe_mode
+          schema:
+            default: false
+            description: Only include general-rated (rating:g) artworks
+            type: boolean
         - description: Sort order
           explode: false
           in: query
@@ -3521,6 +3529,14 @@ paths:
             maximum: 48
             minimum: 1
             type: integer
+        - description: Only include general-rated (rating:g) artworks
+          explode: false
+          in: query
+          name: safe_mode
+          schema:
+            default: false
+            description: Only include general-rated (rating:g) artworks
+            type: boolean
       responses:
         "200":
           content:
@@ -3869,6 +3885,14 @@ paths:
           schema:
             default: false
             description: Include up to 4 recent sample image IDs per tag
+            type: boolean
+        - description: Only include general-rated (rating:g) sample images
+          explode: false
+          in: query
+          name: safe_mode
+          schema:
+            default: false
+            description: Only include general-rated (rating:g) sample images
             type: boolean
         - description: Maximum tags per page
           explode: false

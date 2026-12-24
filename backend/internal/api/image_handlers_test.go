@@ -253,6 +253,71 @@ func TestAPI_ListImagesShuffleWithSeedAndPagination(t *testing.T) {
 	assert.NotEqual(t, seedAFull, seedBFull)
 }
 
+func TestAPI_SafeModeFiltering(t *testing.T) {
+	harness := setupTestRouter(t, config.Config{
+		HTTP: config.HTTPConfig{EnableAPI: true},
+	})
+	h := harness.Router.Handler
+	store, err := do.Invoke[storage.Store](harness.Injector)
+	require.NoError(t, err)
+
+	cookie := loginTestUser(t, h)
+	ctx := context.Background()
+
+	base := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	imgG := seedTestImage(t, harness, store, "general.png", 4, 4, base.Add(1*time.Minute), false)
+	imgS := seedTestImage(t, harness, store, "sensitive.png", 4, 4, base.Add(2*time.Minute), false)
+	imgE := seedTestImage(t, harness, store, "explicit.png", 4, 4, base.Add(3*time.Minute), false)
+	imgUnrated := seedTestImage(t, harness, store, "unrated.png", 4, 4, base.Add(4*time.Minute), false)
+
+	emb := make([]float32, 1024)
+	emb[0] = 1.0
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID:   imgG.ID,
+		ModelID:   "test-model",
+		Tags:      []db.PredictedTagInput{{Name: "rating:g", Category: db.TagCategoryRating, Confidence: 0.95}},
+		Embedding: emb,
+	}))
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID:   imgS.ID,
+		ModelID:   "test-model",
+		Tags:      []db.PredictedTagInput{{Name: "rating:s", Category: db.TagCategoryRating, Confidence: 0.95}},
+		Embedding: emb,
+	}))
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID:   imgE.ID,
+		ModelID:   "test-model",
+		Tags:      []db.PredictedTagInput{{Name: "rating:e", Category: db.TagCategoryRating, Confidence: 0.95}},
+		Embedding: emb,
+	}))
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID:   imgUnrated.ID,
+		ModelID:   "test-model",
+		Tags:      []db.PredictedTagInput{{Name: "1girl", Category: db.TagCategoryGeneral, Confidence: 0.95}},
+		Embedding: emb,
+	}))
+
+	// Library list with safe_mode=true returns only rating:g.
+	safeRec := doJSON(t, h, http.MethodGet, "/api/v1/images?safe_mode=true", nil, cookie)
+	require.Equal(t, http.StatusOK, safeRec.Code, safeRec.Body.String())
+	var listResp struct {
+		Items []api.ImageSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(safeRec.Body.Bytes(), &listResp))
+	require.Len(t, listResp.Items, 1)
+	assert.Equal(t, imgG.ID.String(), listResp.Items[0].ID)
+
+	// Similar images with safe_mode=true returns only rating:g.
+	simRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+imgS.ID.String()+"/similar?safe_mode=true", nil, cookie)
+	require.Equal(t, http.StatusOK, simRec.Code, simRec.Body.String())
+	var simResp struct {
+		Items []api.SimilarImageResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(simRec.Body.Bytes(), &simResp))
+	require.Len(t, simResp.Items, 1)
+	assert.Equal(t, imgG.ID.String(), simResp.Items[0].ID)
+}
+
 func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	harness := setupTestRouter(t, config.Config{
 		HTTP: config.HTTPConfig{EnableAPI: true},

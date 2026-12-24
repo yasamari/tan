@@ -41,7 +41,7 @@ type ImageService interface {
 type LibraryService interface {
 	ListImages(ctx context.Context, params media.ListImagesParams) (*media.LibraryPage, string, error)
 	ListTrashedImages(ctx context.Context, reason, cursor string, limit int) (*media.TrashPage, string, error)
-	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) (*media.SimilarImagesResult, error)
+	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) (*media.SimilarImagesResult, error)
 }
 
 // TagService defines tag listing and category update operations required by the HTTP API.

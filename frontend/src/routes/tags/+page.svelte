@@ -27,6 +27,7 @@
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import TagList from '#lib/components/tags/TagList.svelte';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
+	import { safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
 		getTagDisplay,
@@ -181,6 +182,7 @@
 				sort,
 				only_used: !includeUnused,
 				include_samples: true,
+				safe_mode: safeMode.enabled || undefined,
 				limit: PAGE_SIZE,
 				offset,
 			});

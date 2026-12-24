@@ -31,6 +31,7 @@ func (s *TagService) ListTags(ctx context.Context, filter TagListFilter) (*TagLi
 		Sort:           filter.Sort,
 		OnlyUsed:       filter.OnlyUsed,
 		IncludeSamples: filter.IncludeSamples,
+		SafeMode:       filter.SafeMode,
 		Limit:          filter.Limit,
 		Offset:         filter.Offset,
 	})

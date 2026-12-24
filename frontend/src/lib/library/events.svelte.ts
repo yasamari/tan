@@ -203,6 +203,12 @@ class LibraryEventsStore {
 		return this.libraryViewCache.get(search) ?? null;
 	}
 
+	/** Clears cached library and similar-artwork views (e.g. when toggling safe mode). */
+	clearBrowseCaches() {
+		this.libraryViewCache.clear();
+		this.similarCache.clear();
+	}
+
 	/** Marks that the next return to the library route should restore scroll position. */
 	requestLibraryScrollRestore() {
 		this.pendingLibraryScrollRestore = true;

@@ -18,6 +18,7 @@ type ListTagsInput struct {
 	Sort           string `query:"sort" enum:"count,name,recent" default:"count" doc:"Sort order"`
 	OnlyUsed       bool   `query:"only_used" default:"true" doc:"Only include tags currently attached to at least one image"`
 	IncludeSamples bool   `query:"include_samples" default:"false" doc:"Include up to 4 recent sample image IDs per tag"`
+	SafeMode       bool   `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) sample images"`
 	Limit          int    `query:"limit" minimum:"1" maximum:"100" default:"50" doc:"Maximum tags per page"`
 	Offset         int    `query:"offset" minimum:"0" default:"0" doc:"Pagination offset"`
 }
@@ -85,6 +86,7 @@ func registerTagRoutes(group *huma.Group, tagSvc TagService, logger *slog.Logger
 			Sort:           input.Sort,
 			OnlyUsed:       input.OnlyUsed,
 			IncludeSamples: input.IncludeSamples,
+			SafeMode:       input.SafeMode,
 			Limit:          input.Limit,
 			Offset:         input.Offset,
 		})

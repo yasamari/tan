@@ -30,6 +30,7 @@
 		libraryEvents,
 		scheduleWindowScrollRestore,
 	} from '#lib/library/events.svelte.ts';
+	import { safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
 		getCachedTagCategory,
@@ -159,6 +160,7 @@
 		: untrack(() => libraryEvents.revision);
 	let lastBackgroundRevision = untrack(() => libraryEvents.backgroundRevision);
 	let lastRemovedSeq = untrack(() => libraryEvents.lastRemovedImage?.seq ?? 0);
+	let lastSafeMode = untrack(() => safeMode.enabled);
 	let hasPendingUpdates = $state(false);
 	let usedInitialCache = Boolean(initialCachedView);
 	let lastGridWidth = initialCachedView?.containerWidth ?? 0;
@@ -296,6 +298,18 @@
 		}
 	});
 
+	// Reload library when Safe Mode is toggled.
+	$effect(() => {
+		const currentSafe = safeMode.enabled;
+		if (currentSafe === lastSafeMode) return;
+		lastSafeMode = currentSafe;
+		pendingScrollRestoreY = null;
+		if (typeof window !== 'undefined') {
+			window.scrollTo({ top: 0, behavior: 'auto' });
+		}
+		void loadInitial(false);
+	});
+
 	// Remove rejected/deleted images in-place without refetching or losing scroll position.
 	$effect(() => {
 		const removed = libraryEvents.lastRemovedImage;
@@ -353,6 +367,7 @@
 			tagged,
 			group_by: groupBy,
 			post_id: postId || undefined,
+			safe_mode: safeMode.enabled || undefined,
 			sort,
 			seed: sort === 'shuffle' && seed ? seed : undefined,
 			cursor,
@@ -589,6 +604,22 @@
 						更新あり
 					</Button>
 				{/if}
+
+				<IconButton
+					variant={safeMode.enabled ? 'filled' : 'tonal'}
+					size="xs"
+					type="button"
+					aria-pressed={safeMode.enabled}
+					title={safeMode.enabled
+						? 'セーフモード: オン（全年齢のみ表示）'
+						: 'セーフモード: オフ'}
+					aria-label={safeMode.enabled
+						? 'セーフモードをオフにする'
+						: 'セーフモードをオンにする'}
+					onclick={() => safeMode.toggle()}
+				>
+					<Icon>shield</Icon>
+				</IconButton>
 
 				{#if !postId}
 					<Button

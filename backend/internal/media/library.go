@@ -18,6 +18,7 @@ type ListImagesParams struct {
 	Tagged      string
 	GroupBy     string
 	PostID      *uuid.UUID
+	SafeMode    bool
 	Sort        string
 	Seed        string
 	Cursor      string
@@ -48,6 +49,7 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 		Tagged:      params.Tagged,
 		GroupBy:     params.GroupBy,
 		PostID:      params.PostID,
+		SafeMode:    params.SafeMode,
 		Sort:        params.Sort,
 		Seed:        strings.TrimSpace(params.Seed),
 		Cursor:      cursor,
@@ -103,8 +105,8 @@ func (s *LibraryService) ListTrashedImages(ctx context.Context, reason, cursorRa
 }
 
 // ListSimilarImages returns visually similar images for imageID.
-func (s *LibraryService) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int) (*SimilarImagesResult, error) {
-	items, hasEmbedding, err := s.repo.ListSimilarImages(ctx, imageID, limit)
+func (s *LibraryService) ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) (*SimilarImagesResult, error) {
+	items, hasEmbedding, err := s.repo.ListSimilarImages(ctx, imageID, limit, safeMode)
 	if err != nil {
 		if mapped := mapNotFoundDirect(err); mapped != err {
 			return nil, mapped
