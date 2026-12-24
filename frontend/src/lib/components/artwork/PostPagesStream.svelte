@@ -10,12 +10,14 @@
 		pages,
 		currentImageId,
 		showOriginal = false,
+		zoomActual = false,
 		sheetMode = false,
 		onOpenPage,
 	}: {
 		pages: PostPageResponse[];
 		currentImageId: string;
 		showOriginal?: boolean;
+		zoomActual?: boolean;
 		sheetMode?: boolean;
 		onOpenPage?: (imageId: string) => void;
 	} = $props();
@@ -53,7 +55,11 @@
 			<figure
 				id={`post-page-${page.id}`}
 				class="post-page-figure"
-				style:max-width={hasDims ? `min(100%, ${page.width}px)` : undefined}
+				style:width={hasDims
+					? zoomActual
+						? `${page.width}px`
+						: `min(100%, calc(var(--page-max-h) * ${page.width} / ${page.height}), ${page.width}px)`
+					: undefined}
 			>
 				<div
 					class="post-page-media"
@@ -77,7 +83,11 @@
 							alt={`${pageNumber} ページ目`}
 							loading="lazy"
 							decoding="async"
-							class={['post-page-img', isLoaded && 'post-page-img-loaded']}
+							class={[
+								'post-page-img',
+								zoomActual && 'post-page-img-actual',
+								isLoaded && 'post-page-img-loaded',
+							]}
 							onload={() => {
 								libraryEvents.markUrlLoaded(src);
 								loadedUrls = { ...loadedUrls, [src]: true };
@@ -116,21 +126,23 @@
 
 <style>
 	.post-pages-stream {
+		--page-max-h: calc(100dvh - 4rem);
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0.75rem;
-		padding: 0.75rem 0 1.5rem;
+		gap: 0;
+		padding: 0 0 1.5rem;
 		background-color: var(--np-color-surface-container-lowest);
 	}
 
 	.post-pages-stream-sheet {
+		--page-max-h: 100dvh;
 		padding-bottom: 5.5rem;
 	}
 
 	.post-page-figure {
 		margin: 0;
-		width: 100%;
+		max-width: 100%;
 		scroll-margin-top: 4rem;
 	}
 
@@ -162,9 +174,15 @@
 		z-index: 1;
 		display: block;
 		width: 100%;
+		max-height: var(--page-max-h);
 		height: auto;
+		object-fit: contain;
 		opacity: 0;
 		transition: opacity var(--np-motion-expressive-default-effects);
+	}
+
+	.post-page-img-actual {
+		max-height: none;
 	}
 
 	.post-page-img-loaded {
