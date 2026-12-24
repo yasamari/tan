@@ -114,7 +114,7 @@
 		void (async () => {
 			try {
 				const res = await listSimilarImages(id, {
-					limit: 12,
+					limit: 48,
 					safe_mode: isSafe || undefined,
 				});
 				if (seq !== requestSeq) return;
