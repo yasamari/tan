@@ -22,9 +22,9 @@
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
-	const SWIPE_LOCK_PX = 8;
-	const SWIPE_VELOCITY_THRESHOLD = 0.45;
-	const SWIPE_TRANSITION_MS = 260;
+	const SWIPE_LOCK_PX = 6;
+	const SWIPE_VELOCITY_THRESHOLD = 0.3;
+	const SWIPE_TRANSITION_MS = 200;
 
 	let {
 		detail,
@@ -371,7 +371,18 @@
 			return;
 		}
 
-		if (frozenSlides !== null || swipeTransitioning) return;
+		if (frozenSlides !== null) {
+			const href = pendingSwipeHref;
+			resetSwipeState();
+			if (href) {
+				navigateNeighbor(href);
+			}
+		} else if (swipeTransitioning) {
+			clearSwipeTimers();
+			swipeTransitioning = false;
+			swipeOffset = 0;
+			activeSwipeSurface = null;
+		}
 
 		if (surface === 'stage' && onTapStage && activeTouchPointers.size <= 1) {
 			stageTapCandidate = true;
@@ -441,7 +452,7 @@
 
 		if (swipeAxis === 'pending') {
 			if (Math.hypot(dx, dy) < SWIPE_LOCK_PX) return;
-			if (Math.abs(dx) > Math.abs(dy) * 1.15) {
+			if (Math.abs(dx) > Math.abs(dy)) {
 				if (prevHref || nextHref) {
 					swipeAxis = 'horizontal';
 					swipeDragging = true;
@@ -564,15 +575,15 @@
 		}
 
 		const viewportWidth = Math.max(1, swipeStride - SWIPE_GAP);
-		const distanceThreshold = Math.max(72, viewportWidth * 0.22);
+		const distanceThreshold = Math.min(96, viewportWidth * 0.18);
 		const goPrev =
 			Boolean(prevHref && prevId) &&
 			(swipeOffset > distanceThreshold ||
-				(swipeVelocityX > SWIPE_VELOCITY_THRESHOLD && swipeOffset > 24));
+				(swipeVelocityX > SWIPE_VELOCITY_THRESHOLD && swipeOffset > 16));
 		const goNext =
 			Boolean(nextHref && nextId) &&
 			(swipeOffset < -distanceThreshold ||
-				(swipeVelocityX < -SWIPE_VELOCITY_THRESHOLD && swipeOffset < -24));
+				(swipeVelocityX < -SWIPE_VELOCITY_THRESHOLD && swipeOffset < -16));
 
 		if (goPrev && prevId && prevHref) {
 			commitSwipe('prev', prevId, prevHref);
@@ -1226,7 +1237,7 @@
 
 	@media (prefers-reduced-motion: no-preference) {
 		.swipe-track-transitioning {
-			transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+			transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 		}
 	}
 

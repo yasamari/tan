@@ -14,9 +14,9 @@
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
-	const SWIPE_LOCK_PX = 10;
-	const SWIPE_VELOCITY_THRESHOLD = 0.45;
-	const SWIPE_TRANSITION_MS = 260;
+	const SWIPE_LOCK_PX = 6;
+	const SWIPE_VELOCITY_THRESHOLD = 0.3;
+	const SWIPE_TRANSITION_MS = 200;
 
 	let {
 		pages,
@@ -404,8 +404,18 @@
 	}
 
 	function handlePointerDown(event: PointerEvent) {
-		if (frozenSwipe) return;
 		if (event.pointerType === 'mouse' && event.button !== 0) return;
+		if (frozenSwipe) {
+			const href = pendingSwipeHref;
+			resetSwipeState();
+			if (href) {
+				navigateNeighbor(href);
+			}
+		} else if (swipeTransitioning) {
+			clearSwipeTimers();
+			swipeTransitioning = false;
+			swipeOffset = 0;
+		}
 		if (event.pointerType === 'touch') {
 			if (event.isPrimary) activeTouchPointers.clear();
 			activeTouchPointers.add(event.pointerId);
@@ -467,7 +477,7 @@
 
 		if (swipeAxis === 'pending') {
 			if (Math.hypot(dx, dy) < SWIPE_LOCK_PX) return;
-			if (Math.abs(dx) > Math.abs(dy) * 1.25) {
+			if (Math.abs(dx) > Math.abs(dy)) {
 				swipeAxis = 'horizontal';
 				swipeDragging = true;
 				try {
@@ -532,7 +542,7 @@
 			if (wasHorizontal) {
 				if (event.type === 'pointerup') {
 					const width = streamElement?.clientWidth || window.innerWidth || 360;
-					const threshold = Math.min(120, width * 0.24);
+					const threshold = Math.min(96, width * 0.18);
 					if ((dx > threshold || vx > SWIPE_VELOCITY_THRESHOLD) && prevHref) {
 						commitSwipe('prev', prevHref);
 						return;
@@ -1077,7 +1087,7 @@
 
 	@media (prefers-reduced-motion: no-preference) {
 		.post-stage-track-transitioning {
-			transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+			transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
 		}
 	}
 
