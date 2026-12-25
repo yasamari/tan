@@ -1,22 +1,31 @@
 <script lang="ts">
-	import { IconButton } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { tick, untrack } from 'svelte';
-	import type { PostPageResponse } from '#lib/api/generated/model/index.ts';
+	import { SvelteSet } from 'svelte/reactivity';
+	import type { ArtworkPageDetailResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
-	import { computeMultiPageSwipePreview } from '#lib/components/artwork/multipage-preview.ts';
-	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
+	import ArtworkLightbox from '#lib/components/artwork/ArtworkLightbox.svelte';
+	import { isTypingTarget } from '#lib/components/artwork/artwork-detail.ts';
 	import {
-		isPlainLeftClick,
-		libraryEvents,
-	} from '#lib/library/events.svelte.ts';
+		computeMultiPageSwipePreview,
+		type SwipePreviewPage,
+	} from '#lib/components/artwork/multipage-preview.ts';
+	import StageNavButtons from '#lib/components/artwork/StageNavButtons.svelte';
+	import SwipeNeighborSlide from '#lib/components/artwork/SwipeNeighborSlide.svelte';
+	import { HorizontalSwipeController } from '#lib/components/artwork/swipe-controller.svelte.ts';
+	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
+	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import { isSafeRating, safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import { goto } from '$app/navigation';
 
-	const SWIPE_GAP = 16;
-	const SWIPE_LOCK_PX = 6;
-	const SWIPE_VELOCITY_THRESHOLD = 0.3;
-	const SWIPE_TRANSITION_MS = 200;
+	interface PostSwipeSnapshot {
+		currentId: string;
+		pages: ArtworkPageDetailResponse[];
+		prevId?: string;
+		nextId?: string;
+		prevPages?: readonly SwipePreviewPage[];
+		nextPages?: readonly SwipePreviewPage[];
+	}
 
 	let {
 		pages,
@@ -41,14 +50,14 @@
 		zoomActual = $bindable(false),
 		lightboxOpen = $bindable(false),
 	}: {
-		pages: PostPageResponse[];
+		pages: ArtworkPageDetailResponse[];
 		initialPageId: string;
 		activePageId: string;
 		activeTitle?: string;
 		prevId?: string;
 		nextId?: string;
-		prevPages?: PostPageResponse[];
-		nextPages?: PostPageResponse[];
+		prevPages?: readonly SwipePreviewPage[];
+		nextPages?: readonly SwipePreviewPage[];
 		prevHref?: string;
 		nextHref?: string;
 		sheetMode?: boolean;
@@ -64,6 +73,9 @@
 		lightboxOpen?: boolean;
 	} = $props();
 
+	const loadedUrls = new SvelteSet<string>();
+	const failedUrls = new SvelteSet<string>();
+
 	let streamElement = $state<HTMLElement | undefined>(undefined);
 	let trackElement = $state<HTMLDivElement | undefined>(undefined);
 	let streamWidth = $state(0);
@@ -71,50 +83,61 @@
 	let viewportHeight = $state(
 		typeof window !== 'undefined' ? window.innerHeight : 0,
 	);
-	let lightboxElement = $state<HTMLDialogElement | undefined>(undefined);
-	let loadedUrls = $state<Record<string, boolean>>({});
-	let failedUrls = $state<Record<string, boolean>>({});
 
-	let swipeOffset = $state(0);
-	let swipeDragging = $state(false);
-	let swipeTransitioning = $state(false);
-	let frozenSwipe = $state<{
-		currentId: string;
-		pages: PostPageResponse[];
-		prevId?: string;
-		nextId?: string;
-		prevPages?: PostPageResponse[];
-		nextPages?: PostPageResponse[];
-	} | null>(null);
+	function navigateNeighbor(href: string) {
+		if (onNavigate) {
+			onNavigate(href);
+			return;
+		}
+		void goto(href, { replace: true });
+	}
 
-	let activePointerId: number | null = null;
-	const activeTouchPointers = new Set<number>();
-	let swipeAxis: 'pending' | 'horizontal' | 'vertical' = 'pending';
-	let swipeStartX = 0;
-	let swipeStartY = 0;
-	let swipeLastX = 0;
-	let swipeLastTime = 0;
-	let swipeVelocityX = 0;
-	let swipeSlideDone = false;
-	let pendingSwipeHref: string | undefined;
-	let swipeFallbackTimer: number | undefined;
-	let swipeStallTimer: number | undefined;
-	let tapCandidate = false;
-	let tapPointerId: number | null = null;
-	let tapStartX = 0;
-	let tapStartY = 0;
+	const swipe = new HorizontalSwipeController<PostSwipeSnapshot>({
+		canSwipe: () => !zoomActual,
+		getPrev: () => ({ id: prevId, href: prevHref }),
+		getNext: () => ({ id: nextId, href: nextHref }),
+		getViewportWidth: () =>
+			streamElement?.clientWidth ||
+			(typeof window !== 'undefined' ? window.innerWidth : 360),
+		createSnapshot: () => ({
+			currentId: initialPageId,
+			pages,
+			prevId,
+			nextId,
+			prevPages,
+			nextPages,
+		}),
+		onNavigate: navigateNeighbor,
+		onTap: () => onTapStage?.(),
+		onCommittedFinished: () => {
+			const targetScrollY = restoreScrollY;
+			if (typeof window === 'undefined' || targetScrollY === undefined) return;
+			void tick().then(() => {
+				const maxScroll = Math.max(
+					0,
+					document.documentElement.scrollHeight - window.innerHeight,
+				);
+				window.scrollTo({
+					top: Math.max(0, Math.min(targetScrollY, maxScroll)),
+					behavior: 'instant',
+				});
+			});
+		},
+		ignoreSelector: 'button, a',
+		edgeResistance: 0.25,
+	});
 
 	let variant = $derived<'preview' | 'original'>(
 		showOriginal ? 'original' : 'preview',
 	);
-	let displayPages = $derived(frozenSwipe ? frozenSwipe.pages : pages);
-	let displayPrevId = $derived(frozenSwipe ? frozenSwipe.prevId : prevId);
-	let displayNextId = $derived(frozenSwipe ? frozenSwipe.nextId : nextId);
+	let displayPages = $derived(swipe.frozen ? swipe.frozen.pages : pages);
+	let displayPrevId = $derived(swipe.frozen ? swipe.frozen.prevId : prevId);
+	let displayNextId = $derived(swipe.frozen ? swipe.frozen.nextId : nextId);
 	let displayPrevPages = $derived(
-		frozenSwipe ? frozenSwipe.prevPages : prevPages,
+		swipe.frozen ? swipe.frozen.prevPages : prevPages,
 	);
 	let displayNextPages = $derived(
-		frozenSwipe ? frozenSwipe.nextPages : nextPages,
+		swipe.frozen ? swipe.frozen.nextPages : nextPages,
 	);
 
 	let previewViewportHeight = $derived(
@@ -162,8 +185,6 @@
 				: undefined,
 		),
 	);
-	let prevPreviewPages = $derived(prevPreview.pages);
-	let nextPreviewPages = $derived(nextPreview.pages);
 	let prevSrc = $derived(
 		displayPrevId ? imageFileUrl(displayPrevId, variant) : undefined,
 	);
@@ -171,10 +192,10 @@
 		displayNextId ? imageFileUrl(displayNextId, variant) : undefined,
 	);
 	let showSwipeNeighbors = $derived(
-		swipeDragging ||
-			swipeTransitioning ||
-			swipeOffset !== 0 ||
-			Boolean(frozenSwipe),
+		swipe.dragging ||
+			swipe.transitioning ||
+			swipe.offset !== 0 ||
+			Boolean(swipe.frozen),
 	);
 	let activePage = $derived(
 		pages.find((p) => p.id === activePageId) ?? pages[0],
@@ -185,133 +206,71 @@
 	let activePagePlaceholderUrl = $derived(
 		thumbHashToDataUrl(activePage?.thumbhash),
 	);
-	let lightboxSrc = $derived(
-		activePage && !activePageHiddenBySafeMode
-			? imageFileUrl(activePage.id, variant)
-			: '',
+	let activePageDims = $derived.by(() => {
+		if (!activePage) return undefined;
+		if (!showOriginal) {
+			const preview = activePage.variants.find((v) => v.kind === 'preview');
+			if (preview && preview.width > 0 && preview.height > 0) {
+				return { width: preview.width, height: preview.height };
+			}
+		}
+		if (
+			activePage.width &&
+			activePage.height &&
+			activePage.width > 0 &&
+			activePage.height > 0
+		) {
+			return { width: activePage.width, height: activePage.height };
+		}
+		return undefined;
+	});
+	let activePageSrc = $derived(
+		activePage ? imageFileUrl(activePage.id, variant) : '',
+	);
+	let activePageImgLoaded = $derived(
+		Boolean(
+			activePageSrc &&
+				(libraryEvents.hasLoadedUrl(activePageSrc) ||
+					loadedUrls.has(activePageSrc)),
+		),
 	);
 
-	function prefersReducedMotion(): boolean {
-		return (
-			typeof window !== 'undefined' &&
-			window.matchMedia('(prefers-reduced-motion: reduce)').matches
-		);
+	function markImageLoaded(url: string) {
+		loadedUrls.add(url);
+		libraryEvents.markUrlLoaded(url);
 	}
 
-	function clearSwipeTimers() {
-		if (swipeFallbackTimer !== undefined) {
-			window.clearTimeout(swipeFallbackTimer);
-			swipeFallbackTimer = undefined;
-		}
-		if (swipeStallTimer !== undefined) {
-			window.clearTimeout(swipeStallTimer);
-			swipeStallTimer = undefined;
-		}
-	}
-
-	function resetSwipeState() {
-		clearSwipeTimers();
-		frozenSwipe = null;
-		pendingSwipeHref = undefined;
-		swipeSlideDone = false;
-		swipeTransitioning = false;
-		swipeDragging = false;
-		swipeOffset = 0;
-		swipeVelocityX = 0;
-		activePointerId = null;
-		swipeAxis = 'pending';
-	}
-
-	function tryFinishCommittedSwipe() {
-		if (!frozenSwipe || !swipeSlideDone) return;
-		if (initialPageId === frozenSwipe.currentId) return;
-		const targetScrollY = restoreScrollY;
-		resetSwipeState();
-		if (typeof window === 'undefined' || targetScrollY === undefined) return;
-		void tick().then(() => {
-			const maxScroll = Math.max(
-				0,
-				document.documentElement.scrollHeight - window.innerHeight,
-			);
-			window.scrollTo({
-				top: Math.max(0, Math.min(targetScrollY, maxScroll)),
-				behavior: 'instant',
-			});
-		});
-	}
-
-	function handleSwipeTrackTransitionEnd(event?: TransitionEvent) {
-		if (
-			event &&
-			(event.target !== event.currentTarget ||
-				event.propertyName !== 'transform')
-		) {
-			return;
-		}
-		if (swipeFallbackTimer !== undefined) {
-			window.clearTimeout(swipeFallbackTimer);
-			swipeFallbackTimer = undefined;
-		}
-		if (frozenSwipe) {
-			swipeSlideDone = true;
-			swipeTransitioning = false;
-			if (pendingSwipeHref) {
-				const href = pendingSwipeHref;
-				pendingSwipeHref = undefined;
-				navigateNeighbor(href);
+	function syncCachedImages(node: HTMLImageElement, src: string) {
+		const check = (currentSrc: string) => {
+			if (node.complete && node.naturalWidth > 0) {
+				markImageLoaded(currentSrc);
 			}
-			tryFinishCommittedSwipe();
-			if (frozenSwipe !== null && swipeStallTimer === undefined) {
-				swipeStallTimer = window.setTimeout(resetSwipeState, 2000);
-			}
-		} else {
-			swipeTransitioning = false;
-		}
-	}
-
-	function commitSwipe(dir: 'prev' | 'next', targetHref: string) {
-		clearSwipeTimers();
-		const stride =
-			(streamElement?.clientWidth || window.innerWidth || 360) + SWIPE_GAP;
-		frozenSwipe = {
-			currentId: initialPageId,
-			pages,
-			prevId,
-			nextId,
-			prevPages,
-			nextPages,
 		};
-		pendingSwipeHref = targetHref;
-		swipeSlideDone = false;
-
-		if (prefersReducedMotion()) {
-			swipeTransitioning = false;
-			swipeOffset = dir === 'prev' ? stride : -stride;
-			handleSwipeTrackTransitionEnd();
-			return;
-		}
-
-		swipeTransitioning = true;
-		swipeOffset = dir === 'prev' ? stride : -stride;
-		swipeFallbackTimer = window.setTimeout(
-			() => handleSwipeTrackTransitionEnd(),
-			SWIPE_TRANSITION_MS + 60,
-		);
+		check(src);
+		return {
+			update(nextSrc: string) {
+				check(nextSrc);
+			},
+		};
 	}
 
 	$effect(() => {
-		const _currentId = initialPageId;
-		void _currentId;
+		const currentId = initialPageId;
 		untrack(() => {
-			if (frozenSwipe) {
-				tryFinishCommittedSwipe();
-			}
+			swipe.notifyCurrentIdChanged(currentId);
+		});
+	});
+
+	$effect(() => {
+		if (!zoomActual) return;
+		untrack(() => {
+			swipe.reset();
 		});
 	});
 
 	$effect(() => {
 		return () => {
-			clearSwipeTimers();
+			swipe.clearTimers();
 		};
 	});
 
@@ -321,7 +280,7 @@
 	$effect(() => {
 		const targetId = initialPageId;
 		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}`;
-		if (frozenSwipe || postKey === lastScrolledKey) return;
+		if (swipe.frozen || postKey === lastScrolledKey) return;
 		lastScrolledKey = postKey;
 
 		if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -419,215 +378,11 @@
 		};
 	});
 
-	// Sync native <dialog> lightbox state.
-	$effect(() => {
-		const el = lightboxElement;
-		if (!el) return;
-		if (lightboxOpen) {
-			if (!el.open) el.showModal();
-		} else if (el.open) {
-			el.close();
-		}
-	});
-
-	function navigateNeighbor(href: string) {
-		if (onNavigate) {
-			onNavigate(href);
-			return;
-		}
-		void goto(href, { replace: true });
-	}
-
-	function handleNeighborLinkClick(
-		event: MouseEvent,
-		href: string | undefined,
-	) {
-		if (!href || !isPlainLeftClick(event)) return;
-		event.preventDefault();
-		navigateNeighbor(href);
-	}
-
-	function handlePointerDown(event: PointerEvent) {
-		if (event.pointerType === 'mouse' && event.button !== 0) return;
-		if (frozenSwipe) {
-			const href = pendingSwipeHref;
-			resetSwipeState();
-			if (href) {
-				navigateNeighbor(href);
-			}
-		} else if (swipeTransitioning) {
-			clearSwipeTimers();
-			swipeTransitioning = false;
-			swipeOffset = 0;
-		}
-		if (event.pointerType === 'touch') {
-			if (event.isPrimary) activeTouchPointers.clear();
-			activeTouchPointers.add(event.pointerId);
-			if (activeTouchPointers.size > 1) {
-				tapCandidate = false;
-				tapPointerId = null;
-				activePointerId = null;
-				swipeDragging = false;
-				swipeOffset = 0;
-				swipeAxis = 'pending';
-				return;
-			}
-		}
-
-		const target = event.target as Element | null;
-		if (target?.closest('button, a')) return;
-
-		if (onTapStage) {
-			tapCandidate = true;
-			tapPointerId = event.pointerId;
-			tapStartX = event.clientX;
-			tapStartY = event.clientY;
-		}
-
-		if (zoomActual || (!prevHref && !nextHref)) return;
-
-		activePointerId = event.pointerId;
-		swipeAxis = 'pending';
-		swipeStartX = event.clientX;
-		swipeStartY = event.clientY;
-		swipeLastX = event.clientX;
-		swipeLastTime = event.timeStamp;
-		swipeVelocityX = 0;
-		swipeTransitioning = false;
-	}
-
-	function handlePointerMove(event: PointerEvent) {
-		if (
-			tapCandidate &&
-			event.pointerId === tapPointerId &&
-			Math.hypot(event.clientX - tapStartX, event.clientY - tapStartY) >=
-				SWIPE_LOCK_PX
-		) {
-			tapCandidate = false;
-			tapPointerId = null;
-		}
-
-		if (event.pointerId !== activePointerId) return;
-		if (event.pointerType === 'touch' && activeTouchPointers.size > 1) {
-			activePointerId = null;
-			swipeDragging = false;
-			swipeOffset = 0;
-			swipeAxis = 'pending';
-			return;
-		}
-
-		const dx = event.clientX - swipeStartX;
-		const dy = event.clientY - swipeStartY;
-
-		if (swipeAxis === 'pending') {
-			if (Math.hypot(dx, dy) < SWIPE_LOCK_PX) return;
-			if (Math.abs(dx) > Math.abs(dy)) {
-				swipeAxis = 'horizontal';
-				swipeDragging = true;
-				try {
-					(event.currentTarget as HTMLElement).setPointerCapture(
-						event.pointerId,
-					);
-				} catch {
-					// Ignore capture errors.
-				}
-			} else {
-				swipeAxis = 'vertical';
-				activePointerId = null;
-				return;
-			}
-		}
-
-		if (swipeAxis === 'horizontal') {
-			const dt = event.timeStamp - swipeLastTime;
-			if (dt > 0) {
-				const inst = (event.clientX - swipeLastX) / dt;
-				swipeVelocityX = swipeVelocityX * 0.4 + inst * 0.6;
-			}
-			swipeLastX = event.clientX;
-			swipeLastTime = event.timeStamp;
-
-			const atStartEdge = dx > 0 && !prevHref;
-			const atEndEdge = dx < 0 && !nextHref;
-			swipeOffset = atStartEdge || atEndEdge ? dx * 0.25 : dx;
-		}
-	}
-
-	function handlePointerEnd(event: PointerEvent) {
-		if (event.pointerType === 'touch') {
-			activeTouchPointers.delete(event.pointerId);
-		}
-
-		const wasTap =
-			tapCandidate &&
-			event.pointerId === tapPointerId &&
-			event.type === 'pointerup';
-		if (event.pointerId === tapPointerId) {
-			tapCandidate = false;
-			tapPointerId = null;
-		}
-
-		if (event.pointerId === activePointerId) {
-			activePointerId = null;
-			const wasHorizontal = swipeAxis === 'horizontal';
-			const dx = swipeOffset;
-			const vx = swipeVelocityX;
-			swipeAxis = 'pending';
-			swipeDragging = false;
-
-			try {
-				(event.currentTarget as HTMLElement).releasePointerCapture(
-					event.pointerId,
-				);
-			} catch {
-				// Ignore capture release errors.
-			}
-
-			if (wasHorizontal) {
-				if (event.type === 'pointerup') {
-					const width = streamElement?.clientWidth || window.innerWidth || 360;
-					const threshold = Math.min(96, width * 0.18);
-					if ((dx > threshold || vx > SWIPE_VELOCITY_THRESHOLD) && prevHref) {
-						commitSwipe('prev', prevHref);
-						return;
-					}
-					if ((dx < -threshold || vx < -SWIPE_VELOCITY_THRESHOLD) && nextHref) {
-						commitSwipe('next', nextHref);
-						return;
-					}
-				}
-
-				if (Math.abs(swipeOffset) < 1 || prefersReducedMotion()) {
-					swipeOffset = 0;
-					swipeTransitioning = false;
-				} else {
-					swipeTransitioning = true;
-					swipeOffset = 0;
-					swipeFallbackTimer = window.setTimeout(
-						() => handleSwipeTrackTransitionEnd(),
-						SWIPE_TRANSITION_MS + 60,
-					);
-				}
-				return;
-			}
-		}
-
-		if (wasTap) {
-			onTapStage?.();
-		}
-	}
-
 	function handleWindowKeydown(event: KeyboardEvent) {
+		if (event.defaultPrevented) return;
+		if (isTypingTarget(event.target)) return;
 		if (event.metaKey || event.ctrlKey || event.altKey) return;
-		const target = event.target as HTMLElement | null;
-		if (
-			target &&
-			(target.tagName === 'INPUT' ||
-				target.tagName === 'TEXTAREA' ||
-				target.isContentEditable)
-		) {
-			return;
-		}
+
 		if (event.key === 'f' || event.key === 'F') {
 			event.preventDefault();
 			if (sheetMode) {
@@ -658,13 +413,13 @@
 	class={[
 		'post-stage',
 		sheetMode && 'post-stage-sheet',
-		swipeDragging && 'post-stage-dragging',
+		swipe.dragging && 'post-stage-dragging',
 	]}
 	aria-label="作品ビューア"
-	onpointerdown={handlePointerDown}
-	onpointermove={handlePointerMove}
-	onpointerup={handlePointerEnd}
-	onpointercancel={handlePointerEnd}
+	onpointerdown={(event) => swipe.onPointerDown(event)}
+	onpointermove={(event) => swipe.onPointerMove(event)}
+	onpointerup={(event) => swipe.onPointerEnd(event)}
+	onpointercancel={(event) => swipe.onPointerEnd(event)}
 >
 	{#if prevSrc || nextSrc}
 		<div
@@ -678,159 +433,29 @@
 			<div
 				class={[
 					'post-swipe-neighbors-track',
-					swipeTransitioning && 'post-stage-track-transitioning',
+					swipe.transitioning && 'post-stage-track-transitioning',
 				]}
-				style:transform={swipeOffset !== 0
-					? `translate3d(${swipeOffset}px, 0, 0)`
+				style:transform={swipe.offset !== 0
+					? `translate3d(${swipe.offset}px, 0, 0)`
 					: undefined}
 			>
 				{#if prevSrc}
-					<div
-						class={[
-							'post-swipe-neighbor',
-							'post-swipe-neighbor-prev',
-							prevPreviewPages.length > 0 && 'post-swipe-neighbor-multipage',
-						]}
-					>
-						{#if prevPreviewPages.length > 0}
-							<div
-								class="post-swipe-neighbor-stack"
-								style:transform={prevPreview.offsetY !== 0
-									? `translate3d(0, ${prevPreview.offsetY}px, 0)`
-									: undefined}
-							>
-								{#each prevPreviewPages as p (p.id)}
-									{@const hasDims = Boolean(
-										p.width && p.height && p.width > 0 && p.height > 0,
-									)}
-									{@const pageBlocked =
-										safeMode.enabled && !isSafeRating(p.rating)}
-									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
-									<div
-										class="post-swipe-neighbor-page"
-										style:width={hasDims
-											? `min(100%, calc(var(--page-max-h) * ${p.width} / ${p.height}))`
-											: undefined}
-										style:aspect-ratio={hasDims
-											? `${p.width} / ${p.height}`
-											: undefined}
-									>
-										{#if pageBlocked}
-											{#if pPlaceholder}
-												<div
-													class="post-stage-placeholder"
-													style:background-image={`url("${pPlaceholder}")`}
-												></div>
-											{/if}
-											<div class="post-stage-safe-badge">
-												<Icon>shield</Icon>
-											</div>
-										{:else}
-											{@const pSrc = imageFileUrl(p.id, variant)}
-											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
-												<div
-													class="post-stage-placeholder"
-													style:background-image={`url("${pPlaceholder}")`}
-												></div>
-											{/if}
-											<img
-												src={pSrc}
-												alt=""
-												draggable="false"
-												class={[
-													'post-swipe-neighbor-stack-img',
-													hasDims && 'post-swipe-neighbor-stack-img-framed',
-												]}
-												onload={() => libraryEvents.markUrlLoaded(pSrc)}
-											>
-										{/if}
-									</div>
-								{/each}
-							</div>
-						{:else}
-							<img
-								src={prevSrc}
-								alt=""
-								draggable="false"
-								class="post-swipe-neighbor-img"
-								onload={() => libraryEvents.markUrlLoaded(prevSrc)}
-							>
-						{/if}
-					</div>
+					<SwipeNeighborSlide
+						direction="prev"
+						mode="post-stage"
+						imageSrc={prevSrc}
+						preview={prevPreview}
+						{variant}
+					/>
 				{/if}
 				{#if nextSrc}
-					<div
-						class={[
-							'post-swipe-neighbor',
-							'post-swipe-neighbor-next',
-							nextPreviewPages.length > 0 && 'post-swipe-neighbor-multipage',
-						]}
-					>
-						{#if nextPreviewPages.length > 0}
-							<div
-								class="post-swipe-neighbor-stack"
-								style:transform={nextPreview.offsetY !== 0
-									? `translate3d(0, ${nextPreview.offsetY}px, 0)`
-									: undefined}
-							>
-								{#each nextPreviewPages as p (p.id)}
-									{@const hasDims = Boolean(
-										p.width && p.height && p.width > 0 && p.height > 0,
-									)}
-									{@const pageBlocked =
-										safeMode.enabled && !isSafeRating(p.rating)}
-									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
-									<div
-										class="post-swipe-neighbor-page"
-										style:width={hasDims
-											? `min(100%, calc(var(--page-max-h) * ${p.width} / ${p.height}))`
-											: undefined}
-										style:aspect-ratio={hasDims
-											? `${p.width} / ${p.height}`
-											: undefined}
-									>
-										{#if pageBlocked}
-											{#if pPlaceholder}
-												<div
-													class="post-stage-placeholder"
-													style:background-image={`url("${pPlaceholder}")`}
-												></div>
-											{/if}
-											<div class="post-stage-safe-badge">
-												<Icon>shield</Icon>
-											</div>
-										{:else}
-											{@const pSrc = imageFileUrl(p.id, variant)}
-											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
-												<div
-													class="post-stage-placeholder"
-													style:background-image={`url("${pPlaceholder}")`}
-												></div>
-											{/if}
-											<img
-												src={pSrc}
-												alt=""
-												draggable="false"
-												class={[
-													'post-swipe-neighbor-stack-img',
-													hasDims && 'post-swipe-neighbor-stack-img-framed',
-												]}
-												onload={() => libraryEvents.markUrlLoaded(pSrc)}
-											>
-										{/if}
-									</div>
-								{/each}
-							</div>
-						{:else}
-							<img
-								src={nextSrc}
-								alt=""
-								draggable="false"
-								class="post-swipe-neighbor-img"
-								onload={() => libraryEvents.markUrlLoaded(nextSrc)}
-							>
-						{/if}
-					</div>
+					<SwipeNeighborSlide
+						direction="next"
+						mode="post-stage"
+						imageSrc={nextSrc}
+						preview={nextPreview}
+						{variant}
+					/>
 				{/if}
 			</div>
 		</div>
@@ -840,12 +465,12 @@
 		bind:this={trackElement}
 		class={[
 			'post-stage-track',
-			swipeTransitioning && 'post-stage-track-transitioning',
+			swipe.transitioning && 'post-stage-track-transitioning',
 		]}
-		style:transform={swipeOffset !== 0
-			? `translate3d(${swipeOffset}px, 0, 0)`
+		style:transform={swipe.offset !== 0
+			? `translate3d(${swipe.offset}px, 0, 0)`
 			: undefined}
-		ontransitionend={handleSwipeTrackTransitionEnd}
+		ontransitionend={(event) => swipe.onTransitionEnd(event)}
 	>
 		{#each displayPages as page, idx (page.id)}
 			{@const src = imageFileUrl(page.id, variant)}
@@ -853,8 +478,8 @@
 			{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(page.rating)}
 			{@const preloaded = !hiddenBySafeMode && libraryEvents.hasLoadedUrl(src)}
 			{@const isLoaded =
-				!hiddenBySafeMode && (preloaded || Boolean(loadedUrls[src]))}
-			{@const isFailed = !hiddenBySafeMode && Boolean(failedUrls[src])}
+				!hiddenBySafeMode && (preloaded || loadedUrls.has(src))}
+			{@const isFailed = !hiddenBySafeMode && failedUrls.has(src)}
 			{@const hasDims = Boolean(
 				page.width && page.height && page.width > 0 && page.height > 0,
 			)}
@@ -898,6 +523,7 @@
 							></div>
 						{/if}
 						<img
+							use:syncCachedImages={src}
 							{src}
 							alt={`${idx + 1} ページ目`}
 							loading={idx <= 1 || page.id === initialPageId || preloaded
@@ -912,12 +538,9 @@
 								preloaded && 'post-stage-img-instant',
 								isLoaded && 'post-stage-img-loaded',
 							]}
-							onload={() => {
-								libraryEvents.markUrlLoaded(src);
-								loadedUrls = { ...loadedUrls, [src]: true };
-							}}
+							onload={() => markImageLoaded(src)}
 							onerror={() => {
-								failedUrls = { ...failedUrls, [src]: true };
+								failedUrls.add(src);
 							}}
 						>
 					{:else}
@@ -934,116 +557,36 @@
 		<span class="variant-pill">オリジナル</span>
 	{/if}
 
-	{#if showNavButtons && !immersive && (prevHref || nextHref)}
-		<div class="stage-nav-overlay">
-			<div class="stage-nav-slot stage-nav-prev">
-				<IconButton
-					variant="tonal"
-					size="m"
-					class="stage-nav-btn"
-					href={prevHref}
-					disabled={!prevHref}
-					title="前の作品 (←)"
-					aria-label="前の作品"
-					onclick={(event) => handleNeighborLinkClick(event, prevHref)}
-				>
-					<Icon>chevron_left</Icon>
-				</IconButton>
-			</div>
-
-			<div class="stage-nav-slot stage-nav-next">
-				<IconButton
-					variant="tonal"
-					size="m"
-					class="stage-nav-btn"
-					href={nextHref}
-					disabled={!nextHref}
-					title="次の作品 (→)"
-					aria-label="次の作品"
-					onclick={(event) => handleNeighborLinkClick(event, nextHref)}
-				>
-					<Icon>chevron_right</Icon>
-				</IconButton>
-			</div>
-		</div>
+	{#if showNavButtons && !immersive}
+		<StageNavButtons
+			{prevHref}
+			{nextHref}
+			variant="post-stage"
+			onNavigate={navigateNeighbor}
+		/>
 	{/if}
 </section>
 
-<dialog
-	bind:this={lightboxElement}
-	class="post-lightbox"
-	aria-label={`${activeTitle || '作品'} 全画面表示`}
-	onclose={() => {
-		lightboxOpen = false;
-	}}
-	onclick={(event) => {
-		if (event.target === lightboxElement) {
-			lightboxOpen = false;
-		}
-	}}
-	onkeydown={(event) => {
-		if (event.key === 'Escape') {
-			lightboxOpen = false;
-		}
-	}}
->
-	<div class="lightbox-header">
-		<span class="lightbox-title">{activeTitle}</span>
-		<div class="lightbox-actions">
-			<IconButton
-				type="button"
-				toggle
-				bind:selected={showOriginal}
-				aria-label="オリジナル画像表示"
-				title={showOriginal ? 'プレビュー表示へ' : 'オリジナル表示へ'}
-			>
-				<Icon>high_quality</Icon>
-			</IconButton>
-			<IconButton
-				type="button"
-				aria-label="全画面表示を閉じる"
-				title="閉じる (Esc)"
-				onclick={() => {
-					lightboxOpen = false;
-				}}
-			>
-				<Icon>close</Icon>
-			</IconButton>
-		</div>
-	</div>
-	{#if activePageHiddenBySafeMode}
-		<div class="lightbox-body">
-			<div class="lightbox-safe-cover">
-				{#if activePagePlaceholderUrl}
-					<img
-						src={activePagePlaceholderUrl}
-						alt=""
-						aria-hidden="true"
-						class="lightbox-image"
-						draggable="false"
-					>
-				{/if}
-				<div class="post-stage-safe-badge" role="status">
-					<Icon>shield</Icon>
-					<span>セーフモードで非表示</span>
-				</div>
-			</div>
-		</div>
-	{:else if lightboxSrc}
-		<div class="lightbox-body">
-			<img
-				src={lightboxSrc}
-				alt={activeTitle}
-				class="lightbox-image"
-				draggable="false"
-			>
-		</div>
-	{/if}
-</dialog>
+{#if activePage}
+	<ArtworkLightbox
+		bind:open={lightboxOpen}
+		bind:showOriginal
+		imageId={activePage.id}
+		title={activeTitle}
+		placeholderUrl={activePagePlaceholderUrl}
+		activeDims={activePageDims}
+		hiddenBySafeMode={activePageHiddenBySafeMode}
+		currentImgLoaded={activePageImgLoaded}
+		showNavButtons={false}
+		enableSwipe={false}
+		onImageLoad={markImageLoaded}
+	/>
+{/if}
 
 <style>
 	.post-stage {
 		--page-max-h: calc(100dvh - 4rem);
+		--_swipe-gap: 1rem;
 		position: relative;
 		width: 100%;
 		min-height: calc(100dvh - 4rem);
@@ -1086,66 +629,6 @@
 		width: 100%;
 		height: 100%;
 		will-change: transform;
-	}
-
-	.post-swipe-neighbor {
-		position: absolute;
-		inset: 0;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		overflow: hidden;
-		background-color: var(--np-color-surface-container-lowest);
-	}
-
-	.post-swipe-neighbor-multipage {
-		align-items: flex-start;
-	}
-
-	.post-swipe-neighbor-stack {
-		display: flex;
-		flex-direction: column;
-		align-items: center;
-		gap: 0.25rem;
-		width: 100%;
-	}
-
-	.post-swipe-neighbor-page {
-		position: relative;
-		max-width: 100%;
-		overflow: hidden;
-		background-color: var(--np-color-surface-container-low);
-	}
-
-	.post-swipe-neighbor-stack-img {
-		position: relative;
-		z-index: 1;
-		display: block;
-		width: 100%;
-		max-height: var(--page-max-h);
-		height: auto;
-		object-fit: contain;
-	}
-
-	.post-swipe-neighbor-stack-img-framed {
-		height: 100%;
-	}
-
-	.post-swipe-neighbor-prev {
-		transform: translateX(calc(-100% - 1rem));
-	}
-
-	.post-swipe-neighbor-next {
-		transform: translateX(calc(100% + 1rem));
-	}
-
-	.post-swipe-neighbor-img {
-		display: block;
-		max-width: 100%;
-		max-height: 100%;
-		width: auto;
-		height: auto;
-		object-fit: contain;
 	}
 
 	.post-stage-track {
@@ -1255,15 +738,6 @@
 		--np-icon-size: 1.25rem;
 	}
 
-	.lightbox-safe-cover {
-		position: relative;
-		width: 100%;
-		height: 100%;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-	}
-
 	.variant-pill {
 		position: fixed;
 		inset-block-start: 4.75rem;
@@ -1277,95 +751,5 @@
 		font-weight: 500;
 		backdrop-filter: blur(4px);
 		pointer-events: none;
-	}
-
-	.stage-nav-overlay {
-		position: sticky;
-		inset-block-end: 50dvh;
-		height: 0;
-		pointer-events: none;
-		z-index: 5;
-	}
-
-	.stage-nav-slot {
-		position: absolute;
-		top: 0;
-		transform: translateY(-50%);
-		pointer-events: auto;
-		opacity: 0.75;
-		transition: opacity var(--np-motion-expressive-fast-effects);
-	}
-
-	.stage-nav-slot:hover,
-	.stage-nav-slot:focus-within {
-		opacity: 1;
-	}
-
-	.stage-nav-prev {
-		inset-inline-start: 0.75rem;
-	}
-
-	.stage-nav-next {
-		inset-inline-end: 0.75rem;
-	}
-
-	.post-lightbox {
-		width: 100vw;
-		height: 100dvh;
-		max-width: none;
-		max-height: none;
-		margin: 0;
-		padding: 0;
-		border: none;
-		background-color: rgba(8, 10, 12, 0.96);
-		color: #f7fafe;
-	}
-
-	.post-lightbox::backdrop {
-		background-color: rgba(8, 10, 12, 0.96);
-	}
-
-	.post-lightbox[open] {
-		display: flex;
-		flex-direction: column;
-	}
-
-	.lightbox-header {
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 1rem;
-		padding: 0.75rem 1rem;
-		flex-shrink: 0;
-		--np-icon-button-icon-color: #f7fafe;
-	}
-
-	.lightbox-title {
-		font-size: 0.9375rem;
-		font-weight: 500;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-	}
-
-	.lightbox-actions {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-	}
-
-	.lightbox-body {
-		flex: 1;
-		min-height: 0;
-		display: flex;
-		align-items: center;
-		justify-content: center;
-		padding: 0 1rem 1rem;
-	}
-
-	.lightbox-image {
-		max-width: 100%;
-		max-height: 100%;
-		object-fit: contain;
 	}
 </style>

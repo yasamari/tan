@@ -83,7 +83,7 @@
 
 	const initialBreakpoint = detectBreakpoint();
 	const initialIsArtworkRoute = untrack(() =>
-		page.url.pathname.startsWith('/images/'),
+		page.url.pathname.startsWith('/artworks/'),
 	);
 
 	let breakpoint = $state<Breakpoint>(initialBreakpoint);
@@ -98,7 +98,7 @@
 	let uploadDialogOpen = $state(false);
 
 	let currentPath = $derived(page.url.pathname);
-	let isArtworkRoute = $derived(currentPath.startsWith('/images/'));
+	let isArtworkRoute = $derived(currentPath.startsWith('/artworks/'));
 	let showNavRail = $derived(
 		breakpoint !== 'compact' && !(isArtworkRoute && isArtworkSheetWidth),
 	);

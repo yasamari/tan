@@ -413,6 +413,24 @@ func (r *BunImageRepository) ListTrashedImages(ctx context.Context, filter Trash
 	}, nil
 }
 
+// ListLibraryItemsByIDs fetches summary library rows for the specified active image IDs in one query.
+func (r *BunImageRepository) ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]LibraryImageItem, error) {
+	result := make(map[uuid.UUID]LibraryImageItem, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var items []LibraryImageItem
+	if err := applyLibrarySummarySelect(r.conn(ctx).NewSelect().Model((*Image)(nil))).
+		Where("i.id IN (?) AND i.deleted_at IS NULL", bun.In(ids)).
+		Scan(ctx, &items); err != nil {
+		return nil, fmt.Errorf("list library items by ids: %w", err)
+	}
+	for _, item := range items {
+		result[item.ID] = item
+	}
+	return result, nil
+}
+
 // GetImageDetail fetches image metadata and variants for an active (non-trashed) image.
 func (r *BunImageRepository) GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error) {
 	img, err := r.GetImageByID(ctx, id)

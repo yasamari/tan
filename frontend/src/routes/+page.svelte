@@ -12,14 +12,14 @@
 	import { Icon } from 'noph-ui/icons';
 	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
-	import { listImages } from '#lib/api/generated/endpoints.ts';
+	import { listArtworks, listImages } from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
-		ListImagesGroupBy,
 		ListImagesSort,
 		ListImagesTagged,
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
 		type MasonryDensity,
@@ -40,6 +40,8 @@
 	} from '#lib/tags/tag-meta.ts';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
+
+	type LibraryGroupBy = 'none' | 'post';
 
 	const SORT_LABELS: Record<ListImagesSort, string> = {
 		newest: '追加日時の新しい順',
@@ -79,7 +81,7 @@
 		sort: ListImagesSort;
 		seed: string;
 		tagged: ListImagesTagged;
-		groupBy: ListImagesGroupBy;
+		groupBy: LibraryGroupBy;
 	} {
 		const seen = new Set<string>();
 		const tokens: SearchTagToken[] = [];
@@ -115,7 +117,7 @@
 		const tagged: ListImagesTagged =
 			rawTagged && VALID_TAGGED.has(rawTagged) ? rawTagged : 'all';
 		const rawGroupBy = searchParams.get('group_by');
-		const groupBy: ListImagesGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
+		const groupBy: LibraryGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
 
 		return { tokens, query, sort, seed, tagged, groupBy };
 	}
@@ -129,7 +131,7 @@
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
 	let seed = $state(initialUrlState.seed);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
-	let groupBy = $state<ListImagesGroupBy>(initialUrlState.groupBy);
+	let groupBy = $state<LibraryGroupBy>(initialUrlState.groupBy);
 	let density = $state<MasonryDensity>(
 		initialCachedView ? initialCachedView.density : 'comfortable',
 	);
@@ -232,6 +234,7 @@
 			if (shouldRestore) {
 				libraryEvents.setNavPagination(
 					page.url.search,
+					groupBy === 'post' ? 'artworks' : 'images',
 					buildApiParams(),
 					nextCursor,
 				);
@@ -253,6 +256,7 @@
 			if (cached) {
 				libraryEvents.setNavPagination(
 					page.url.search,
+					groupBy === 'post' ? 'artworks' : 'images',
 					buildApiParams(),
 					cached.nextCursor,
 				);
@@ -267,7 +271,7 @@
 		}
 	});
 
-	// Sync when URL search params change (e.g. clicking a tag on /tags or /images/[id], or back/forward).
+	// Sync when URL search params change (e.g. clicking a tag on /tags or /artworks/[id], or back/forward).
 	$effect(() => {
 		const search = page.url.search;
 		if (search === lastUrlSignature) return;
@@ -417,12 +421,30 @@
 			exclude_tags: excludeTags.length > 0 ? excludeTags : undefined,
 			q: query || undefined,
 			tagged,
-			group_by: groupBy,
 			safe_mode: safeMode.enabled || undefined,
 			sort,
 			seed: sort === 'shuffle' && seed ? seed : undefined,
 			cursor,
 			limit: 60,
+		};
+	}
+
+	async function fetchLibraryPage(
+		mode: 'artworks' | 'images',
+		params: ReturnType<typeof buildApiParams>,
+	): Promise<{ items: ImageSummaryResponse[]; nextCursor?: string }> {
+		if (mode === 'artworks') {
+			const res = await listArtworks(params);
+			libraryEvents.rememberArtworkPages(res.items);
+			return {
+				items: res.items.map(artworkSummaryToImageSummary),
+				nextCursor: res.next_cursor,
+			};
+		}
+		const res = await listImages(params);
+		return {
+			items: res.items,
+			nextCursor: res.next_cursor,
 		};
 	}
 
@@ -436,11 +458,12 @@
 		}
 
 		try {
+			const mode = groupBy === 'post' ? 'artworks' : 'images';
 			const params = buildApiParams();
-			const res = await listImages(params);
+			const res = await fetchLibraryPage(mode, params);
 			if (seq !== activeFetchSeq) return;
 			items = res.items;
-			nextCursor = res.next_cursor;
+			nextCursor = res.nextCursor;
 			const target = currentTargetUrl;
 			const qIndex = target.indexOf('?');
 			const searchKey = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -448,7 +471,7 @@
 				res.items.map((item) => item.id),
 				target,
 			);
-			libraryEvents.setNavPagination(searchKey, params, res.next_cursor);
+			libraryEvents.setNavPagination(searchKey, mode, params, res.nextCursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {
@@ -473,14 +496,18 @@
 		loadingMore = true;
 
 		try {
+			const mode = groupBy === 'post' ? 'artworks' : 'images';
 			const params = buildApiParams();
-			const res = await listImages({ ...params, cursor: nextCursor });
+			const res = await fetchLibraryPage(mode, {
+				...params,
+				cursor: nextCursor,
+			});
 			if (seq !== activeFetchSeq) return;
 
 			const existingIds = new Set(items.map((item) => item.id));
 			const appended = res.items.filter((item) => !existingIds.has(item.id));
 			items = [...items, ...appended];
-			nextCursor = res.next_cursor;
+			nextCursor = res.nextCursor;
 			const target = currentTargetUrl;
 			const qIndex = target.indexOf('?');
 			const searchKey = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -488,7 +515,7 @@
 				items.map((item) => item.id),
 				target,
 			);
-			libraryEvents.setNavPagination(searchKey, params, res.next_cursor);
+			libraryEvents.setNavPagination(searchKey, mode, params, res.nextCursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {

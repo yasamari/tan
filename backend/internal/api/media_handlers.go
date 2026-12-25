@@ -48,16 +48,6 @@ type ImageSummaryResponse struct {
 	PostImageCount   int       `json:"post_image_count" doc:"Total active images belonging to the same source post (1 when standalone)"`
 }
 
-// PostPageResponse identifies one active page inside a multi-image source post.
-type PostPageResponse struct {
-	ID        string  `json:"id" format:"uuid"`
-	PageIndex int     `json:"page_index"`
-	ThumbHash *string `json:"thumbhash,omitempty"`
-	Width     *int    `json:"width,omitempty"`
-	Height    *int    `json:"height,omitempty"`
-	Rating    *string `json:"rating,omitempty"`
-}
-
 // PostAuthorResponse exposes normalized external creator information linked to a post.
 type PostAuthorResponse struct {
 	ID         string  `json:"id" format:"uuid"`
@@ -68,19 +58,16 @@ type PostAuthorResponse struct {
 	TagID      *int64  `json:"tag_id,omitempty"`
 }
 
-// ImagePostResponse exposes normalized external source post metadata, nested author, and sibling pages.
-type ImagePostResponse struct {
-	ID             string              `json:"id" format:"uuid"`
-	Site           string              `json:"site"`
-	ExternalID     string              `json:"external_id"`
-	SourceURL      string              `json:"source_url"`
-	SourceMediaURL *string             `json:"source_media_url,omitempty"`
-	Title          *string             `json:"title,omitempty"`
-	Caption        *string             `json:"caption,omitempty"`
-	Author         *PostAuthorResponse `json:"author,omitempty"`
-	PostedAt       *time.Time          `json:"posted_at,omitempty"`
-	PageIndex      int                 `json:"page_index"`
-	Pages          []PostPageResponse  `json:"pages" nullable:"false"`
+// ArtworkPostResponse exposes normalized external source post metadata and nested author for an artwork.
+type ArtworkPostResponse struct {
+	ID         string              `json:"id" format:"uuid"`
+	Site       string              `json:"site"`
+	ExternalID string              `json:"external_id"`
+	SourceURL  string              `json:"source_url"`
+	Title      *string             `json:"title,omitempty"`
+	Caption    *string             `json:"caption,omitempty"`
+	Author     *PostAuthorResponse `json:"author,omitempty"`
+	PostedAt   *time.Time          `json:"posted_at,omitempty"`
 }
 
 // ImageValidationResponse exposes pre-stage validation/classification scores on artwork detail.
@@ -117,22 +104,48 @@ type ImageTagResponse struct {
 	UpdatedAt    time.Time         `json:"updated_at" doc:"Tag assignment update timestamp"`
 }
 
-// ImageDetailResponse represents full metadata, variants, and tags for a single artwork.
-type ImageDetailResponse struct {
-	ID               string                 `json:"id" format:"uuid" doc:"Image ID"`
-	OriginalFilename string                 `json:"original_filename" doc:"Sanitized original filename"`
-	MimeType         string                 `json:"mime_type" doc:"Detected MIME type"`
-	SizeBytes        int64                  `json:"size_bytes" doc:"Original file size in bytes"`
-	SHA256           string                 `json:"sha256" doc:"Hex-encoded SHA-256 digest of the original file"`
-	Width            *int                   `json:"width,omitempty" doc:"Image width in pixels if known"`
-	Height           *int                   `json:"height,omitempty" doc:"Image height in pixels if known"`
-	ThumbHash        *string                `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
-	CreatedAt        time.Time              `json:"created_at" doc:"Upload timestamp"`
-	HasEmbedding     bool                   `json:"has_embedding" doc:"Whether a visual similarity embedding is stored"`
-	Variants         []ImageVariantResponse   `json:"variants" nullable:"false" doc:"Available generated image variants"`
-	Tags             []ImageTagResponse       `json:"tags" nullable:"false" doc:"Active tags attached to this artwork"`
-	Posts            []ImagePostResponse      `json:"posts" nullable:"false" doc:"Linked external source posts and sibling pages"`
-	Validation       *ImageValidationResponse `json:"validation,omitempty" doc:"Pre-stage validation and classification summary"`
+// ArtworkPageSummaryResponse represents one page inside an artwork summary listing.
+type ArtworkPageSummaryResponse struct {
+	ID               string     `json:"id" format:"uuid" doc:"Image ID"`
+	PageIndex        int        `json:"page_index" doc:"0-based page index within the artwork"`
+	OriginalFilename string     `json:"original_filename" doc:"Sanitized original filename"`
+	MimeType         string     `json:"mime_type" doc:"Detected MIME type"`
+	SizeBytes        int64      `json:"size_bytes" doc:"Original file size in bytes"`
+	Width            *int       `json:"width,omitempty" doc:"Image width in pixels if known"`
+	Height           *int       `json:"height,omitempty" doc:"Image height in pixels if known"`
+	ThumbHash        *string    `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
+	HasThumbnail     bool       `json:"has_thumbnail" doc:"Whether a WebP thumbnail variant is available"`
+	HasPreview       bool       `json:"has_preview" doc:"Whether a WebP preview variant is available"`
+	ThumbnailWidth   *int       `json:"thumbnail_width,omitempty" doc:"Thumbnail width in pixels if generated"`
+	ThumbnailHeight  *int       `json:"thumbnail_height,omitempty" doc:"Thumbnail height in pixels if generated"`
+	TagCount         int        `json:"tag_count" doc:"Count of active tags attached to this page"`
+	Rating           *string    `json:"rating,omitempty" doc:"Primary rating tag if assigned"`
+	PostedAt         *time.Time `json:"posted_at,omitempty" doc:"Original publication timestamp from source post if available"`
+	CreatedAt        time.Time  `json:"created_at" doc:"Upload timestamp"`
+}
+
+// ArtworkPageDetailResponse is a strict superset of ArtworkPageSummaryResponse including full metadata, variants, tags, and validation.
+type ArtworkPageDetailResponse struct {
+	ArtworkPageSummaryResponse
+	SHA256       string                   `json:"sha256" doc:"Hex-encoded SHA-256 digest of the original file"`
+	HasEmbedding bool                     `json:"has_embedding" doc:"Whether a visual similarity embedding is stored"`
+	Variants     []ImageVariantResponse   `json:"variants" nullable:"false" doc:"Available generated image variants"`
+	Tags         []ImageTagResponse       `json:"tags" nullable:"false" doc:"Active tags attached to this page"`
+	Validation   *ImageValidationResponse `json:"validation,omitempty" doc:"Pre-stage validation and classification summary"`
+}
+
+// ArtworkSummaryResponse represents one artwork item (1 or more ordered pages plus source posts) in the artworks listing.
+type ArtworkSummaryResponse struct {
+	ID    string                       `json:"id" format:"uuid" doc:"Representative image ID of the artwork"`
+	Pages []ArtworkPageSummaryResponse `json:"pages" nullable:"false" doc:"Ordered pages belonging to this artwork"`
+	Posts []ArtworkPostResponse        `json:"posts" nullable:"false" doc:"Linked external source posts"`
+}
+
+// ArtworkDetailResponse represents full detail for an artwork (all pages and linked source posts).
+type ArtworkDetailResponse struct {
+	ID    string                      `json:"id" format:"uuid" doc:"Requested image ID within the artwork"`
+	Pages []ArtworkPageDetailResponse `json:"pages" nullable:"false" doc:"Ordered pages with complete metadata, variants, tags, and validation"`
+	Posts []ArtworkPostResponse       `json:"posts" nullable:"false" doc:"Linked external source posts"`
 }
 
 type UploadImageInput struct {
@@ -248,6 +261,90 @@ func toImageTagResponses(tags []media.ImageTag) []ImageTagResponse {
 		})
 	}
 	return out
+}
+
+func toArtworkPostResponses(posts []media.ArtworkPost) []ArtworkPostResponse {
+	out := make([]ArtworkPostResponse, 0, len(posts))
+	for _, dp := range posts {
+		var authorResp *PostAuthorResponse
+		if dp.Author != nil {
+			authorResp = &PostAuthorResponse{
+				ID:         dp.Author.ID.String(),
+				ExternalID: dp.Author.ExternalID,
+				Name:       dp.Author.Name,
+				Handle:     dp.Author.Handle,
+				URL:        dp.Author.URL,
+				TagID:      dp.Author.TagID,
+			}
+		}
+		out = append(out, ArtworkPostResponse{
+			ID:         dp.ID.String(),
+			Site:       dp.Site,
+			ExternalID: dp.ExternalID,
+			SourceURL:  dp.SourceURL,
+			Title:      dp.Title,
+			Caption:    dp.Caption,
+			Author:     authorResp,
+			PostedAt:   dp.PostedAt,
+		})
+	}
+	return out
+}
+
+func toArtworkPageSummaryResponse(p media.ArtworkPageSummary) ArtworkPageSummaryResponse {
+	return ArtworkPageSummaryResponse{
+		ID:               p.ID.String(),
+		PageIndex:        p.PageIndex,
+		OriginalFilename: p.OriginalFilename,
+		MimeType:         p.MimeType,
+		SizeBytes:        p.SizeBytes,
+		Width:            p.Width,
+		Height:           p.Height,
+		ThumbHash:        p.ThumbHash,
+		HasThumbnail:     p.HasThumbnail,
+		HasPreview:       p.HasPreview,
+		ThumbnailWidth:   p.ThumbnailWidth,
+		ThumbnailHeight:  p.ThumbnailHeight,
+		TagCount:         p.TagCount,
+		Rating:           p.Rating,
+		PostedAt:         p.PostedAt,
+		CreatedAt:        p.CreatedAt,
+	}
+}
+
+func toArtworkPageDetailResponse(p media.ArtworkPageDetail) ArtworkPageDetailResponse {
+	variants := make([]ImageVariantResponse, 0, len(p.Variants))
+	for _, v := range p.Variants {
+		variants = append(variants, ImageVariantResponse{
+			ID:        v.ID.String(),
+			Kind:      v.Kind,
+			MimeType:  v.MimeType,
+			SizeBytes: v.SizeBytes,
+			Width:     v.Width,
+			Height:    v.Height,
+			UpdatedAt: v.UpdatedAt,
+		})
+	}
+	var valResp *ImageValidationResponse
+	if p.Validation != nil {
+		valResp = &ImageValidationResponse{
+			RealClsLabel: p.Validation.RealClsLabel,
+			RealClsScore: p.Validation.RealClsScore,
+			ClsLabel:     p.Validation.ClsLabel,
+			ClsScore:     p.Validation.ClsScore,
+			Decision:     p.Validation.Decision,
+			Overridden:   p.Validation.Overridden,
+			EvaluatedAt:  p.Validation.EvaluatedAt,
+		}
+	}
+	return ArtworkPageDetailResponse{
+		ArtworkPageSummaryResponse: toArtworkPageSummaryResponse(p.ArtworkPageSummary),
+		SHA256:                     p.SHA256,
+		HasEmbedding:               p.HasEmbedding,
+		Variants:                   variants,
+		Tags:                       toImageTagResponses(p.Tags),
+		Validation:                 valResp,
+	}
 }
 
 func mapMediaError(logger *slog.Logger, err error) error {

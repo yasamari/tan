@@ -346,11 +346,37 @@ func (m *MemoryTagRepo) ListImageTags(_ context.Context, imageID uuid.UUID) ([]d
 	return out, nil
 }
 
+func (m *MemoryTagRepo) ListImageTagsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]db.ImageTagWithDetails, error) {
+	out := make(map[uuid.UUID][]db.ImageTagWithDetails, len(imageIDs))
+	for _, id := range imageIDs {
+		tags, err := m.ListImageTags(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		if len(tags) > 0 {
+			out[id] = tags
+		}
+	}
+	return out, nil
+}
+
 func (m *MemoryTagRepo) HasImageEmbedding(_ context.Context, imageID uuid.UUID) (bool, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	_, ok := m.embeddings[imageID]
 	return ok, nil
+}
+
+func (m *MemoryTagRepo) ListImageIDsWithEmbeddings(_ context.Context, imageIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[uuid.UUID]bool, len(imageIDs))
+	for _, id := range imageIDs {
+		if _, ok := m.embeddings[id]; ok {
+			out[id] = true
+		}
+	}
+	return out, nil
 }
 
 func (m *MemoryTagRepo) GetEmbeddingModelStats(_ context.Context, currentModelID string) (*db.EmbeddingModelStats, error) {

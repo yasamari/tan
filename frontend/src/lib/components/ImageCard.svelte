@@ -60,7 +60,7 @@
 	function handleClick(event: MouseEvent) {
 		if (!navContext || !isPlainLeftClick(event)) return;
 		event.preventDefault();
-		void goto(`/images/${item.id}`, {
+		void goto(`/artworks/${item.id}`, {
 			state: { navContext: cloneNavContext(navContext) },
 		});
 	}
@@ -68,7 +68,7 @@
 
 <a
 	bind:this={cardElement}
-	href={`/images/${item.id}`}
+	href={`/artworks/${item.id}`}
 	onclick={handleClick}
 	class={['image-card', fillHeight && 'image-card-fill']}
 	style={!fillHeight ? `aspect-ratio: ${ratio};` : undefined}

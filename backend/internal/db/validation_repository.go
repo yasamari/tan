@@ -14,6 +14,7 @@ import (
 type ValidationRepository interface {
 	UpsertImageValidation(ctx context.Context, v *ImageValidation) error
 	GetImageValidation(ctx context.Context, imageID uuid.UUID) (*ImageValidation, error)
+	ListImageValidationsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID]*ImageValidation, error)
 	ListImageIDsMissingValidation(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListImageIDsWithPreviewForValidation(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 }
@@ -69,6 +70,25 @@ func (r *BunValidationRepository) GetImageValidation(ctx context.Context, imageI
 		Model((*ImageValidation)(nil)).
 		Where("image_id = ?", imageID).
 		Limit(1))
+}
+
+func (r *BunValidationRepository) ListImageValidationsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID]*ImageValidation, error) {
+	result := make(map[uuid.UUID]*ImageValidation, len(imageIDs))
+	if len(imageIDs) == 0 {
+		return result, nil
+	}
+	var rows []ImageValidation
+	if err := r.conn(ctx).NewSelect().
+		Model(&rows).
+		Where("image_id IN (?)", bun.In(imageIDs)).
+		Scan(ctx); err != nil {
+		return nil, fmt.Errorf("list image validations by ids: %w", err)
+	}
+	for i := range rows {
+		row := rows[i]
+		result[row.ImageID] = &row
+	}
+	return result, nil
 }
 
 func (r *BunValidationRepository) ListImageIDsMissingValidation(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {

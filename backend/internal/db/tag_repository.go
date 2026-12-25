@@ -48,7 +48,9 @@ type TagRepository interface {
 	AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
 	RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error
 	ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error)
+	ListImageTagsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]ImageTagWithDetails, error)
 	HasImageEmbedding(ctx context.Context, imageID uuid.UUID) (bool, error)
+	ListImageIDsWithEmbeddings(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID]bool, error)
 	GetEmbeddingModelStats(ctx context.Context, currentModelID string) (*EmbeddingModelStats, error)
 	ListImageIDsMissingTagging(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListImageIDsWithPreview(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
@@ -411,27 +413,98 @@ func (r *BunTagRepository) AddManualImageTag(ctx context.Context, imageID uuid.U
 
 // ListImageTags returns all active tags for an image.
 func (r *BunTagRepository) ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error) {
-	var result []ImageTagWithDetails
-	err := r.conn(ctx).NewSelect().
+	byImage, err := r.ListImageTagsByImageIDs(ctx, []uuid.UUID{imageID})
+	if err != nil {
+		return nil, err
+	}
+	return byImage[imageID], nil
+}
+
+// ListImageTagsByImageIDs returns active tags grouped by image ID, deduplicating tag translation lookups.
+func (r *BunTagRepository) ListImageTagsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]ImageTagWithDetails, error) {
+	result := make(map[uuid.UUID][]ImageTagWithDetails, len(imageIDs))
+	if len(imageIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []struct {
+		ImageID    uuid.UUID `bun:"image_id"`
+		TagID      int64     `bun:"tag_id"`
+		Name       string    `bun:"name"`
+		Category   string    `bun:"category"`
+		Source     string    `bun:"source"`
+		Confidence *float32  `bun:"confidence"`
+		CreatedAt  time.Time `bun:"created_at"`
+		UpdatedAt  time.Time `bun:"updated_at"`
+	}
+	if err := r.conn(ctx).NewSelect().
 		TableExpr("image_tags AS it").
+		ColumnExpr("it.image_id AS image_id").
 		ColumnExpr("t.id AS tag_id").
 		ColumnExpr("t.name AS name").
 		ColumnExpr("t.category AS category").
 		ColumnExpr("it.source AS source").
 		ColumnExpr("it.confidence AS confidence").
-		ColumnExpr(`COALESCE((
-			SELECT jsonb_object_agg(tt.lang, tt.label)
-			FROM tag_translations AS tt
-			WHERE tt.tag_name = t.name
-		), '{}'::jsonb) AS translations`).
 		ColumnExpr("it.created_at AS created_at").
 		ColumnExpr("it.updated_at AS updated_at").
 		Join("JOIN tags AS t ON t.id = it.tag_id").
-		Where("it.image_id = ?", imageID).
-		OrderExpr("t.category ASC, it.confidence DESC NULLS LAST, t.name ASC").
-		Scan(ctx, &result)
-	if err != nil {
-		return nil, fmt.Errorf("list image tags: %w", err)
+		Where("it.image_id IN (?)", bun.In(imageIDs)).
+		OrderExpr("it.image_id ASC, t.category ASC, it.confidence DESC NULLS LAST, t.name ASC").
+		Scan(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("list image tags by ids: %w", err)
+	}
+	if len(rows) == 0 {
+		return result, nil
+	}
+
+	uniqueNames := make([]string, 0, len(rows))
+	seenNames := make(map[string]struct{}, len(rows))
+	for _, row := range rows {
+		if _, ok := seenNames[row.Name]; !ok {
+			seenNames[row.Name] = struct{}{}
+			uniqueNames = append(uniqueNames, row.Name)
+		}
+	}
+
+	translationsByName := make(map[string]map[string]string, len(uniqueNames))
+	var transRows []struct {
+		TagName string `bun:"tag_name"`
+		Lang    string `bun:"lang"`
+		Label   string `bun:"label"`
+	}
+	if err := r.conn(ctx).NewSelect().
+		TableExpr("tag_translations AS tt").
+		ColumnExpr("tt.tag_name").
+		ColumnExpr("tt.lang").
+		ColumnExpr("tt.label").
+		Where("tt.tag_name IN (?)", bun.In(uniqueNames)).
+		Scan(ctx, &transRows); err != nil {
+		return nil, fmt.Errorf("list tag translations: %w", err)
+	}
+	for _, tr := range transRows {
+		m := translationsByName[tr.TagName]
+		if m == nil {
+			m = make(map[string]string)
+			translationsByName[tr.TagName] = m
+		}
+		m[tr.Lang] = tr.Label
+	}
+
+	for _, row := range rows {
+		var translations map[string]string
+		if src := translationsByName[row.Name]; len(src) > 0 {
+			translations = src
+		}
+		result[row.ImageID] = append(result[row.ImageID], ImageTagWithDetails{
+			TagID:        row.TagID,
+			Name:         row.Name,
+			Category:     row.Category,
+			Source:       row.Source,
+			Confidence:   row.Confidence,
+			Translations: translations,
+			CreatedAt:    row.CreatedAt,
+			UpdatedAt:    row.UpdatedAt,
+		})
 	}
 	return result, nil
 }
@@ -446,6 +519,26 @@ func (r *BunTagRepository) HasImageEmbedding(ctx context.Context, imageID uuid.U
 		return false, fmt.Errorf("check image embedding: %w", err)
 	}
 	return exists, nil
+}
+
+// ListImageIDsWithEmbeddings returns the subset of imageIDs that have a persisted embedding vector.
+func (r *BunTagRepository) ListImageIDsWithEmbeddings(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID]bool, error) {
+	result := make(map[uuid.UUID]bool, len(imageIDs))
+	if len(imageIDs) == 0 {
+		return result, nil
+	}
+	var found []uuid.UUID
+	if err := r.conn(ctx).NewSelect().
+		Model((*ImageEmbedding)(nil)).
+		Column("image_id").
+		Where("image_id IN (?)", bun.In(imageIDs)).
+		Scan(ctx, &found); err != nil {
+		return nil, fmt.Errorf("list image embeddings by ids: %w", err)
+	}
+	for _, id := range found {
+		result[id] = true
+	}
+	return result, nil
 }
 
 // GetEmbeddingModelStats summarizes stored embeddings and how many were generated by a model

@@ -6,18 +6,14 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PostAuthorResponse } from './postAuthorResponse.ts';
-import type { PostPageResponse } from './postPageResponse.ts';
 
-export interface ImagePostResponse {
+export interface ArtworkPostResponse {
   author?: PostAuthorResponse;
   caption?: string;
   external_id: string;
   id: string;
-  page_index: number;
-  pages: PostPageResponse[];
   posted_at?: string;
   site: string;
-  source_media_url?: string;
   source_url: string;
   title?: string;
 }

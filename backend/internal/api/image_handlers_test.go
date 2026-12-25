@@ -361,15 +361,32 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.Contains(t, dlRec.Header().Get("Content-Disposition"), "attachment")
 	assert.Contains(t, dlRec.Header().Get("Content-Disposition"), "user_art.png")
 
-	// Detail endpoint returns metadata, variants, and tags
-	detailRec := doJSON(t, h, http.MethodGet, "/api/v1/images/"+adminImg.ID.String(), nil, cookie)
-	require.Equal(t, http.StatusOK, detailRec.Code)
-	var detail api.ImageDetailResponse
+	// Detail endpoint returns artwork metadata, variants, and tags
+	detailRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks/"+adminImg.ID.String(), nil, cookie)
+	require.Equal(t, http.StatusOK, detailRec.Code, detailRec.Body.String())
+	var detail api.ArtworkDetailResponse
 	require.NoError(t, json.Unmarshal(detailRec.Body.Bytes(), &detail))
-	assert.False(t, detail.HasEmbedding)
-	require.NotNil(t, detail.ThumbHash)
-	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *detail.ThumbHash)
-	require.Len(t, detail.Variants, 1)
+	assert.Equal(t, adminImg.ID.String(), detail.ID)
+	require.Len(t, detail.Pages, 1)
+	assert.False(t, detail.Pages[0].HasEmbedding)
+	assert.Equal(t, 0, detail.Pages[0].TagCount)
+	assert.True(t, detail.Pages[0].HasThumbnail)
+	require.NotNil(t, detail.Pages[0].ThumbHash)
+	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *detail.Pages[0].ThumbHash)
+	require.Len(t, detail.Pages[0].Variants, 1)
+
+	// Artworks listing returns matching artworks in symmetric {id, pages, posts} shape
+	artworksRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks", nil, cookie)
+	require.Equal(t, http.StatusOK, artworksRec.Code, artworksRec.Body.String())
+	var artworksResp struct {
+		Items []api.ArtworkSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(artworksRec.Body.Bytes(), &artworksResp))
+	require.Len(t, artworksResp.Items, 3)
+	for _, aw := range artworksResp.Items {
+		require.Len(t, aw.Pages, 1)
+		assert.Equal(t, aw.ID, aw.Pages[0].ID)
+	}
 
 	// Manual tag add preserves existing category when omitted, and remove tombstones by tag_id
 	embAdmin := make([]float32, 1024)
@@ -458,7 +475,7 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	require.NoError(t, userReader.Close())
 
 	// Detail endpoint returns 404 for trashed image
-	assert.Equal(t, http.StatusNotFound, doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
+	assert.Equal(t, http.StatusNotFound, doJSON(t, h, http.MethodGet, "/api/v1/artworks/"+userImg.ID.String(), nil, cookie).Code)
 
 	// Library list excludes trashed image
 	listRec := doJSON(t, h, http.MethodGet, "/api/v1/images", nil, cookie)
@@ -500,7 +517,7 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	// Restore image (204) -> reappears in library and leaves trash
 	restoreRec := doJSON(t, h, http.MethodPost, "/api/v1/trash/images/"+userImg.ID.String()+"/restore", nil, cookie)
 	assert.Equal(t, http.StatusNoContent, restoreRec.Code)
-	assert.Equal(t, http.StatusOK, doJSON(t, h, http.MethodGet, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
+	assert.Equal(t, http.StatusOK, doJSON(t, h, http.MethodGet, "/api/v1/artworks/"+userImg.ID.String(), nil, cookie).Code)
 
 	// Trash both userImg and adminImg, permanently delete userImg, then empty trash
 	require.Equal(t, http.StatusNoContent, doJSON(t, h, http.MethodDelete, "/api/v1/images/"+userImg.ID.String(), nil, cookie).Code)
@@ -520,4 +537,166 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.Equal(t, int64(1), emptyResp.DeletedCount)
 	_, err = store.Open(adminImg.StoragePath)
 	assert.ErrorIs(t, err, storage.ErrBlobNotFound)
+}
+
+type stubPostRepo struct {
+	posts map[uuid.UUID]db.Post
+	links []db.ImagePostLink
+}
+
+func (s *stubPostRepo) UpsertAuthor(_ context.Context, a *db.Author, _ string) (*db.Author, error) {
+	return a, nil
+}
+func (s *stubPostRepo) UpsertPost(_ context.Context, p *db.Post) (*db.Post, error) {
+	s.posts[p.ID] = *p
+	return p, nil
+}
+func (s *stubPostRepo) LinkImagePost(_ context.Context, l *db.ImagePostLink) error {
+	s.links = append(s.links, *l)
+	return nil
+}
+func (s *stubPostRepo) GetPostByID(_ context.Context, id uuid.UUID) (*db.Post, error) {
+	p, ok := s.posts[id]
+	if !ok {
+		return nil, db.ErrNotFound
+	}
+	return &p, nil
+}
+func (s *stubPostRepo) ListPostPages(_ context.Context, postID uuid.UUID) ([]db.PostPageSummary, error) {
+	var pages []db.PostPageSummary
+	for _, l := range s.links {
+		if l.PostID == postID {
+			pages = append(pages, db.PostPageSummary{ID: l.ImageID, PageIndex: l.PageIndex})
+		}
+	}
+	return pages, nil
+}
+func (s *stubPostRepo) ListImagePosts(ctx context.Context, imageID uuid.UUID) ([]db.ImagePostDetail, error) {
+	byImage, err := s.ListImagePostsByImageIDs(ctx, []uuid.UUID{imageID})
+	if err != nil {
+		return nil, err
+	}
+	return byImage[imageID], nil
+}
+func (s *stubPostRepo) ListImagePostsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]db.ImagePostDetail, error) {
+	wanted := make(map[uuid.UUID]struct{}, len(imageIDs))
+	for _, id := range imageIDs {
+		wanted[id] = struct{}{}
+	}
+	out := make(map[uuid.UUID][]db.ImagePostDetail, len(imageIDs))
+	for _, l := range s.links {
+		if _, ok := wanted[l.ImageID]; !ok {
+			continue
+		}
+		p, ok := s.posts[l.PostID]
+		if !ok {
+			continue
+		}
+		pages, err := s.ListPostPages(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
+		out[l.ImageID] = append(out[l.ImageID], db.ImagePostDetail{
+			Post:           p,
+			PageIndex:      l.PageIndex,
+			SourceMediaURL: l.SourceMediaURL,
+			Pages:          pages,
+		})
+	}
+	return out, nil
+}
+
+func TestAPI_ArtworksMultiPageDetailAndSummarySymmetry(t *testing.T) {
+	postRepo := &stubPostRepo{posts: make(map[uuid.UUID]db.Post)}
+	harness := setupTestRouter(t, config.Config{
+		HTTP: config.HTTPConfig{EnableAPI: true},
+	}, func(inj do.Injector) {
+		do.OverrideValue[db.PostRepository](inj, postRepo)
+	})
+	h := harness.Router.Handler
+	store, err := do.Invoke[storage.Store](harness.Injector)
+	require.NoError(t, err)
+	cookie := loginTestUser(t, h)
+	ctx := context.Background()
+
+	base := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	p0 := seedTestImage(t, harness, store, "manga_p0.png", 10, 12, base, true)
+	p1 := seedTestImage(t, harness, store, "manga_p1.png", 10, 14, base.Add(time.Second), false)
+
+	emb := make([]float32, 1024)
+	emb[0] = 1
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID: p0.ID,
+		ModelID: "test-model",
+		Tags: []db.PredictedTagInput{
+			{Name: "1girl", Category: db.TagCategoryGeneral, Confidence: 0.95},
+			{Name: "rating:g", Category: db.TagCategoryRating, Confidence: 0.99},
+		},
+		Embedding: emb,
+	}))
+	require.NoError(t, harness.TagRepo.SaveAutoTaggingResult(ctx, db.SaveAutoTaggingParams{
+		ImageID: p1.ID,
+		ModelID: "test-model",
+		Tags: []db.PredictedTagInput{
+			{Name: "2girls", Category: db.TagCategoryGeneral, Confidence: 0.90},
+			{Name: "hatsune_miku", Category: db.TagCategoryCharacter, Confidence: 0.88},
+			{Name: "rating:s", Category: db.TagCategoryRating, Confidence: 0.91},
+		},
+		Embedding: emb,
+	}))
+
+	postID := uuid.Must(uuid.NewV7())
+	title := "Manga Set"
+	_, err = postRepo.UpsertPost(ctx, &db.Post{
+		ID:         postID,
+		Site:       "pixiv",
+		ExternalID: "99999",
+		SourceURL:  "https://www.pixiv.net/artworks/99999",
+		Title:      &title,
+	})
+	require.NoError(t, err)
+	require.NoError(t, postRepo.LinkImagePost(ctx, &db.ImagePostLink{ImageID: p0.ID, PostID: postID, PageIndex: 0}))
+	require.NoError(t, postRepo.LinkImagePost(ctx, &db.ImagePostLink{ImageID: p1.ID, PostID: postID, PageIndex: 1}))
+
+	// Requesting page 2 still returns all pages in order with complete per-page details and tag_count.
+	detailRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks/"+p1.ID.String(), nil, cookie)
+	require.Equal(t, http.StatusOK, detailRec.Code, detailRec.Body.String())
+	var detail api.ArtworkDetailResponse
+	require.NoError(t, json.Unmarshal(detailRec.Body.Bytes(), &detail))
+
+	assert.Equal(t, p1.ID.String(), detail.ID)
+	require.Len(t, detail.Posts, 1)
+	assert.Equal(t, "pixiv", detail.Posts[0].Site)
+	require.NotNil(t, detail.Posts[0].Title)
+	assert.Equal(t, "Manga Set", *detail.Posts[0].Title)
+
+	require.Len(t, detail.Pages, 2)
+	assert.Equal(t, p0.ID.String(), detail.Pages[0].ID)
+	assert.Equal(t, 0, detail.Pages[0].PageIndex)
+	assert.Equal(t, 2, detail.Pages[0].TagCount)
+	assert.Len(t, detail.Pages[0].Tags, 2)
+	require.NotNil(t, detail.Pages[0].Rating)
+	assert.Equal(t, "rating:g", *detail.Pages[0].Rating)
+	assert.True(t, detail.Pages[0].HasThumbnail)
+
+	assert.Equal(t, p1.ID.String(), detail.Pages[1].ID)
+	assert.Equal(t, 1, detail.Pages[1].PageIndex)
+	assert.Equal(t, 3, detail.Pages[1].TagCount)
+	assert.Len(t, detail.Pages[1].Tags, 3)
+	require.NotNil(t, detail.Pages[1].Rating)
+	assert.Equal(t, "rating:s", *detail.Pages[1].Rating)
+	assert.False(t, detail.Pages[1].HasThumbnail)
+
+	// Artworks list returns symmetric {id, pages, posts} structure for multi-page posts.
+	listRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks", nil, cookie)
+	require.Equal(t, http.StatusOK, listRec.Code, listRec.Body.String())
+	var listResp struct {
+		Items []api.ArtworkSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.NotEmpty(t, listResp.Items)
+	assert.Len(t, listResp.Items[0].Pages, 2)
+	assert.Equal(t, 2, listResp.Items[0].Pages[0].TagCount)
+	assert.Equal(t, 3, listResp.Items[0].Pages[1].TagCount)
+	require.Len(t, listResp.Items[0].Posts, 1)
 }

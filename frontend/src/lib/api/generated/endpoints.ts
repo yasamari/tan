@@ -10,19 +10,21 @@ import type {
   AdminJobTaskResponse,
   AdminJobsOverviewOutputBody,
   AdminSettingsResponse,
+  ArtworkDetailResponse,
   CancelWaitingAdminTaskOutputBody,
   ClearFailedAdminTaskOutputBody,
   EmptyTrashOutputBody,
   GetImageFileParams,
   GetImportRunLogParams,
   HealthOutputBody,
-  ImageDetailResponse,
   ImageResponse,
   ImageTagsOutputBody,
   ImportCredentialResponse,
   ImportRunLogResponse,
   ImportRunResponse,
   ImportSourceResponse,
+  ListArtworksOutputBody,
+  ListArtworksParams,
   ListImagesOutputBody,
   ListImagesParams,
   ListImportCredentialsOutputBody,
@@ -908,6 +910,71 @@ export const updateAdminVectorIndexSettings = async (updateAdminVectorIndexSetti
 
 
 
+export const getListArtworksUrl = (params?: ListArtworksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["tags","exclude_tags"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/artworks?${stringifiedParams}` : `/api/v1/artworks`
+}
+
+/**
+ * Lists post-grouped library artworks (ordered pages and linked source posts) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.
+ * @summary List library artworks
+ */
+export const listArtworks = async (params?: ListArtworksParams, options?: Parameters<typeof customFetch>[1]): Promise<ListArtworksOutputBody> => {
+
+  return customFetch<ListArtworksOutputBody>(getListArtworksUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getGetArtworkUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/artworks/${id}`
+}
+
+/**
+ * Returns full metadata, variants, active tags, embedding presence, validation summary, and linked source posts for every page of an artwork.
+ * @summary Get artwork detail
+ */
+export const getArtwork = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ArtworkDetailResponse> => {
+
+  return customFetch<ArtworkDetailResponse>(getGetArtworkUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
 export const getLoginUrl = () => {
 
 
@@ -1030,8 +1097,8 @@ export const getListImagesUrl = (params?: ListImagesParams,) => {
 }
 
 /**
- * Lists library images with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.
- * @summary List library images
+ * Lists individual library images (flat, ungrouped) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.
+ * @summary List individual library images
  */
 export const listImages = async (params?: ListImagesParams, options?: Parameters<typeof customFetch>[1]): Promise<ListImagesOutputBody> => {
 
@@ -1102,31 +1169,6 @@ export const deleteImage = async (id: string, options?: Parameters<typeof custom
   {
     ...options,
     method: 'DELETE'
-
-
-  }
-);}
-
-
-
-export const getGetImageUrl = (id: string,) => {
-
-
-
-
-  return `/api/v1/images/${id}`
-}
-
-/**
- * Returns full metadata, variants, active tags, and embedding presence for an artwork.
- * @summary Get artwork detail
- */
-export const getImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImageDetailResponse> => {
-
-  return customFetch<ImageDetailResponse>(getGetImageUrl(id),
-  {
-    ...options,
-    method: 'GET'
 
 
   }

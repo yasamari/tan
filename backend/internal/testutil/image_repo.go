@@ -108,6 +108,19 @@ func (m *MemoryImageRepo) GetImageByID(_ context.Context, id uuid.UUID) (*db.Ima
 	return &cp, nil
 }
 
+func (m *MemoryImageRepo) ListImagesByIDs(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]*db.Image, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[uuid.UUID]*db.Image, len(ids))
+	for _, id := range ids {
+		if img, ok := m.images[id]; ok && img != nil && img.DeletedAt == nil {
+			cp := *img
+			out[id] = &cp
+		}
+	}
+	return out, nil
+}
+
 func (m *MemoryImageRepo) UpdateImageThumbHash(_ context.Context, imageID uuid.UUID, thumbHash string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -154,6 +167,18 @@ func (m *MemoryImageRepo) ListImageVariants(_ context.Context, imageID uuid.UUID
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.listImageVariantsLocked(imageID), nil
+}
+
+func (m *MemoryImageRepo) ListImageVariantsByImageIDs(_ context.Context, ids []uuid.UUID) (map[uuid.UUID][]db.ImageVariant, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[uuid.UUID][]db.ImageVariant, len(ids))
+	for _, id := range ids {
+		if vars := m.listImageVariantsLocked(id); len(vars) > 0 {
+			out[id] = vars
+		}
+	}
+	return out, nil
 }
 
 func (m *MemoryImageRepo) listImageVariantsLocked(imageID uuid.UUID) []db.ImageVariant {
@@ -415,6 +440,48 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 		Items:      matched,
 		NextCursor: nextCursor,
 	}, nil
+}
+
+func (m *MemoryImageRepo) ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]db.LibraryImageItem, error) {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return nil, err
+	}
+	tagRepo := m.tagRepo
+	imgs := make([]*db.Image, 0, len(ids))
+	variantsCopy := make(map[uuid.UUID]map[string]db.ImageVariant, len(ids))
+	for _, id := range ids {
+		img, ok := m.images[id]
+		if !ok || img == nil || img.DeletedAt != nil {
+			continue
+		}
+		cp := *img
+		imgs = append(imgs, &cp)
+		if byKind := m.variants[id]; byKind != nil {
+			cpMap := make(map[string]db.ImageVariant, len(byKind))
+			for k, v := range byKind {
+				cpMap[k] = v
+			}
+			variantsCopy[id] = cpMap
+		}
+	}
+	m.mu.Unlock()
+
+	out := make(map[uuid.UUID]db.LibraryImageItem, len(imgs))
+	for _, img := range imgs {
+		var tags []db.ImageTagWithDetails
+		if tagRepo != nil {
+			var err error
+			tags, err = tagRepo.ListImageTags(ctx, img.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
+		out[img.ID] = buildLibraryItem(img, variantsCopy[img.ID], tags)
+	}
+	return out, nil
 }
 
 func (m *MemoryImageRepo) ListTrashedImages(ctx context.Context, filter db.TrashFilter) (*db.TrashPage, error) {

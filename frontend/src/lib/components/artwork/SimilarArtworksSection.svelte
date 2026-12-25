@@ -1,14 +1,18 @@
 <script lang="ts">
 	import { Card, LoadingIndicator } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
+	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import { listSimilarImages } from '#lib/api/generated/endpoints.ts';
 	import type { SimilarImageResponse } from '#lib/api/generated/model/index.ts';
+	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { artworkHref } from '#lib/components/artwork/artwork-detail.ts';
 	import ImageCard from '#lib/components/ImageCard.svelte';
 	import {
 		type LibraryNavContext,
 		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
 	import { safeMode } from '#lib/settings/safe-mode.svelte.ts';
+	import { goto } from '$app/navigation';
 
 	let {
 		imageId,
@@ -83,7 +87,7 @@
 
 	let similarNavContext = $derived<LibraryNavContext>({
 		imageIds: items.map((item) => item.id),
-		returnUrl: returnUrl ?? `/images/${imageId}`,
+		returnUrl: returnUrl ?? artworkHref(imageId),
 		fromSimilar: true,
 	});
 
@@ -121,8 +125,13 @@
 				items = res.items;
 				hasEmbedding = res.has_embedding;
 				libraryEvents.saveSimilarCache(id, res.items, res.has_embedding);
-			} catch {
+			} catch (err: unknown) {
 				if (seq !== requestSeq) return;
+				if (err instanceof ApiError && err.status === 401) {
+					auth.clearSession();
+					await goto('/login', { replaceState: true });
+					return;
+				}
 				if (!cached) {
 					items = [];
 					errorMessage = '類似作品の読み込みに失敗しました';

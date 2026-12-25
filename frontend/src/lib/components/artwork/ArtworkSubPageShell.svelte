@@ -2,19 +2,18 @@
 	import { AppBar, Button, IconButton, LoadingIndicator } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { type Snippet, untrack } from 'svelte';
-	import { ApiError } from '#lib/api/custom-fetch.ts';
-	import { getImage } from '#lib/api/generated/endpoints.ts';
 	import type {
-		ImageDetailResponse,
+		ArtworkDetailResponse,
+		ArtworkPageDetailResponse,
 		ImageTagResponse,
 	} from '#lib/api/generated/model/index.ts';
-	import { auth } from '#lib/auth/auth.svelte.ts';
-	import EmptyState from '#lib/components/EmptyState.svelte';
 	import {
-		isPlainLeftClick,
-		libraryEvents,
-	} from '#lib/library/events.svelte.ts';
-	import { goto } from '$app/navigation';
+		artworkHref,
+		findArtworkPage,
+	} from '#lib/components/artwork/artwork-detail.ts';
+	import { ArtworkDetailLoader } from '#lib/components/artwork/artwork-detail-loader.svelte.ts';
+	import EmptyState from '#lib/components/EmptyState.svelte';
+	import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
 	import { page } from '$app/state';
 
 	let {
@@ -25,85 +24,33 @@
 		imageId: string;
 		title: string;
 		children: Snippet<
-			[ImageDetailResponse, (tags: ImageTagResponse[]) => void]
+			[
+				ArtworkDetailResponse,
+				ArtworkPageDetailResponse,
+				(tags: ImageTagResponse[]) => void,
+			]
 		>;
 	} = $props();
 
-	let detail = $state<ImageDetailResponse | null>(null);
-	let loading = $state(true);
-	let notFound = $state(false);
-	let errorMessage = $state('');
-	let loadSeq = 0;
+	const loader = new ArtworkDetailLoader();
 
-	let backHref = $derived(`/images/${imageId}`);
+	let activePage = $derived(findArtworkPage(loader.detail, imageId));
+	let backHref = $derived(artworkHref(imageId));
 	let pageTitle = $derived(
-		detail ? `${title} - ${detail.original_filename}` : title,
+		activePage ? `${title} - ${activePage.original_filename}` : title,
 	);
 
 	$effect(() => {
 		const id = imageId;
 		if (!id) return;
 		untrack(() => {
-			const seq = ++loadSeq;
-			void loadDetail(id, seq);
+			void loader.load(id);
 		});
 	});
 
-	async function loadDetail(id: string, seq: number) {
-		notFound = false;
-		errorMessage = '';
-
-		const cached = libraryEvents.getDetailCache(id);
-		if (cached) {
-			detail = cached.detail;
-			loading = false;
-			if (cached.revision === libraryEvents.revision) {
-				return;
-			}
-		} else {
-			detail = null;
-			loading = true;
-		}
-
-		try {
-			const res = await getImage(id);
-			if (seq !== loadSeq) return;
-			detail = res;
-			libraryEvents.saveDetailCache(id, res);
-		} catch (err: unknown) {
-			if (seq !== loadSeq) return;
-			if (err instanceof ApiError && err.status === 401) {
-				auth.clearSession();
-				await goto('/login', { replaceState: true });
-				return;
-			}
-			if (err instanceof ApiError && err.status === 404) {
-				detail = null;
-				notFound = true;
-				return;
-			}
-			if (!detail) {
-				errorMessage =
-					err instanceof ApiError
-						? err.detail
-						: '作品情報の読み込みに失敗しました';
-			}
-		} finally {
-			if (seq === loadSeq) {
-				loading = false;
-			}
-		}
-	}
-
 	function handleTagsUpdated(nextTags: ImageTagResponse[]) {
-		if (!detail) return;
-		const updatedDetail: ImageDetailResponse = {
-			...detail,
-			tags: nextTags,
-		};
-		detail = updatedDetail;
-		libraryEvents.notifyChanged();
-		libraryEvents.saveDetailCache(updatedDetail.id, updatedDetail);
+		const targetId = activePage?.id ?? imageId;
+		loader.applyTagsUpdate(targetId, nextTags);
 	}
 
 	function handleBackClick(event: MouseEvent) {
@@ -122,7 +69,7 @@
 	<AppBar
 		variant="small"
 		headline={title}
-		subtitle={detail?.original_filename}
+		subtitle={activePage?.original_filename}
 		headlineLevel={1}
 	>
 		{#snippet leading()}
@@ -138,11 +85,11 @@
 	</AppBar>
 
 	<div class="subpage-body">
-		{#if loading && !detail}
+		{#if loader.loading && !loader.detail}
 			<div class="subpage-loading">
 				<LoadingIndicator contained aria-label="読み込み中" />
 			</div>
-		{:else if notFound}
+		{:else if loader.notFound}
 			<EmptyState
 				icon="hide_image"
 				headline="作品が見つかりません"
@@ -152,19 +99,19 @@
 					<Button variant="tonal" href="/">ライブラリへ戻る</Button>
 				{/snippet}
 			</EmptyState>
-		{:else if errorMessage && !detail}
+		{:else if loader.errorMessage && !loader.detail}
 			<div class="subpage-error" role="alert">
-				<p>{errorMessage}</p>
+				<p>{loader.errorMessage}</p>
 				<Button
 					variant="tonal"
 					type="button"
-					onclick={() => void loadDetail(imageId, ++loadSeq)}
+					onclick={() => void loader.load(imageId)}
 				>
 					再試行
 				</Button>
 			</div>
-		{:else if detail}
-			{@render children(detail, handleTagsUpdated)}
+		{:else if loader.detail && activePage}
+			{@render children(loader.detail, activePage, handleTagsUpdated)}
 		{/if}
 	</div>
 </div>

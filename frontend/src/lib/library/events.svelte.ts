@@ -1,10 +1,14 @@
-import { listImages } from '#lib/api/generated/endpoints.ts';
+import { listArtworks, listImages } from '#lib/api/generated/endpoints.ts';
 import type {
-	ImageDetailResponse,
+	ArtworkDetailResponse,
+	ArtworkPageSummaryResponse,
+	ArtworkSummaryResponse,
 	ImageSummaryResponse,
+	ListArtworksParams,
 	ListImagesParams,
 	SimilarImageResponse,
 } from '#lib/api/generated/model/index.ts';
+import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 
 export type LibraryDensity = 'compact' | 'comfortable' | 'large';
 
@@ -26,7 +30,7 @@ export interface LibraryViewCache {
 }
 
 export interface ArtworkDetailCacheEntry {
-	detail: ImageDetailResponse;
+	detail: ArtworkDetailResponse;
 	revision: number;
 }
 
@@ -89,13 +93,19 @@ class LibraryEventsStore {
 	private pendingLibraryScrollRestore = false;
 	private pendingLibraryFocusImageId: string | null = null;
 	private navPagination: {
+		mode: 'artworks' | 'images';
 		search: string;
-		params: Omit<ListImagesParams, 'cursor'>;
+		params: Omit<ListImagesParams, 'cursor'> &
+			Omit<ListArtworksParams, 'cursor'>;
 		nextCursor?: string;
 	} | null = null;
 	private navLoadMorePromise: Promise<boolean> | null = null;
 	private artworkScrollCache = new Map<string, ArtworkScrollSnapshot>();
 	private detailCache = new Map<string, ArtworkDetailCacheEntry>();
+	private artworkPagesCache = new Map<
+		string,
+		{ pages: ArtworkPageSummaryResponse[]; revision: number }
+	>();
 	private similarCache = new Map<string, SimilarArtworksCacheEntry>();
 	private loadedImageUrls = new Set<string>();
 
@@ -120,17 +130,19 @@ class LibraryEventsStore {
 	/** Records the active library query and cursor so artwork detail can load more pages seamlessly. */
 	setNavPagination(
 		search: string,
+		mode: 'artworks' | 'images',
 		params: Omit<ListImagesParams, 'cursor'>,
 		nextCursor?: string,
 	) {
 		this.navPagination = {
+			mode,
 			search,
 			params: { ...params },
 			nextCursor,
 		};
 	}
 
-	/** Fetches the next page of library images for continuous swiping in artwork detail. */
+	/** Fetches the next page of library items for continuous swiping in artwork detail. */
 	async loadMoreForNav(): Promise<boolean> {
 		const state = this.navPagination;
 		if (!state?.nextCursor) return false;
@@ -138,15 +150,32 @@ class LibraryEventsStore {
 
 		const cursor = state.nextCursor;
 		const search = state.search;
+		const mode = state.mode;
 		const params = state.params;
 
 		const promise = (async () => {
 			try {
-				const res = await listImages({ ...params, cursor });
-				if (this.navPagination?.search !== search) return false;
+				let resItems: ImageSummaryResponse[];
+				let nextCursor: string | undefined;
+				if (mode === 'artworks') {
+					const res = await listArtworks({ ...params, cursor });
+					this.rememberArtworkPages(res.items);
+					resItems = res.items.map(artworkSummaryToImageSummary);
+					nextCursor = res.next_cursor;
+				} else {
+					const res = await listImages({ ...params, cursor });
+					resItems = res.items;
+					nextCursor = res.next_cursor;
+				}
+				if (
+					this.navPagination?.search !== search ||
+					this.navPagination?.mode !== mode
+				) {
+					return false;
+				}
 
 				const existingIds = new Set(this.navContext.imageIds);
-				const appendedItems = res.items.filter(
+				const appendedItems = resItems.filter(
 					(item) => !existingIds.has(item.id),
 				);
 				if (appendedItems.length > 0) {
@@ -161,13 +190,13 @@ class LibraryEventsStore {
 
 				this.navPagination = {
 					...this.navPagination,
-					nextCursor: res.next_cursor,
+					nextCursor,
 				};
 
 				const cached = this.libraryViewCache.get(search);
 				if (cached) {
 					const cachedIds = new Set(cached.items.map((item) => item.id));
-					const newCachedItems = res.items.filter(
+					const newCachedItems = resItems.filter(
 						(item) => !cachedIds.has(item.id),
 					);
 					this.libraryViewCache.set(search, {
@@ -176,7 +205,7 @@ class LibraryEventsStore {
 							newCachedItems.length > 0
 								? [...cached.items, ...newCachedItems]
 								: cached.items,
-						nextCursor: res.next_cursor,
+						nextCursor,
 					});
 				}
 				return appendedItems.length > 0;
@@ -197,6 +226,17 @@ class LibraryEventsStore {
 		this.lastRemovedImage = { id, seq: this.removedSeq };
 		this.artworkScrollCache.delete(id);
 		this.detailCache.delete(id);
+		for (const [key, entry] of this.detailCache) {
+			if (entry.detail.pages.some((p) => p.id === id)) {
+				this.detailCache.delete(key);
+			}
+		}
+		this.artworkPagesCache.delete(id);
+		for (const [key, entry] of this.artworkPagesCache) {
+			if (entry.pages.some((p) => p.id === id)) {
+				this.artworkPagesCache.delete(key);
+			}
+		}
 		this.similarCache.delete(id);
 		for (const [key, cached] of this.libraryViewCache) {
 			if (cached.items.some((item) => item.id === id)) {
@@ -211,6 +251,33 @@ class LibraryEventsStore {
 			...this.navContext,
 			imageIds: this.navContext.imageIds.filter((item) => item !== id),
 		};
+	}
+
+	/** Caches lightweight ordered pages from artwork listings for instant swipe previews. */
+	rememberArtworkPages(artworks: readonly ArtworkSummaryResponse[]) {
+		for (const artwork of artworks) {
+			const pages = artwork.pages;
+			const entry = { pages, revision: this.revision };
+			setBoundedMapEntry(this.artworkPagesCache, artwork.id, entry, 240);
+			for (const p of pages) {
+				if (p.id !== artwork.id) {
+					setBoundedMapEntry(this.artworkPagesCache, p.id, entry, 240);
+				}
+			}
+		}
+	}
+
+	/** Returns cached page summaries for an artwork ID when still fresh for the current revision. */
+	getArtworkPages(id: string): ArtworkPageSummaryResponse[] | undefined {
+		const cachedDetail = this.detailCache.get(id);
+		if (cachedDetail && cachedDetail.revision === this.revision) {
+			return cachedDetail.detail.pages;
+		}
+		const cachedPages = this.artworkPagesCache.get(id);
+		if (cachedPages && cachedPages.revision === this.revision) {
+			return cachedPages.pages;
+		}
+		return undefined;
 	}
 
 	/** Records an image URL as loaded so remounted views avoid fade-in flicker. */
@@ -230,14 +297,22 @@ class LibraryEventsStore {
 		return Boolean(url && this.loadedImageUrls.has(url));
 	}
 
-	/** Caches an artwork detail response for instant back/forward navigation. */
-	saveDetailCache(id: string, detail: ImageDetailResponse) {
-		setBoundedMapEntry(
-			this.detailCache,
-			id,
-			{ detail, revision: this.revision },
-			30,
-		);
+	/** Caches an artwork detail response under every page ID in the artwork for instant navigation. */
+	saveDetailCache(id: string, detail: ArtworkDetailResponse) {
+		const entry: ArtworkDetailCacheEntry = {
+			detail,
+			revision: this.revision,
+		};
+		setBoundedMapEntry(this.detailCache, id, entry, 60);
+		if (detail.id !== id) {
+			setBoundedMapEntry(this.detailCache, detail.id, entry, 60);
+		}
+		const pagesEntry = { pages: detail.pages, revision: this.revision };
+		setBoundedMapEntry(this.artworkPagesCache, detail.id, pagesEntry, 240);
+		for (const p of detail.pages) {
+			setBoundedMapEntry(this.detailCache, p.id, entry, 60);
+			setBoundedMapEntry(this.artworkPagesCache, p.id, pagesEntry, 240);
+		}
 	}
 
 	/** Returns a cached artwork detail response if available. */

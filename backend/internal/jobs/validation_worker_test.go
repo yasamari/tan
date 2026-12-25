@@ -71,6 +71,16 @@ func (s *stubValidationRepo) GetImageValidation(_ context.Context, id uuid.UUID)
 	return v, nil
 }
 
+func (s *stubValidationRepo) ListImageValidationsByImageIDs(_ context.Context, ids []uuid.UUID) (map[uuid.UUID]*db.ImageValidation, error) {
+	out := make(map[uuid.UUID]*db.ImageValidation, len(ids))
+	for _, id := range ids {
+		if v, ok := s.saved[id]; ok {
+			out[id] = v
+		}
+	}
+	return out, nil
+}
+
 func (s *stubValidationRepo) ListImageIDsMissingValidation(_ context.Context, _ *uuid.UUID, _ int) ([]uuid.UUID, error) {
 	return nil, nil
 }

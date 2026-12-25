@@ -20,6 +20,7 @@ type PostRepository interface {
 	LinkImagePost(ctx context.Context, link *ImagePostLink) error
 	GetPostByID(ctx context.Context, id uuid.UUID) (*Post, error)
 	ListImagePosts(ctx context.Context, imageID uuid.UUID) ([]ImagePostDetail, error)
+	ListImagePostsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]ImagePostDetail, error)
 	ListPostPages(ctx context.Context, postID uuid.UUID) ([]PostPageSummary, error)
 }
 
@@ -201,21 +202,42 @@ func (r *BunPostRepository) GetPostByID(ctx context.Context, id uuid.UUID) (*Pos
 
 // ListImagePosts returns all source posts linked to imageID along with their authors and sibling pages.
 func (r *BunPostRepository) ListImagePosts(ctx context.Context, imageID uuid.UUID) ([]ImagePostDetail, error) {
+	byImage, err := r.ListImagePostsByImageIDs(ctx, []uuid.UUID{imageID})
+	if err != nil {
+		return nil, err
+	}
+	if posts := byImage[imageID]; posts != nil {
+		return posts, nil
+	}
+	return []ImagePostDetail{}, nil
+}
+
+// ListImagePostsByImageIDs batch-loads all source posts, authors, and ordered active sibling pages for imageIDs.
+func (r *BunPostRepository) ListImagePostsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]ImagePostDetail, error) {
+	result := make(map[uuid.UUID][]ImagePostDetail, len(imageIDs))
+	if len(imageIDs) == 0 {
+		return result, nil
+	}
+
 	var links []ImagePostLink
 	if err := r.conn(ctx).NewSelect().
 		Model(&links).
-		Where("ip.image_id = ?", imageID).
-		OrderExpr("ip.created_at ASC, ip.post_id ASC").
+		Where("ip.image_id IN (?)", bun.In(imageIDs)).
+		OrderExpr("ip.image_id ASC, ip.created_at ASC, ip.post_id ASC").
 		Scan(ctx); err != nil {
 		return nil, fmt.Errorf("list image post links: %w", err)
 	}
 	if len(links) == 0 {
-		return []ImagePostDetail{}, nil
+		return result, nil
 	}
 
 	postIDs := make([]uuid.UUID, 0, len(links))
+	seenPostIDs := make(map[uuid.UUID]struct{}, len(links))
 	for _, l := range links {
-		postIDs = append(postIDs, l.PostID)
+		if _, ok := seenPostIDs[l.PostID]; !ok {
+			seenPostIDs[l.PostID] = struct{}{}
+			postIDs = append(postIDs, l.PostID)
+		}
 	}
 
 	var posts []Post
@@ -231,54 +253,77 @@ func (r *BunPostRepository) ListImagePosts(ctx context.Context, imageID uuid.UUI
 		postByID[p.ID] = p
 	}
 
-	out := make([]ImagePostDetail, 0, len(links))
+	pagesByPost, err := r.listPostPagesByPostIDs(ctx, postIDs)
+	if err != nil {
+		return nil, err
+	}
+
 	for _, l := range links {
 		p, ok := postByID[l.PostID]
 		if !ok {
 			continue
 		}
-		pages, err := r.ListPostPages(ctx, p.ID)
-		if err != nil {
-			return nil, err
+		pages := pagesByPost[p.ID]
+		if pages == nil {
+			pages = []PostPageSummary{}
 		}
-		out = append(out, ImagePostDetail{
+		result[l.ImageID] = append(result[l.ImageID], ImagePostDetail{
 			Post:           p,
 			PageIndex:      l.PageIndex,
 			SourceMediaURL: l.SourceMediaURL,
 			Pages:          pages,
 		})
 	}
-	return out, nil
+	return result, nil
 }
 
-func (r *BunPostRepository) ListPostPages(ctx context.Context, postID uuid.UUID) ([]PostPageSummary, error) {
-	var pages []PostPageSummary
-	err := r.conn(ctx).NewSelect().
+func (r *BunPostRepository) listPostPagesByPostIDs(ctx context.Context, postIDs []uuid.UUID) (map[uuid.UUID][]PostPageSummary, error) {
+	result := make(map[uuid.UUID][]PostPageSummary, len(postIDs))
+	if len(postIDs) == 0 {
+		return result, nil
+	}
+
+	var rows []struct {
+		PostID    uuid.UUID `bun:"post_id"`
+		ID        uuid.UUID `bun:"id"`
+		PageIndex int       `bun:"page_index"`
+		ThumbHash *string   `bun:"thumbhash"`
+		Width     *int      `bun:"width"`
+		Height    *int      `bun:"height"`
+	}
+	if err := r.conn(ctx).NewSelect().
 		TableExpr("image_posts AS ip").
+		ColumnExpr("ip.post_id").
 		ColumnExpr("i.id").
 		ColumnExpr("ip.page_index").
 		ColumnExpr("i.thumbhash").
 		ColumnExpr("i.width").
 		ColumnExpr("i.height").
-		ColumnExpr("rt.rating_name AS rating").
 		Join("JOIN images AS i ON i.id = ip.image_id").
-		Join(`LEFT JOIN LATERAL (
-			SELECT t.name AS rating_name
-			FROM image_tags AS it
-			JOIN tags AS t ON t.id = it.tag_id
-			WHERE it.image_id = i.id
-				AND t.category = ?
-			ORDER BY (it.source = ?) DESC, it.confidence DESC NULLS LAST, t.name ASC
-			LIMIT 1
-		) rt ON TRUE`, TagCategoryRating, TagSourceManualAdded).
-		Where("ip.post_id = ? AND i.deleted_at IS NULL", postID).
-		OrderExpr("ip.page_index ASC, i.id ASC").
-		Scan(ctx, &pages)
+		Where("ip.post_id IN (?) AND i.deleted_at IS NULL", bun.In(postIDs)).
+		OrderExpr("ip.post_id ASC, ip.page_index ASC, i.id ASC").
+		Scan(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("list post pages by post ids: %w", err)
+	}
+	for _, row := range rows {
+		result[row.PostID] = append(result[row.PostID], PostPageSummary{
+			ID:        row.ID,
+			PageIndex: row.PageIndex,
+			ThumbHash: row.ThumbHash,
+			Width:     row.Width,
+			Height:    row.Height,
+		})
+	}
+	return result, nil
+}
+
+func (r *BunPostRepository) ListPostPages(ctx context.Context, postID uuid.UUID) ([]PostPageSummary, error) {
+	byPost, err := r.listPostPagesByPostIDs(ctx, []uuid.UUID{postID})
 	if err != nil {
-		return nil, fmt.Errorf("list post pages: %w", err)
+		return nil, err
 	}
-	if pages == nil {
-		pages = []PostPageSummary{}
+	if pages := byPost[postID]; pages != nil {
+		return pages, nil
 	}
-	return pages, nil
+	return []PostPageSummary{}, nil
 }

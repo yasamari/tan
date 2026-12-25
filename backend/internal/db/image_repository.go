@@ -13,16 +13,19 @@ import (
 type ImageRepository interface {
 	CreateImage(ctx context.Context, img *Image) error
 	GetImageByID(ctx context.Context, id uuid.UUID) (*Image, error)
+	ListImagesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*Image, error)
 	GetImageBySHA256(ctx context.Context, sha256 string) (*Image, error)
 	GetImageByPostPage(ctx context.Context, postID uuid.UUID, pageIndex int) (*Image, error)
 	UpdateImageThumbHash(ctx context.Context, imageID uuid.UUID, thumbHash string) error
 	UpsertImageVariant(ctx context.Context, variant *ImageVariant) error
 	GetImageVariant(ctx context.Context, imageID uuid.UUID, kind string) (*ImageVariant, error)
 	ListImageVariants(ctx context.Context, imageID uuid.UUID) ([]ImageVariant, error)
+	ListImageVariantsByImageIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]ImageVariant, error)
 	ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, minSpecVersion int, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error)
+	ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]LibraryImageItem, error)
 	ListTrashedImages(ctx context.Context, filter TrashFilter) (*TrashPage, error)
 	GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error)
 	TrashImage(ctx context.Context, id uuid.UUID) error
@@ -77,6 +80,25 @@ func (r *BunImageRepository) GetImageByID(ctx context.Context, id uuid.UUID) (*I
 		Model((*Image)(nil)).
 		Where("id = ?", id).
 		Limit(1))
+}
+
+func (r *BunImageRepository) ListImagesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]*Image, error) {
+	result := make(map[uuid.UUID]*Image, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var rows []Image
+	if err := r.conn(ctx).NewSelect().
+		Model(&rows).
+		Where("id IN (?) AND deleted_at IS NULL", bun.In(ids)).
+		Scan(ctx); err != nil {
+		return nil, fmt.Errorf("list images by ids: %w", err)
+	}
+	for i := range rows {
+		img := rows[i]
+		result[img.ID] = &img
+	}
+	return result, nil
 }
 
 func (r *BunImageRepository) GetImageBySHA256(ctx context.Context, sha256 string) (*Image, error) {
@@ -160,6 +182,25 @@ func (r *BunImageRepository) ListImageVariants(ctx context.Context, imageID uuid
 		return nil, err
 	}
 	return variants, nil
+}
+
+func (r *BunImageRepository) ListImageVariantsByImageIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID][]ImageVariant, error) {
+	result := make(map[uuid.UUID][]ImageVariant, len(ids))
+	if len(ids) == 0 {
+		return result, nil
+	}
+	var variants []ImageVariant
+	if err := r.conn(ctx).NewSelect().
+		Model(&variants).
+		Where("image_id IN (?)", bun.In(ids)).
+		OrderExpr("image_id ASC, kind ASC").
+		Scan(ctx); err != nil {
+		return nil, fmt.Errorf("list image variants by ids: %w", err)
+	}
+	for _, v := range variants {
+		result[v.ImageID] = append(result[v.ImageID], v)
+	}
+	return result, nil
 }
 
 func (r *BunImageRepository) ListImageIDsMissingVariants(ctx context.Context, requiredKinds []string, minSpecVersion int, afterID *uuid.UUID, limit int) ([]uuid.UUID, error) {

@@ -9,6 +9,7 @@
 	} from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import type { AutoCompleteOption, SelectOption } from 'noph-ui/types';
+	import { untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
 		addImageTag,
@@ -51,8 +52,29 @@
 	let submitting = $state(false);
 	let removingTagId = $state<number | null>(null);
 	let autocompleteOpen = $state(false);
-	let suggestions = $state<AutoCompleteOption[]>([]);
+	let rawSuggestions = $state<AutoCompleteOption[]>([]);
 	let suggestionSeq = 0;
+
+	let attachedTagNames = $derived(
+		new Set(tags.map((t) => t.name.toLowerCase())),
+	);
+	let suggestions = $derived(
+		rawSuggestions.filter(
+			(opt) => !attachedTagNames.has(String(opt.value ?? '').toLowerCase()),
+		),
+	);
+
+	let prevImageId = untrack(() => imageId);
+	$effect(() => {
+		const nextId = imageId;
+		if (nextId === prevImageId) return;
+		prevImageId = nextId;
+		newTagName = '';
+		newTagCategory = '';
+		autocompleteOpen = false;
+		rawSuggestions = [];
+		removingTagId = null;
+	});
 
 	const categorySelectOptions: SelectOption[] = [
 		{ value: '', label: '自動（既存または一般）' },
@@ -105,23 +127,20 @@
 			});
 			if (seq !== suggestionSeq) return;
 			rememberTagCategories(res.items);
-			const attached = new Set(tags.map((t) => t.name.toLowerCase()));
-			suggestions = res.items
-				.filter((item) => !attached.has(item.name.toLowerCase()))
-				.map((item) => {
-					const d = getTagDisplay(item.name, item.translations);
-					const catLabel = getTagCategoryMeta(item.category).label;
-					return {
-						label: d.label,
-						value: item.name,
-						supportingText: d.hasTranslation
-							? `${d.original} ・ ${catLabel} ・ ${item.image_count} 件`
-							: `${catLabel} ・ ${item.image_count} 件`,
-					};
-				});
+			rawSuggestions = res.items.map((item) => {
+				const d = getTagDisplay(item.name, item.translations);
+				const catLabel = getTagCategoryMeta(item.category).label;
+				return {
+					label: d.label,
+					value: item.name,
+					supportingText: d.hasTranslation
+						? `${d.original} ・ ${catLabel} ・ ${item.image_count} 件`
+						: `${catLabel} ・ ${item.image_count} 件`,
+				};
+			});
 		} catch {
 			if (seq === suggestionSeq) {
-				suggestions = [];
+				rawSuggestions = [];
 			}
 		}
 	}
@@ -164,7 +183,9 @@
 		try {
 			const res = await removeImageTag(imageId, tag.tag_id);
 			onTagsUpdated(res.tags);
-			toast.show(`タグ「${getTagDisplay(tag.name, tag.translations).label}」を削除しました`);
+			toast.show(
+				`タグ「${getTagDisplay(tag.name, tag.translations).label}」を削除しました`,
+			);
 		} catch (err: unknown) {
 			if (err instanceof ApiError && err.status === 401) {
 				auth.clearSession();

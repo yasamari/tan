@@ -58,7 +58,11 @@ func provideImageService(i do.Injector) (*ImageService, error) {
 
 func provideLibraryService(i do.Injector) (*LibraryService, error) {
 	repo := do.MustInvoke[db.ImageRepository](i)
-	return NewLibraryService(repo), nil
+	svc := NewLibraryService(repo)
+	if postRepo, err := do.Invoke[db.PostRepository](i); err == nil {
+		svc.SetPostRepository(postRepo)
+	}
+	return svc, nil
 }
 
 func provideTagService(i do.Injector) (*TagService, error) {

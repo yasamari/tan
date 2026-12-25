@@ -1,7 +1,10 @@
 <script lang="ts">
 	import { Divider, IconButton } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
-	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
+	import type {
+		ArtworkPageDetailResponse,
+		ArtworkPostResponse,
+	} from '#lib/api/generated/model/index.ts';
 	import {
 		formatBytes,
 		formatDateTime,
@@ -9,18 +12,24 @@
 	} from '#lib/api/media-url.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 
-	let { detail }: { detail: ImageDetailResponse } = $props();
+	let {
+		page,
+		posts = [],
+	}: {
+		page: ArtworkPageDetailResponse;
+		posts?: ArtworkPostResponse[];
+	} = $props();
 
 	let shortSha = $derived(
-		detail.sha256.length > 16
-			? `${detail.sha256.slice(0, 12)}…${detail.sha256.slice(-6)}`
-			: detail.sha256,
+		page.sha256.length > 16
+			? `${page.sha256.slice(0, 12)}…${page.sha256.slice(-6)}`
+			: page.sha256,
 	);
 
 	async function copySha() {
 		if (typeof navigator === 'undefined' || !navigator.clipboard) return;
 		try {
-			await navigator.clipboard.writeText(detail.sha256);
+			await navigator.clipboard.writeText(page.sha256);
 			toast.show('SHA-256 をコピーしました');
 		} catch {
 			toast.show('クリップボードへのコピーに失敗しました');
@@ -45,26 +54,26 @@
 			<div class="meta-row">
 				<dt>サイズ</dt>
 				<dd>
-					{formatDimensions(detail.width, detail.height)} ({formatBytes(
-						detail.size_bytes,
+					{formatDimensions(page.width, page.height)} ({formatBytes(
+						page.size_bytes,
 					)})
 				</dd>
 			</div>
 
 			<div class="meta-row">
 				<dt>形式</dt>
-				<dd>{detail.mime_type}</dd>
+				<dd>{page.mime_type}</dd>
 			</div>
 
 			<div class="meta-row">
 				<dt>登録日時</dt>
-				<dd>{formatDateTime(detail.created_at)}</dd>
+				<dd>{formatDateTime(page.created_at)}</dd>
 			</div>
 
 			<div class="meta-row">
 				<dt>SHA-256</dt>
 				<dd class="sha-cell">
-					<code title={detail.sha256}>{shortSha}</code>
+					<code title={page.sha256}>{shortSha}</code>
 					<IconButton
 						type="button"
 						size="xs"
@@ -78,12 +87,12 @@
 			</div>
 		</dl>
 
-		{#if detail.posts.length > 0}
-			{#each detail.posts as post, idx (post.id)}
+		{#if posts.length > 0}
+			{#each posts as post, idx (post.id)}
 				<Divider />
 				<div class="source-section">
 					<span class="variants-label">
-						{detail.posts.length > 1 ? `取り込み元 (${idx + 1})` : '取り込み元'}
+						{posts.length > 1 ? `取り込み元 (${idx + 1})` : '取り込み元'}
 					</span>
 					<dl class="meta-grid">
 						<div class="meta-row">
@@ -142,34 +151,34 @@
 			{/each}
 		{/if}
 
-		{#if detail.validation}
+		{#if page.validation}
 			<Divider />
 			<div class="source-section">
 				<span class="variants-label">自動判定</span>
 				<dl class="meta-grid">
-					{#if detail.validation.cls_label}
+					{#if page.validation.cls_label}
 						<div class="meta-row">
 							<dt>種別</dt>
 							<dd>
-								{detail.validation.cls_label}
-								{#if detail.validation.cls_score !== undefined}
-									({Math.round(detail.validation.cls_score * 100)}%)
+								{page.validation.cls_label}
+								{#if page.validation.cls_score !== undefined}
+									({Math.round(page.validation.cls_score * 100)}%)
 								{/if}
 							</dd>
 						</div>
 					{/if}
-					{#if detail.validation.real_cls_label}
+					{#if page.validation.real_cls_label}
 						<div class="meta-row">
 							<dt>実写判定</dt>
 							<dd>
-								{detail.validation.real_cls_label}
-								{#if detail.validation.real_cls_score !== undefined}
-									(実写 {Math.round(detail.validation.real_cls_score * 100)}%)
+								{page.validation.real_cls_label}
+								{#if page.validation.real_cls_score !== undefined}
+									(実写 {Math.round(page.validation.real_cls_score * 100)}%)
 								{/if}
 							</dd>
 						</div>
 					{/if}
-					{#if detail.validation.overridden}
+					{#if page.validation.overridden}
 						<div class="meta-row">
 							<dt>状態</dt>
 							<dd>復元済み（自動除外の対象外）</dd>
@@ -179,12 +188,12 @@
 			</div>
 		{/if}
 
-		{#if detail.variants.length > 0}
+		{#if page.variants.length > 0}
 			<Divider />
 			<div class="variants-section">
 				<span class="variants-label">生成済みバリアント</span>
 				<ul class="variants-list">
-					{#each detail.variants as v (v.id)}
+					{#each page.variants as v (v.id)}
 						<li>
 							<span>{variantLabel(v.kind)}</span>
 							<span class="variant-detail">

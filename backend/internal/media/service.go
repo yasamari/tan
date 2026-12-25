@@ -580,108 +580,162 @@ func truncateUTF8Bytes(s string, maxBytes int) string {
 	return s[:prev]
 }
 
-// GetImageDetail loads complete artwork metadata, variants, and tags.
-func (s *ImageService) GetImageDetail(ctx context.Context, imageID uuid.UUID) (*ImageDetail, error) {
-	rec, err := s.repo.GetImageDetail(ctx, imageID)
+// GetArtworkDetail loads complete metadata, variants, active tags, embedding presence,
+// validation info, and linked source posts for an artwork (all pages when part of a multi-image post)
+// using constant-count batched DB queries.
+func (s *ImageService) GetArtworkDetail(ctx context.Context, imageID uuid.UUID) (*ArtworkDetail, error) {
+	rootImg, err := s.repo.GetImageByID(ctx, imageID)
 	if err != nil {
 		return nil, mapNotFoundDirect(err)
 	}
+	if rootImg.DeletedAt != nil {
+		return nil, ErrNotFound
+	}
 
-	tags, err := s.tagRepo.ListImageTags(ctx, imageID)
-	if err != nil {
-		return nil, fmt.Errorf("list image tags: %w", err)
-	}
-	hasEmbedding, err := s.tagRepo.HasImageEmbedding(ctx, imageID)
-	if err != nil {
-		return nil, fmt.Errorf("check image embedding: %w", err)
-	}
-	if tags == nil {
-		tags = []db.ImageTagWithDetails{}
-	}
-	variants := make([]ImageVariant, 0, len(rec.Variants))
-	for _, v := range rec.Variants {
-		variants = append(variants, ImageVariant{
-			ID:        v.ID,
-			Kind:      v.Kind,
-			MimeType:  v.MimeType,
-			SizeBytes: v.SizeBytes,
-			Width:     v.Width,
-			Height:    v.Height,
-			UpdatedAt: v.UpdatedAt,
-		})
-	}
-	posts := []ImagePost{}
+	var rawPosts []db.ImagePostDetail
 	if s.postRepo != nil {
-		rawPosts, err := s.postRepo.ListImagePosts(ctx, imageID)
+		rawPosts, err = s.postRepo.ListImagePosts(ctx, imageID)
 		if err != nil {
 			return nil, fmt.Errorf("load image posts: %w", err)
 		}
-		posts = make([]ImagePost, 0, len(rawPosts))
-		for _, rp := range rawPosts {
-			pages := make([]PostPage, 0, len(rp.Pages))
-			for _, p := range rp.Pages {
-				pages = append(pages, PostPage{
-					ID:        p.ID,
-					PageIndex: p.PageIndex,
-					ThumbHash: p.ThumbHash,
-					Width:     p.Width,
-					Height:    p.Height,
-					Rating:    p.Rating,
-				})
-			}
-			var author *PostAuthor
-			if rp.Post.Author != nil {
-				author = &PostAuthor{
-					ID:         rp.Post.Author.ID,
-					ExternalID: rp.Post.Author.ExternalID,
-					Name:       rp.Post.Author.Name,
-					Handle:     rp.Post.Author.Handle,
-					URL:        rp.Post.Author.URL,
-					TagID:      rp.Post.Author.TagID,
-				}
-			}
-			posts = append(posts, ImagePost{
-				ID:             rp.Post.ID,
-				Site:           rp.Post.Site,
-				ExternalID:     rp.Post.ExternalID,
-				SourceURL:      rp.Post.SourceURL,
-				SourceMediaURL: rp.SourceMediaURL,
-				Title:          rp.Post.Title,
-				Caption:        rp.Post.Caption,
-				Author:         author,
-				PostedAt:       rp.Post.PostedAt,
-				PageIndex:      rp.PageIndex,
-				Pages:          pages,
-			})
+	}
+
+	type orderedPageRef struct {
+		id        uuid.UUID
+		pageIndex int
+	}
+	primaryPages := selectPrimaryPostPages(rawPosts)
+	pageRefs := make([]orderedPageRef, 0, max(1, len(primaryPages)))
+	hasRootInPages := false
+	for _, p := range primaryPages {
+		pageRefs = append(pageRefs, orderedPageRef{id: p.ID, pageIndex: p.PageIndex})
+		if p.ID == imageID {
+			hasRootInPages = true
+		}
+	}
+	if !hasRootInPages {
+		pageRefs = append([]orderedPageRef{{id: imageID, pageIndex: 0}}, pageRefs...)
+	}
+
+	pageIDs := make([]uuid.UUID, 0, len(pageRefs))
+	extraIDs := make([]uuid.UUID, 0, max(0, len(pageRefs)-1))
+	for _, ref := range pageRefs {
+		pageIDs = append(pageIDs, ref.id)
+		if ref.id != imageID {
+			extraIDs = append(extraIDs, ref.id)
 		}
 	}
 
-	var validation *ImageValidationSummary
-	if s.validationRepo != nil {
-		v, err := s.validationRepo.GetImageValidation(ctx, imageID)
-		if err != nil && !errors.Is(err, db.ErrNotFound) {
-			return nil, fmt.Errorf("load image validation: %w", err)
+	imagesByID := make(map[uuid.UUID]*db.Image, len(pageIDs))
+	imagesByID[rootImg.ID] = rootImg
+	if len(extraIDs) > 0 {
+		loaded, err := s.repo.ListImagesByIDs(ctx, extraIDs)
+		if err != nil {
+			return nil, fmt.Errorf("list artwork page images: %w", err)
 		}
-		if v != nil {
+		for id, img := range loaded {
+			imagesByID[id] = img
+		}
+	}
+
+	variantsByID, err := s.repo.ListImageVariantsByImageIDs(ctx, pageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list artwork page variants: %w", err)
+	}
+
+	tagsByID, err := s.tagRepo.ListImageTagsByImageIDs(ctx, pageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list artwork page tags: %w", err)
+	}
+
+	embeddingsByID, err := s.tagRepo.ListImageIDsWithEmbeddings(ctx, pageIDs)
+	if err != nil {
+		return nil, fmt.Errorf("check artwork page embeddings: %w", err)
+	}
+
+	var validationsByID map[uuid.UUID]*db.ImageValidation
+	if s.validationRepo != nil {
+		validationsByID, err = s.validationRepo.ListImageValidationsByImageIDs(ctx, pageIDs)
+		if err != nil {
+			return nil, fmt.Errorf("load artwork page validations: %w", err)
+		}
+	}
+
+	pages := make([]ArtworkPageDetail, 0, len(pageRefs))
+	for _, ref := range pageRefs {
+		img, ok := imagesByID[ref.id]
+		if !ok || img == nil {
+			continue
+		}
+		rawVariants := variantsByID[ref.id]
+		variants := make([]ImageVariant, 0, len(rawVariants))
+		var hasThumbnail, hasPreview bool
+		var thumbWidth, thumbHeight *int
+		for _, v := range rawVariants {
+			variants = append(variants, ImageVariant{
+				ID:        v.ID,
+				Kind:      v.Kind,
+				MimeType:  v.MimeType,
+				SizeBytes: v.SizeBytes,
+				Width:     v.Width,
+				Height:    v.Height,
+				UpdatedAt: v.UpdatedAt,
+			})
+			switch v.Kind {
+			case db.VariantKindThumbnail:
+				hasThumbnail = true
+				w, h := v.Width, v.Height
+				thumbWidth, thumbHeight = &w, &h
+			case db.VariantKindPreview:
+				hasPreview = true
+			}
+		}
+
+		tags := toImageTags(tagsByID[ref.id])
+		var validation *ImageValidationSummary
+		if v := validationsByID[ref.id]; v != nil {
 			validation = &ImageValidationSummary{
 				RealClsLabel: v.RealClsLabel,
 				RealClsScore: v.RealClsScore,
 				ClsLabel:     v.ClsLabel,
 				ClsScore:     v.ClsScore,
 				Decision:     v.Decision,
-				Overridden:   rec.Image.ValidationOverride,
+				Overridden:   img.ValidationOverride,
 				EvaluatedAt:  v.EvaluatedAt,
 			}
 		}
+
+		pages = append(pages, ArtworkPageDetail{
+			ArtworkPageSummary: ArtworkPageSummary{
+				ID:               img.ID,
+				PageIndex:        ref.pageIndex,
+				OriginalFilename: img.OriginalFilename,
+				MimeType:         img.MimeType,
+				SizeBytes:        img.SizeBytes,
+				Width:            img.Width,
+				Height:           img.Height,
+				ThumbHash:        img.ThumbHash,
+				HasThumbnail:     hasThumbnail,
+				HasPreview:       hasPreview,
+				ThumbnailWidth:   thumbWidth,
+				ThumbnailHeight:  thumbHeight,
+				TagCount:         len(tags),
+				Rating:           primaryRatingFromTags(tags),
+				PostedAt:         img.PostedAt,
+				CreatedAt:        img.CreatedAt,
+			},
+			SHA256:       img.SHA256,
+			HasEmbedding: embeddingsByID[ref.id],
+			Variants:     variants,
+			Tags:         tags,
+			Validation:   validation,
+		})
 	}
 
-	return &ImageDetail{
-		Image:        toImage(&rec.Image),
-		Variants:     variants,
-		Tags:         toImageTags(tags),
-		HasEmbedding: hasEmbedding,
-		Posts:        posts,
-		Validation:   validation,
+	return &ArtworkDetail{
+		ID:    rootImg.ID,
+		Pages: pages,
+		Posts: toArtworkPosts(rawPosts),
 	}, nil
 }
 

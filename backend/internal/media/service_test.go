@@ -240,6 +240,10 @@ func (f *fakePostRepo) ListImagePosts(_ context.Context, _ uuid.UUID) ([]db.Imag
 	return nil, nil
 }
 
+func (f *fakePostRepo) ListImagePostsByImageIDs(_ context.Context, _ []uuid.UUID) (map[uuid.UUID][]db.ImagePostDetail, error) {
+	return map[uuid.UUID][]db.ImagePostDetail{}, nil
+}
+
 func (f *fakePostRepo) ListPostPages(_ context.Context, _ uuid.UUID) ([]db.PostPageSummary, error) {
 	return nil, nil
 }

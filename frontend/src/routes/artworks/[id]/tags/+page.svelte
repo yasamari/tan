@@ -7,11 +7,11 @@
 </script>
 
 <ArtworkSubPageShell {imageId} title="タグ">
-	{#snippet children(detail, onTagsUpdated)}
+	{#snippet children(_detail, activePage, onTagsUpdated)}
 		<ArtworkTagPanel
-			imageId={detail.id}
-			tags={detail.tags}
-			hasEmbedding={detail.has_embedding}
+			imageId={activePage.id}
+			tags={activePage.tags}
+			hasEmbedding={activePage.has_embedding}
 			{onTagsUpdated}
 		/>
 	{/snippet}

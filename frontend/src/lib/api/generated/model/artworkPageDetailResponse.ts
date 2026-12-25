@@ -5,18 +5,19 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
-import type { ImagePostResponse } from './imagePostResponse.ts';
 import type { ImageTagResponse } from './imageTagResponse.ts';
 import type { ImageValidationResponse } from './imageValidationResponse.ts';
 import type { ImageVariantResponse } from './imageVariantResponse.ts';
 
-export interface ImageDetailResponse {
-  /** A URL to the JSON Schema for this object. */
-  readonly $schema?: string;
+export interface ArtworkPageDetailResponse {
   /** Upload timestamp */
   created_at: string;
   /** Whether a visual similarity embedding is stored */
   has_embedding: boolean;
+  /** Whether a WebP preview variant is available */
+  has_preview: boolean;
+  /** Whether a WebP thumbnail variant is available */
+  has_thumbnail: boolean;
   /** Image height in pixels if known */
   height?: number;
   /** Image ID */
@@ -25,16 +26,26 @@ export interface ImageDetailResponse {
   mime_type: string;
   /** Sanitized original filename */
   original_filename: string;
-  /** Linked external source posts and sibling pages */
-  posts: ImagePostResponse[];
+  /** 0-based page index within the artwork */
+  page_index: number;
+  /** Original publication timestamp from source post if available */
+  posted_at?: string;
+  /** Primary rating tag if assigned */
+  rating?: string;
   /** Hex-encoded SHA-256 digest of the original file */
   sha256: string;
   /** Original file size in bytes */
   size_bytes: number;
-  /** Active tags attached to this artwork */
+  /** Count of active tags attached to this page */
+  tag_count: number;
+  /** Active tags attached to this page */
   tags: ImageTagResponse[];
   /** Base64-encoded ThumbHash placeholder if generated */
   thumbhash?: string;
+  /** Thumbnail height in pixels if generated */
+  thumbnail_height?: number;
+  /** Thumbnail width in pixels if generated */
+  thumbnail_width?: number;
   /** Pre-stage validation and classification summary */
   validation?: ImageValidationResponse;
   /** Available generated image variants */

@@ -10,7 +10,7 @@ import type { ImageSummaryResponse } from './imageSummaryResponse.ts';
 export interface ListImagesOutputBody {
   /** A URL to the JSON Schema for this object. */
   readonly $schema?: string;
-  /** Matching library images */
+  /** Matching individual library images */
   items: ImageSummaryResponse[];
   /** Opaque cursor for fetching the next page */
   next_cursor?: string;

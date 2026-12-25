@@ -1,5 +1,6 @@
 <script lang="ts">
 	import ArtworkSubPageShell from '#lib/components/artwork/ArtworkSubPageShell.svelte';
+	import { artworkSubPageHref } from '#lib/components/artwork/artwork-detail.ts';
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
 	import { page } from '$app/state';
 
@@ -7,11 +8,11 @@
 </script>
 
 <ArtworkSubPageShell {imageId} title="関連画像">
-	{#snippet children(detail)}
+	{#snippet children(_detail, activePage)}
 		<SimilarArtworksSection
-			imageId={detail.id}
-			detailHasEmbedding={detail.has_embedding}
-			returnUrl={`/images/${detail.id}/similar`}
+			imageId={activePage.id}
+			detailHasEmbedding={activePage.has_embedding}
+			returnUrl={artworkSubPageHref(activePage.id, 'similar')}
 			eager
 			compact
 		/>

@@ -1,7 +1,14 @@
-import type { PostPageResponse } from '#lib/api/generated/model/index.ts';
+import type { ArtworkPageSummaryResponse } from '#lib/api/generated/model/index.ts';
 
-export interface MultiPageSwipePreview {
-	pages: PostPageResponse[];
+export type SwipePreviewPage = Pick<
+	ArtworkPageSummaryResponse,
+	'id' | 'width' | 'height' | 'thumbhash' | 'rating'
+>;
+
+export interface MultiPageSwipePreview<
+	TPage extends SwipePreviewPage = SwipePreviewPage,
+> {
+	pages: TPage[];
 	offsetY: number;
 }
 
@@ -14,8 +21,10 @@ export interface MultiPageSwipePreview {
  * (or near the end of a post) shows the preceding page(s) above it with zero
  * layout jump after the swipe completes.
  */
-export function computeMultiPageSwipePreview(
-	neighborPages: PostPageResponse[] | undefined,
+export function computeMultiPageSwipePreview<
+	TPage extends SwipePreviewPage = SwipePreviewPage,
+>(
+	neighborPages: readonly TPage[] | undefined,
 	targetId: string | undefined,
 	containerWidth: number,
 	viewportHeight: number,
@@ -23,7 +32,7 @@ export function computeMultiPageSwipePreview(
 	bottomPaddingPx: number,
 	savedScrollY?: number,
 	gapPx = 4,
-): MultiPageSwipePreview {
+): MultiPageSwipePreview<TPage> {
 	if (!neighborPages || neighborPages.length <= 1) {
 		return { pages: [], offsetY: 0 };
 	}
@@ -64,7 +73,7 @@ export function computeMultiPageSwipePreview(
 		: Math.max(0, targetTop);
 	const viewBottom = scrollTop + viewportHeight;
 
-	const visible: PostPageResponse[] = [];
+	const visible: TPage[] = [];
 	let firstTop = scrollTop;
 
 	for (let i = 0; i < neighborPages.length; i += 1) {

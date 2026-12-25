@@ -17,7 +17,6 @@ type ListImagesInput struct {
 	ExcludeTags []string `query:"exclude_tags,explode" nullable:"false" doc:"Exclude images having any of these tags (NOT)"`
 	Query       string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
 	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
-	GroupBy     string   `query:"group_by" enum:"none,post" default:"none" doc:"Stack multi-image posts into a single cover item when set to post"`
 	SafeMode    bool     `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) artworks"`
 	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
 	Seed        string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
@@ -25,9 +24,16 @@ type ListImagesInput struct {
 	Limit       int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
 
+type ListArtworksOutput struct {
+	Body struct {
+		Items      []ArtworkSummaryResponse `json:"items" nullable:"false" doc:"Matching library artworks"`
+		NextCursor string                   `json:"next_cursor,omitempty" doc:"Opaque cursor for fetching the next page"`
+	}
+}
+
 type ListImagesOutput struct {
 	Body struct {
-		Items      []ImageSummaryResponse `json:"items" nullable:"false" doc:"Matching library images"`
+		Items      []ImageSummaryResponse `json:"items" nullable:"false" doc:"Matching individual library images"`
 		NextCursor string                 `json:"next_cursor,omitempty" doc:"Opaque cursor for fetching the next page"`
 	}
 }
@@ -36,8 +42,8 @@ type ImageIDInput struct {
 	ID string `path:"id" format:"uuid" doc:"Image ID"`
 }
 
-type GetImageOutput struct {
-	Body ImageDetailResponse
+type GetArtworkOutput struct {
+	Body ArtworkDetailResponse
 }
 
 type GetImageFileInput struct {
@@ -91,11 +97,85 @@ func registerImageRoutes(
 	logger *slog.Logger,
 ) {
 	huma.Register(group, huma.Operation{
+		OperationID: "listArtworks",
+		Method:      http.MethodGet,
+		Path:        "/artworks",
+		Summary:     "List library artworks",
+		Description: "Lists post-grouped library artworks (ordered pages and linked source posts) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
+		Tags:        []string{"Artworks"},
+	}, func(ctx context.Context, input *ListImagesInput) (*ListArtworksOutput, error) {
+		page, nextCursor, err := librarySvc.ListArtworks(ctx, media.ListImagesParams{
+			Tags:        input.Tags,
+			ExcludeTags: input.ExcludeTags,
+			Query:       input.Query,
+			Tagged:      input.Tagged,
+			SafeMode:    input.SafeMode,
+			Sort:        input.Sort,
+			Seed:        input.Seed,
+			Cursor:      input.Cursor,
+			Limit:       input.Limit,
+		})
+		if err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+
+		items := make([]ArtworkSummaryResponse, 0, len(page.Items))
+		for _, item := range page.Items {
+			pages := make([]ArtworkPageSummaryResponse, 0, len(item.Pages))
+			for _, p := range item.Pages {
+				pages = append(pages, toArtworkPageSummaryResponse(p))
+			}
+			items = append(items, ArtworkSummaryResponse{
+				ID:    item.ID.String(),
+				Pages: pages,
+				Posts: toArtworkPostResponses(item.Posts),
+			})
+		}
+
+		out := &ListArtworksOutput{}
+		out.Body.Items = items
+		out.Body.NextCursor = nextCursor
+		return out, nil
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "getArtwork",
+		Method:      http.MethodGet,
+		Path:        "/artworks/{id}",
+		Summary:     "Get artwork detail",
+		Description: "Returns full metadata, variants, active tags, embedding presence, validation summary, and linked source posts for every page of an artwork.",
+		Tags:        []string{"Artworks"},
+	}, func(ctx context.Context, input *ImageIDInput) (*GetArtworkOutput, error) {
+		imageID, err := parseUUIDPathParam(input.ID, "path.id")
+		if err != nil {
+			return nil, err
+		}
+
+		detail, err := imageSvc.GetArtworkDetail(ctx, imageID)
+		if err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+
+		pages := make([]ArtworkPageDetailResponse, 0, len(detail.Pages))
+		for _, p := range detail.Pages {
+			pages = append(pages, toArtworkPageDetailResponse(p))
+		}
+
+		return &GetArtworkOutput{
+			Body: ArtworkDetailResponse{
+				ID:    detail.ID.String(),
+				Pages: pages,
+				Posts: toArtworkPostResponses(detail.Posts),
+			},
+		}, nil
+	})
+
+	huma.Register(group, huma.Operation{
 		OperationID: "listImages",
 		Method:      http.MethodGet,
 		Path:        "/images",
-		Summary:     "List library images",
-		Description: "Lists library images with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
+		Summary:     "List individual library images",
+		Description: "Lists individual library images (flat, ungrouped) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ListImagesInput) (*ListImagesOutput, error) {
 		page, nextCursor, err := librarySvc.ListImages(ctx, media.ListImagesParams{
@@ -103,7 +183,6 @@ func registerImageRoutes(
 			ExcludeTags: input.ExcludeTags,
 			Query:       input.Query,
 			Tagged:      input.Tagged,
-			GroupBy:     input.GroupBy,
 			SafeMode:    input.SafeMode,
 			Sort:        input.Sort,
 			Seed:        input.Seed,
@@ -123,109 +202,6 @@ func registerImageRoutes(
 		out.Body.Items = items
 		out.Body.NextCursor = nextCursor
 		return out, nil
-	})
-
-	huma.Register(group, huma.Operation{
-		OperationID: "getImage",
-		Method:      http.MethodGet,
-		Path:        "/images/{id}",
-		Summary:     "Get artwork detail",
-		Description: "Returns full metadata, variants, active tags, and embedding presence for an artwork.",
-		Tags:        []string{"Images"},
-	}, func(ctx context.Context, input *ImageIDInput) (*GetImageOutput, error) {
-		imageID, err := parseUUIDPathParam(input.ID, "path.id")
-		if err != nil {
-			return nil, err
-		}
-
-		detail, err := imageSvc.GetImageDetail(ctx, imageID)
-		if err != nil {
-			return nil, mapMediaError(logger, err)
-		}
-
-		variants := make([]ImageVariantResponse, 0, len(detail.Variants))
-		for _, v := range detail.Variants {
-			variants = append(variants, ImageVariantResponse{
-				ID:        v.ID.String(),
-				Kind:      v.Kind,
-				MimeType:  v.MimeType,
-				SizeBytes: v.SizeBytes,
-				Width:     v.Width,
-				Height:    v.Height,
-				UpdatedAt: v.UpdatedAt,
-			})
-		}
-
-		postsResp := make([]ImagePostResponse, 0, len(detail.Posts))
-		for _, dp := range detail.Posts {
-			pages := make([]PostPageResponse, 0, len(dp.Pages))
-			for _, p := range dp.Pages {
-				pages = append(pages, PostPageResponse{
-					ID:        p.ID.String(),
-					PageIndex: p.PageIndex,
-					ThumbHash: p.ThumbHash,
-					Width:     p.Width,
-					Height:    p.Height,
-					Rating:    p.Rating,
-				})
-			}
-			var authorResp *PostAuthorResponse
-			if dp.Author != nil {
-				authorResp = &PostAuthorResponse{
-					ID:         dp.Author.ID.String(),
-					ExternalID: dp.Author.ExternalID,
-					Name:       dp.Author.Name,
-					Handle:     dp.Author.Handle,
-					URL:        dp.Author.URL,
-					TagID:      dp.Author.TagID,
-				}
-			}
-			postsResp = append(postsResp, ImagePostResponse{
-				ID:             dp.ID.String(),
-				Site:           dp.Site,
-				ExternalID:     dp.ExternalID,
-				SourceURL:      dp.SourceURL,
-				SourceMediaURL: dp.SourceMediaURL,
-				Title:          dp.Title,
-				Caption:        dp.Caption,
-				Author:         authorResp,
-				PostedAt:       dp.PostedAt,
-				PageIndex:      dp.PageIndex,
-				Pages:          pages,
-			})
-		}
-
-		var valResp *ImageValidationResponse
-		if detail.Validation != nil {
-			valResp = &ImageValidationResponse{
-				RealClsLabel: detail.Validation.RealClsLabel,
-				RealClsScore: detail.Validation.RealClsScore,
-				ClsLabel:     detail.Validation.ClsLabel,
-				ClsScore:     detail.Validation.ClsScore,
-				Decision:     detail.Validation.Decision,
-				Overridden:   detail.Validation.Overridden,
-				EvaluatedAt:  detail.Validation.EvaluatedAt,
-			}
-		}
-
-		return &GetImageOutput{
-			Body: ImageDetailResponse{
-				ID:               detail.Image.ID.String(),
-				OriginalFilename: detail.Image.OriginalFilename,
-				MimeType:         detail.Image.MimeType,
-				SizeBytes:        detail.Image.SizeBytes,
-				SHA256:           detail.Image.SHA256,
-				Width:            detail.Image.Width,
-				Height:           detail.Image.Height,
-				ThumbHash:        detail.Image.ThumbHash,
-				CreatedAt:        detail.Image.CreatedAt,
-				HasEmbedding:     detail.HasEmbedding,
-				Variants:         variants,
-				Tags:             toImageTagResponses(detail.Tags),
-				Posts:            postsResp,
-				Validation:       valResp,
-			},
-		}, nil
 	})
 
 	huma.Register(group, huma.Operation{

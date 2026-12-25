@@ -7,7 +7,7 @@
 </script>
 
 <ArtworkSubPageShell {imageId} title="詳細">
-	{#snippet children(detail)}
-		<ArtworkMetaPanel {detail} />
+	{#snippet children(detail, activePage)}
+		<ArtworkMetaPanel page={activePage} posts={detail.posts} />
 	{/snippet}
 </ArtworkSubPageShell>

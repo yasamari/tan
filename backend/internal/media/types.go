@@ -80,16 +80,6 @@ type ImageSummary struct {
 	PostImageCount   int
 }
 
-// PostPage identifies a sibling page within the same external source post.
-type PostPage struct {
-	ID        uuid.UUID
-	PageIndex int
-	ThumbHash *string
-	Width     *int
-	Height    *int
-	Rating    *string
-}
-
 // PostAuthor identifies a normalized external creator account linked to a post.
 type PostAuthor struct {
 	ID         uuid.UUID
@@ -100,19 +90,16 @@ type PostAuthor struct {
 	TagID      *int64
 }
 
-// ImagePost bundles source post metadata, normalized author, and sibling pages for an imported artwork.
-type ImagePost struct {
-	ID             uuid.UUID
-	Site           string
-	ExternalID     string
-	SourceURL      string
-	SourceMediaURL *string
-	Title          *string
-	Caption        *string
-	Author         *PostAuthor
-	PostedAt       *time.Time
-	PageIndex      int
-	Pages          []PostPage
+// ArtworkPost exposes normalized external source post metadata and author for an artwork.
+type ArtworkPost struct {
+	ID         uuid.UUID
+	Site       string
+	ExternalID string
+	SourceURL  string
+	Title      *string
+	Caption    *string
+	Author     *PostAuthor
+	PostedAt   *time.Time
 }
 
 // ImageValidationSummary exposes pre-stage validation/classification results on artwork detail.
@@ -126,14 +113,53 @@ type ImageValidationSummary struct {
 	EvaluatedAt  time.Time
 }
 
-// ImageDetail bundles complete metadata, variants, active tags, linked source posts, and validation info for one artwork.
-type ImageDetail struct {
-	Image        Image
+// ArtworkPageSummary represents a lightweight summary view of one page in an artwork.
+type ArtworkPageSummary struct {
+	ID               uuid.UUID
+	PageIndex        int
+	OriginalFilename string
+	MimeType         string
+	SizeBytes        int64
+	Width            *int
+	Height           *int
+	ThumbHash        *string
+	HasThumbnail     bool
+	HasPreview       bool
+	ThumbnailWidth   *int
+	ThumbnailHeight  *int
+	TagCount         int
+	Rating           *string
+	PostedAt         *time.Time
+	CreatedAt        time.Time
+}
+
+// ArtworkPageDetail is a strict superset of ArtworkPageSummary including full metadata, variants, tags, and validation.
+type ArtworkPageDetail struct {
+	ArtworkPageSummary
+	SHA256       string
+	HasEmbedding bool
 	Variants     []ImageVariant
 	Tags         []ImageTag
-	HasEmbedding bool
-	Posts        []ImagePost
 	Validation   *ImageValidationSummary
+}
+
+// ArtworkSummary represents one artwork item in the library listing.
+type ArtworkSummary struct {
+	ID    uuid.UUID
+	Pages []ArtworkPageSummary
+	Posts []ArtworkPost
+}
+
+// ArtworkDetail bundles complete metadata for all pages and linked source posts of one artwork.
+type ArtworkDetail struct {
+	ID    uuid.UUID
+	Pages []ArtworkPageDetail
+	Posts []ArtworkPost
+}
+
+// ArtworkPage holds a page of library artworks.
+type ArtworkPage struct {
+	Items []ArtworkSummary
 }
 
 // LibraryPage holds a page of library images.
@@ -240,7 +266,113 @@ func toImage(img *db.Image) Image {
 		Width:            img.Width,
 		Height:           img.Height,
 		ThumbHash:        img.ThumbHash,
+		PostedAt:         img.PostedAt,
 		CreatedAt:        img.CreatedAt,
+	}
+}
+
+func toArtworkPosts(rawPosts []db.ImagePostDetail) []ArtworkPost {
+	posts := make([]ArtworkPost, 0, len(rawPosts))
+	for _, rp := range rawPosts {
+		var author *PostAuthor
+		if rp.Post.Author != nil {
+			author = &PostAuthor{
+				ID:         rp.Post.Author.ID,
+				ExternalID: rp.Post.Author.ExternalID,
+				Name:       rp.Post.Author.Name,
+				Handle:     rp.Post.Author.Handle,
+				URL:        rp.Post.Author.URL,
+				TagID:      rp.Post.Author.TagID,
+			}
+		}
+		posts = append(posts, ArtworkPost{
+			ID:         rp.Post.ID,
+			Site:       rp.Post.Site,
+			ExternalID: rp.Post.ExternalID,
+			SourceURL:  rp.Post.SourceURL,
+			Title:      rp.Post.Title,
+			Caption:    rp.Post.Caption,
+			Author:     author,
+			PostedAt:   rp.Post.PostedAt,
+		})
+	}
+	return posts
+}
+
+func selectPrimaryPostPages(rawPosts []db.ImagePostDetail) []db.PostPageSummary {
+	for _, rp := range rawPosts {
+		if len(rp.Pages) > 1 {
+			return rp.Pages
+		}
+	}
+	if len(rawPosts) > 0 && len(rawPosts[0].Pages) > 0 {
+		return rawPosts[0].Pages
+	}
+	return nil
+}
+
+func primaryRatingFromTags(tags []ImageTag) *string {
+	var best *ImageTag
+	for i := range tags {
+		tg := &tags[i]
+		if tg.Category != db.TagCategoryRating {
+			continue
+		}
+		if best == nil {
+			best = tg
+			continue
+		}
+		tgManual := tg.Source == db.TagSourceManualAdded
+		bestManual := best.Source == db.TagSourceManualAdded
+		if tgManual != bestManual {
+			if tgManual {
+				best = tg
+			}
+			continue
+		}
+		tgConf := float32(-1)
+		if tg.Confidence != nil {
+			tgConf = *tg.Confidence
+		}
+		bestConf := float32(-1)
+		if best.Confidence != nil {
+			bestConf = *best.Confidence
+		}
+		if tgConf != bestConf {
+			if tgConf > bestConf {
+				best = tg
+			}
+			continue
+		}
+		if tg.Name < best.Name {
+			best = tg
+		}
+	}
+	if best == nil {
+		return nil
+	}
+	name := best.Name
+	return &name
+}
+
+func toArtworkPageSummaryFromLibraryItem(item db.LibraryImageItem, pageIndex int) ArtworkPageSummary {
+	return ArtworkPageSummary{
+		ID:               item.ID,
+		PageIndex:        pageIndex,
+		OriginalFilename: item.OriginalFilename,
+		MimeType:         item.MimeType,
+		SizeBytes:        item.SizeBytes,
+		Width:            item.Width,
+		Height:           item.Height,
+		ThumbHash:        item.ThumbHash,
+		HasThumbnail:     item.HasThumbnail,
+		HasPreview:       item.HasPreview,
+		ThumbnailWidth:   item.ThumbnailWidth,
+		ThumbnailHeight:  item.ThumbnailHeight,
+		TagCount:         item.TagCount,
+		Rating:           item.Rating,
+		PostedAt:         item.PostedAt,
+		CreatedAt:        item.CreatedAt,
 	}
 }
 

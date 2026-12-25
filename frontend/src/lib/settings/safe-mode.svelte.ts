@@ -1,5 +1,5 @@
 import type {
-	ImageDetailResponse,
+	ArtworkPageDetailResponse,
 	ImageTagResponse,
 } from '#lib/api/generated/model/index.ts';
 import { libraryEvents } from '#lib/library/events.svelte.ts';
@@ -41,7 +41,7 @@ export function getPrimaryRatingFromTags(
 }
 
 export function isDetailSafe(
-	detail?: Pick<ImageDetailResponse, 'tags'> | null,
+	detail?: Pick<ArtworkPageDetailResponse, 'tags'> | null,
 ): boolean {
 	return isSafeRating(getPrimaryRatingFromTags(detail?.tags));
 }

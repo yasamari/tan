@@ -300,7 +300,7 @@
 									<a
 										href={item.stage === 'rejected'
 											? '/trash'
-											: `/images/${item.imageId}`}
+											: `/artworks/${item.imageId}`}
 										class="item-link"
 									>
 										{item.filename}
