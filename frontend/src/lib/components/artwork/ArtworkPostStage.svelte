@@ -420,7 +420,7 @@
 					style:width={hasDims
 						? zoomActual
 							? `${page.width}px`
-							: `min(100%, calc(var(--page-max-h) * ${page.width} / ${page.height}), ${page.width}px)`
+							: `min(100%, calc(var(--page-max-h) * ${page.width} / ${page.height}))`
 						: undefined}
 					style:aspect-ratio={hasDims
 						? `${page.width} / ${page.height}`

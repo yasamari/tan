@@ -676,10 +676,10 @@
 					<div
 						class="stage-media-frame"
 						style:width={activeDims
-							? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}), ${activeDims.width}px)`
+							? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}))`
 							: undefined}
 						style:height={activeDims
-							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}), ${activeDims.height}px)`
+							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
 							: undefined}
 					>
 						{#if placeholderUrl && activeDims}
