@@ -17,7 +17,6 @@ type ListImagesParams struct {
 	Query       string
 	Tagged      string
 	GroupBy     string
-	PostID      *uuid.UUID
 	SafeMode    bool
 	Sort        string
 	Seed        string
@@ -48,7 +47,6 @@ func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams
 		Query:       strings.TrimSpace(params.Query),
 		Tagged:      params.Tagged,
 		GroupBy:     params.GroupBy,
-		PostID:      params.PostID,
 		SafeMode:    params.SafeMode,
 		Sort:        params.Sort,
 		Seed:        strings.TrimSpace(params.Seed),

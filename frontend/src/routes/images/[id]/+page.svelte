@@ -23,6 +23,7 @@
 	} from '#lib/api/media-url.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import ArtworkMetaPanel from '#lib/components/artwork/ArtworkMetaPanel.svelte';
+	import ArtworkPostStage from '#lib/components/artwork/ArtworkPostStage.svelte';
 	import ArtworkStage from '#lib/components/artwork/ArtworkStage.svelte';
 	import ArtworkTagPanel from '#lib/components/artwork/ArtworkTagPanel.svelte';
 	import SimilarArtworksSection from '#lib/components/artwork/SimilarArtworksSection.svelte';
@@ -46,6 +47,8 @@
 	let isSimilarContext = $derived(Boolean(activeNavContext.fromSimilar));
 
 	let detail = $state<ImageDetailResponse | null>(null);
+	let activePageId = $state('');
+	let activePageDetail = $state<ImageDetailResponse | null>(null);
 	let loading = $state(true);
 	let notFound = $state(false);
 	let errorMessage = $state('');
@@ -73,8 +76,46 @@
 	let deleteDialogOpen = $state(false);
 	let deleting = $state(false);
 	let loadSeq = 0;
+	let activePageLoadSeq = 0;
 
-	let pageTitle = $derived(detail ? detail.original_filename : '作品詳細');
+	let postPages = $derived.by(() => {
+		const raw =
+			detail?.posts?.find((p) => p.pages.length > 1)?.pages ??
+			detail?.posts?.[0]?.pages ??
+			[];
+		return [...raw].sort((a, b) => {
+			if (a.page_index !== b.page_index) return a.page_index - b.page_index;
+			return a.id.localeCompare(b.id);
+		});
+	});
+	let isMultiPage = $derived(postPages.length > 1);
+	let effectiveDetail = $derived(
+		isMultiPage && activePageDetail && activePageDetail.id === activePageId
+			? activePageDetail
+			: detail,
+	);
+	let effectiveImageId = $derived(
+		isMultiPage && activePageId ? activePageId : (detail?.id ?? imageId),
+	);
+	let activePageIndex = $derived(
+		isMultiPage
+			? Math.max(
+					0,
+					postPages.findIndex((p) => p.id === effectiveImageId),
+				)
+			: 0,
+	);
+	let pageTitle = $derived(
+		effectiveDetail ? effectiveDetail.original_filename : '作品詳細',
+	);
+	let pageSubtitle = $derived.by(() => {
+		if (!effectiveDetail) return undefined;
+		const base = `${formatDimensions(effectiveDetail.width, effectiveDetail.height)} ・ ${formatBytes(effectiveDetail.size_bytes)}`;
+		if (isMultiPage) {
+			return `${activePageIndex + 1} / ${postPages.length} ・ ${base}`;
+		}
+		return base;
+	});
 
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
@@ -179,9 +220,45 @@
 		untrack(() => {
 			zoomActual = false;
 			similarLoadedId = '';
+			activePageId = id;
+			activePageDetail = null;
 			const seq = ++loadSeq;
 			void loadDetail(id, seq);
 		});
+	});
+
+	// Debounced fetch of the active page's detail (tags/meta) when scrolling through a multi-page post.
+	$effect(() => {
+		const targetId = activePageId;
+		if (!isMultiPage || !targetId) return;
+		if (detail?.id === targetId) {
+			activePageDetail = detail;
+			return;
+		}
+
+		const cached = libraryEvents.getDetailCache(targetId);
+		if (cached && cached.revision === libraryEvents.revision) {
+			activePageDetail = cached.detail;
+			return;
+		}
+
+		const seq = ++activePageLoadSeq;
+		const timer = window.setTimeout(() => {
+			void (async () => {
+				try {
+					const res = await getImage(targetId);
+					if (seq !== activePageLoadSeq) return;
+					libraryEvents.saveDetailCache(targetId, res);
+					activePageDetail = res;
+				} catch {
+					// Keep previous detail visible on transient fetch failures.
+				}
+			})();
+		}, 160);
+
+		return () => {
+			window.clearTimeout(timer);
+		};
 	});
 
 	$effect(() => {
@@ -191,11 +268,7 @@
 			pendingScrollRestore = null;
 			return;
 		}
-		if (useBottomSheet) {
-			pendingScrollRestore = null;
-			return;
-		}
-		if (similarLoadedId !== target.imageId) return;
+		if (!useBottomSheet && similarLoadedId !== target.imageId) return;
 
 		return scheduleWindowScrollRestore(target.scrollY, () => {
 			pendingScrollRestore = null;
@@ -298,21 +371,28 @@
 	}
 
 	function handleTagsUpdated(nextTags: ImageTagResponse[]) {
-		if (!detail) return;
+		const target = effectiveDetail;
+		if (!target) return;
 		const updatedDetail = {
-			...detail,
+			...target,
 			tags: nextTags,
 		};
-		detail = updatedDetail;
+		if (detail?.id === updatedDetail.id) {
+			detail = updatedDetail;
+		}
+		if (activePageId === updatedDetail.id) {
+			activePageDetail = updatedDetail;
+		}
 		libraryEvents.notifyChanged();
 		libraryEvents.saveDetailCache(updatedDetail.id, updatedDetail);
 	}
 
 	async function confirmDelete() {
-		if (!detail || deleting) return;
+		const target = effectiveDetail;
+		if (!target || deleting) return;
 		deleting = true;
 		try {
-			const deletedId = detail.id;
+			const deletedId = target.id;
 			await deleteImage(deletedId);
 			deleteDialogOpen = false;
 			libraryEvents.removeImageId(deletedId);
@@ -352,9 +432,7 @@
 		class="artwork-app-bar"
 		variant="small"
 		headline={pageTitle}
-		subtitle={detail
-			? `${formatDimensions(detail.width, detail.height)} ・ ${formatBytes(detail.size_bytes)}`
-			: undefined}
+		subtitle={pageSubtitle}
 		headlineLevel={1}
 		inert={overlayHeader && immersiveMode}
 		aria-hidden={overlayHeader && immersiveMode ? 'true' : undefined}
@@ -414,8 +492,9 @@
 					</IconButton>
 				{/if}
 				<IconButton
-					href={imageFileUrl(detail.id, 'original', true)}
-					download={detail.original_filename}
+					href={imageFileUrl(effectiveImageId, 'original', true)}
+					download={effectiveDetail?.original_filename ??
+						detail.original_filename}
 					aria-label="オリジナルをダウンロード"
 					title="オリジナルをダウンロード"
 				>
@@ -464,33 +543,56 @@
 		{:else if detail}
 			<div class={['artwork-layout', useBottomSheet && 'artwork-layout-sheet']}>
 				<div class="artwork-stage-area">
-					<ArtworkStage
-						{detail}
-						prevId={navBounds.prevId}
-						nextId={navBounds.nextId}
-						prevHref={navBounds.prevHref}
-						nextHref={navBounds.nextHref}
-						sheetMode={useBottomSheet}
-						immersive={useBottomSheet && immersiveMode}
-						showNavButtons={!isTouchDevice}
-						onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
-						onNavigate={navigateNeighbor}
-						bind:showOriginal
-						bind:zoomActual
-						bind:lightboxOpen
-					/>
+					{#if isMultiPage}
+						<ArtworkPostStage
+							pages={postPages}
+							initialPageId={detail.id}
+							activePageId={effectiveImageId}
+							activeTitle={pageTitle}
+							prevHref={navBounds.prevHref}
+							nextHref={navBounds.nextHref}
+							sheetMode={useBottomSheet}
+							immersive={useBottomSheet && immersiveMode}
+							showNavButtons={!isTouchDevice}
+							skipInitialScroll={pendingScrollRestore?.imageId === detail.id}
+							onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
+							onNavigate={navigateNeighbor}
+							onActivePageChange={(id) => {
+								activePageId = id;
+							}}
+							bind:showOriginal
+							bind:zoomActual
+							bind:lightboxOpen
+						/>
+					{:else}
+						<ArtworkStage
+							{detail}
+							prevId={navBounds.prevId}
+							nextId={navBounds.nextId}
+							prevHref={navBounds.prevHref}
+							nextHref={navBounds.nextHref}
+							sheetMode={useBottomSheet}
+							immersive={useBottomSheet && immersiveMode}
+							showNavButtons={!isTouchDevice}
+							onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
+							onNavigate={navigateNeighbor}
+							bind:showOriginal
+							bind:zoomActual
+							bind:lightboxOpen
+						/>
+					{/if}
 				</div>
 
-				{#if !useBottomSheet}
+				{#if !useBottomSheet && effectiveDetail}
 					<aside class="artwork-aside">
 						<ArtworkTagPanel
-							imageId={detail.id}
-							tags={detail.tags}
-							hasEmbedding={detail.has_embedding}
+							imageId={effectiveDetail.id}
+							tags={effectiveDetail.tags}
+							hasEmbedding={effectiveDetail.has_embedding}
 							onTagsUpdated={handleTagsUpdated}
 						/>
 						<Divider />
-						<ArtworkMetaPanel {detail} />
+						<ArtworkMetaPanel detail={effectiveDetail} />
 					</aside>
 
 					<div class="artwork-similar-area">
@@ -512,8 +614,8 @@
 <Dialog
 	bind:open={deleteDialogOpen}
 	headline="作品をゴミ箱に移動しますか？"
-	supportingText={detail
-		? `「${detail.original_filename}」をゴミ箱に移動します。ゴミ箱から復元するか、完全に削除できます。`
+	supportingText={effectiveDetail
+		? `「${effectiveDetail.original_filename}」をゴミ箱に移動します。ゴミ箱から復元するか、完全に削除できます。`
 		: ''}
 	closedby={deleting ? 'none' : 'any'}
 >
@@ -542,7 +644,7 @@
 </Dialog>
 
 {#if useBottomSheet && detail}
-	{@const currentId = detail.id}
+	{@const currentId = effectiveImageId}
 	<div
 		class={[
 			'artwork-mobile-toolbar-wrap',
@@ -761,7 +863,11 @@
 		}
 
 		.artwork-layout:not(.artwork-layout-sheet) .artwork-aside {
-			align-self: stretch;
+			position: sticky;
+			top: 4rem;
+			max-height: calc(100dvh - 4rem);
+			overflow-y: auto;
+			align-self: start;
 			padding: 0.75rem 0.25rem 2rem;
 			background-color: var(--np-color-surface-container-low);
 		}

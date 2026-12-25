@@ -151,29 +151,6 @@ func TestPostgresIntegration_AuthorsPostsTrashOutboxAndArchive(t *testing.T) {
 	assert.Equal(t, img1.ID, stacked.Items[0].ID)
 	assert.Equal(t, 2, stacked.Items[0].PostImageCount)
 
-	// Filtering by post_id returns all pages of that post in page_index ASC order even when group_by=post.
-	postPage1, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
-		GroupBy: LibraryGroupPost,
-		PostID:  &twPost.ID,
-		Sort:    LibrarySortNewest,
-		Limit:   1,
-	})
-	require.NoError(t, err)
-	require.Len(t, postPage1.Items, 1)
-	assert.Equal(t, img1.ID, postPage1.Items[0].ID)
-	require.NotNil(t, postPage1.NextCursor)
-	postPage2, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
-		GroupBy: LibraryGroupPost,
-		PostID:  &twPost.ID,
-		Sort:    LibrarySortNewest,
-		Cursor:  postPage1.NextCursor,
-		Limit:   1,
-	})
-	require.NoError(t, err)
-	require.Len(t, postPage2.Items, 1)
-	assert.Equal(t, img2.ID, postPage2.Items[0].ID)
-	assert.Nil(t, postPage2.NextCursor)
-
 	// LinkImagePost syncs images.posted_at to LEAST(posted_at) across linked posts:
 	// img1 has both twPostedAt (2025-01-10) and pxPostedAt (2024-06-01) -> 2024-06-01; img2 has 2025-01-10.
 	postedPage1, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
