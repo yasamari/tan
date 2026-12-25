@@ -582,7 +582,6 @@
 <style>
 	.post-stage {
 		--page-max-h: calc(100dvh - 4rem);
-		--_swipe-gap: 1rem;
 		position: relative;
 		width: 100%;
 		min-height: calc(100dvh - 4rem);

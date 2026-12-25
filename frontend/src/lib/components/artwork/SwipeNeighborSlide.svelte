@@ -131,11 +131,11 @@
 	}
 
 	.neighbor-slide-prev {
-		transform: translateX(calc(-100% - var(--_swipe-gap, 1rem)));
+		transform: translateX(-100%);
 	}
 
 	.neighbor-slide-next {
-		transform: translateX(calc(100% + var(--_swipe-gap, 1rem)));
+		transform: translateX(100%);
 	}
 
 	.neighbor-slide-multipage {

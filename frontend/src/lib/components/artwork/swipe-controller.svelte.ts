@@ -1,6 +1,5 @@
 import { prefersReducedMotion } from '#lib/components/artwork/artwork-detail.ts';
 
-export const SWIPE_GAP = 16;
 export const SWIPE_LOCK_PX = 6;
 export const SWIPE_VELOCITY_THRESHOLD = 0.3;
 export const SWIPE_TRANSITION_MS = 200;
@@ -124,7 +123,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 	private commit(dir: 'prev' | 'next', targetId: string, targetHref: string) {
 		this.clearTimers();
 		const width = this.cb.getViewportWidth() || window.innerWidth || 360;
-		const stride = this.stride > 0 ? this.stride : width + SWIPE_GAP;
+		const stride = this.stride > 0 ? this.stride : width;
 
 		this.frozen = this.cb.createSnapshot();
 		this.targetId = targetId;
@@ -260,8 +259,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 		this.lastX = event.clientX;
 		this.lastTime = event.timeStamp;
 		this.velocityX = 0;
-		this.stride =
-			(this.cb.getViewportWidth() || window.innerWidth || 360) + SWIPE_GAP;
+		this.stride = this.cb.getViewportWidth() || window.innerWidth || 360;
 		this.activePointerId = event.pointerId;
 		this.axis = 'pending';
 	}
@@ -381,7 +379,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 			return;
 		}
 
-		const viewportWidth = Math.max(1, this.stride - SWIPE_GAP);
+		const viewportWidth = Math.max(1, this.stride);
 		const distanceThreshold = Math.min(96, viewportWidth * 0.18);
 		const prev = this.dragPrev;
 		const next = this.dragNext;

@@ -409,7 +409,6 @@
 	}
 
 	.stage-viewport {
-		--_swipe-gap: 1rem;
 		--stage-h: calc(100dvh - 4rem);
 		position: relative;
 		display: flex;

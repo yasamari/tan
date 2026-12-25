@@ -395,7 +395,6 @@
 	}
 
 	.lightbox-body {
-		--_swipe-gap: 1rem;
 		--stage-h: 100dvh;
 		position: relative;
 		width: 100%;
@@ -442,13 +441,13 @@
 	.swipe-slide-prev {
 		position: absolute;
 		inset: 0;
-		transform: translateX(calc(-100% - var(--_swipe-gap, 1rem)));
+		transform: translateX(-100%);
 	}
 
 	.swipe-slide-next {
 		position: absolute;
 		inset: 0;
-		transform: translateX(calc(100% + var(--_swipe-gap, 1rem)));
+		transform: translateX(100%);
 	}
 
 	.lightbox-slide {
