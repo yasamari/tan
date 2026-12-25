@@ -140,15 +140,22 @@
 	>(null);
 
 	beforeNavigate((navigation) => {
-		if (navigation.willUnload || navigatingNeighbor || !imageId) return;
+		if (navigation.willUnload || !imageId) return;
+		if (
+			!navigatingNeighbor &&
+			!navigation.to?.url.pathname.startsWith('/images/')
+		) {
+			return;
+		}
 		libraryEvents.saveArtworkScroll(imageId, {
 			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
 		});
 	});
 
 	afterNavigate((navigation) => {
+		const wasNeighborNav = navigatingNeighbor;
 		navigatingNeighbor = false;
-		if (navigation.type !== 'popstate') {
+		if (navigation.type !== 'popstate' && !wasNeighborNav) {
 			pendingScrollRestore = null;
 			return;
 		}
@@ -163,10 +170,9 @@
 			if (
 				!pendingScrollRestore ||
 				pendingScrollRestore.imageId !== imageId ||
-				useBottomSheet ||
 				loading ||
 				detail?.id !== imageId ||
-				similarLoadedId !== imageId ||
+				(!useBottomSheet && similarLoadedId !== imageId) ||
 				typeof window === 'undefined'
 			) {
 				return;

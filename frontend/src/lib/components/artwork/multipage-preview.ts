@@ -21,6 +21,7 @@ export function computeMultiPageSwipePreview(
 	viewportHeight: number,
 	clampToBottom: boolean,
 	bottomPaddingPx: number,
+	savedScrollY?: number,
 	gapPx = 4,
 ): MultiPageSwipePreview {
 	if (!neighborPages || neighborPages.length <= 1) {
@@ -56,10 +57,11 @@ export function computeMultiPageSwipePreview(
 	}
 
 	const totalHeight = Math.max(viewportHeight, y + bottomPaddingPx);
-	const targetTop = tops[targetIdx] ?? 0;
+	const targetTop =
+		savedScrollY !== undefined ? savedScrollY : (tops[targetIdx] ?? 0);
 	const scrollTop = clampToBottom
 		? Math.max(0, Math.min(targetTop, totalHeight - viewportHeight))
-		: targetTop;
+		: Math.max(0, targetTop);
 	const viewBottom = scrollTop + viewportHeight;
 
 	const visible: PostPageResponse[] = [];

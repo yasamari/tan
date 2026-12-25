@@ -135,6 +135,9 @@
 			previewViewportHeight,
 			sheetMode,
 			previewBottomPadding,
+			displayPrevId
+				? libraryEvents.peekArtworkScroll(displayPrevId)?.scrollY
+				: undefined,
 		),
 	);
 	let nextPreview = $derived(
@@ -145,6 +148,9 @@
 			previewViewportHeight,
 			sheetMode,
 			previewBottomPadding,
+			displayNextId
+				? libraryEvents.peekArtworkScroll(displayNextId)?.scrollY
+				: undefined,
 		),
 	);
 	let prevPreviewPages = $derived(prevPreview.pages);

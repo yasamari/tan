@@ -227,6 +227,11 @@ class LibraryEventsStore {
 		this.artworkScrollCache.set(imageId, snapshot);
 	}
 
+	/** Returns the saved scroll snapshot for an artwork detail view without consuming it. */
+	peekArtworkScroll(imageId: string): ArtworkScrollSnapshot | null {
+		return this.artworkScrollCache.get(imageId) ?? null;
+	}
+
 	/** Consumes and returns the saved scroll snapshot for an artwork detail view. */
 	consumeArtworkScroll(imageId: string): ArtworkScrollSnapshot | null {
 		const saved = this.artworkScrollCache.get(imageId) ?? null;

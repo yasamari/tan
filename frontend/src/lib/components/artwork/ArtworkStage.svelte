@@ -138,6 +138,9 @@
 			stageHeight,
 			sheetMode,
 			sheetMode ? 88 : 0,
+			displayPrevId
+				? libraryEvents.peekArtworkScroll(displayPrevId)?.scrollY
+				: undefined,
 		),
 	);
 	let nextPreview = $derived(
@@ -148,6 +151,9 @@
 			stageHeight,
 			sheetMode,
 			sheetMode ? 88 : 0,
+			displayNextId
+				? libraryEvents.peekArtworkScroll(displayNextId)?.scrollY
+				: undefined,
 		),
 	);
 	let prevPreviewPages = $derived(prevPreview.pages);
