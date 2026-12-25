@@ -76,6 +76,7 @@
 	let swipeTransitioning = $state(false);
 	let frozenSwipe = $state<{
 		currentId: string;
+		pages: PostPageResponse[];
 		prevId?: string;
 		nextId?: string;
 		prevPages?: PostPageResponse[];
@@ -91,6 +92,7 @@
 	let swipeLastTime = 0;
 	let swipeVelocityX = 0;
 	let swipeSlideDone = false;
+	let pendingSwipeHref: string | undefined;
 	let swipeFallbackTimer: number | undefined;
 	let swipeStallTimer: number | undefined;
 	let tapCandidate = false;
@@ -101,6 +103,7 @@
 	let variant = $derived<'preview' | 'original'>(
 		showOriginal ? 'original' : 'preview',
 	);
+	let displayPages = $derived(frozenSwipe ? frozenSwipe.pages : pages);
 	let displayPrevId = $derived(frozenSwipe ? frozenSwipe.prevId : prevId);
 	let displayNextId = $derived(frozenSwipe ? frozenSwipe.nextId : nextId);
 	let displayPrevPages = $derived(
@@ -194,6 +197,7 @@
 	function resetSwipeState() {
 		clearSwipeTimers();
 		frozenSwipe = null;
+		pendingSwipeHref = undefined;
 		swipeSlideDone = false;
 		swipeTransitioning = false;
 		swipeDragging = false;
@@ -224,6 +228,11 @@
 		if (frozenSwipe) {
 			swipeSlideDone = true;
 			swipeTransitioning = false;
+			if (pendingSwipeHref) {
+				const href = pendingSwipeHref;
+				pendingSwipeHref = undefined;
+				navigateNeighbor(href);
+			}
 			tryFinishCommittedSwipe();
 			if (frozenSwipe !== null && swipeStallTimer === undefined) {
 				swipeStallTimer = window.setTimeout(resetSwipeState, 2000);
@@ -239,13 +248,14 @@
 			(streamElement?.clientWidth || window.innerWidth || 360) + SWIPE_GAP;
 		frozenSwipe = {
 			currentId: initialPageId,
+			pages,
 			prevId,
 			nextId,
 			prevPages,
 			nextPages,
 		};
+		pendingSwipeHref = targetHref;
 		swipeSlideDone = false;
-		navigateNeighbor(targetHref);
 
 		if (prefersReducedMotion()) {
 			swipeTransitioning = false;
@@ -394,6 +404,7 @@
 	}
 
 	function handlePointerDown(event: PointerEvent) {
+		if (frozenSwipe) return;
 		if (event.pointerType === 'mouse' && event.button !== 0) return;
 		if (event.pointerType === 'touch') {
 			if (event.isPrimary) activeTouchPointers.clear();
@@ -756,7 +767,7 @@
 			: undefined}
 		ontransitionend={handleSwipeTrackTransitionEnd}
 	>
-		{#each pages as page, idx (page.id)}
+		{#each displayPages as page, idx (page.id)}
 			{@const src = imageFileUrl(page.id, variant)}
 			{@const placeholderUrl = thumbHashToDataUrl(page.thumbhash)}
 			{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(page.rating)}

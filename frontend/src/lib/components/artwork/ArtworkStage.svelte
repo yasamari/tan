@@ -105,6 +105,7 @@
 	let swipeStride = 0;
 	let swipeSlideDone = false;
 	let swipeTargetId: string | undefined;
+	let pendingSwipeHref: string | undefined;
 	let swipeFallbackTimer: number | undefined;
 	let swipeStallTimer: number | undefined;
 	let suppressClickUntil = 0;
@@ -216,6 +217,7 @@
 		clearSwipeTimers();
 		frozenSlides = null;
 		swipeTargetId = undefined;
+		pendingSwipeHref = undefined;
 		swipeSlideDone = false;
 		swipeTransitioning = false;
 		swipeDragging = false;
@@ -286,8 +288,8 @@
 			nextPages,
 		};
 		swipeTargetId = targetId;
+		pendingSwipeHref = targetHref;
 		swipeSlideDone = false;
-		navigateNeighbor(targetHref);
 
 		if (prefersReducedMotion()) {
 			swipeTransitioning = false;
@@ -319,6 +321,11 @@
 		if (frozenSlides) {
 			swipeSlideDone = true;
 			swipeTransitioning = false;
+			if (pendingSwipeHref) {
+				const href = pendingSwipeHref;
+				pendingSwipeHref = undefined;
+				navigateNeighbor(href);
+			}
 			tryFinishCommittedSwipe();
 			if (frozenSlides !== null && swipeStallTimer === undefined) {
 				swipeStallTimer = window.setTimeout(resetSwipeState, 2000);
