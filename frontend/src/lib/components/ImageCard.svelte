@@ -36,6 +36,7 @@
 		safeMode.enabled && !isSafeRating(item.rating),
 	);
 	let loaded = $state(untrack(() => libraryEvents.hasLoadedUrl(src)));
+	let skipReveal = $state(untrack(() => libraryEvents.hasLoadedUrl(src)));
 	let failed = $state(false);
 	let ratio = $derived.by(() => {
 		const w = item.thumbnail_width ?? item.width;
@@ -49,9 +50,11 @@
 		// Reset load state whenever the item ID changes across recycled virtual nodes.
 		const currentSrc = src;
 		failed = false;
-		loaded =
+		const alreadyReady =
 			libraryEvents.hasLoadedUrl(currentSrc) ||
 			Boolean(imgElement?.complete && imgElement.naturalWidth > 0);
+		loaded = alreadyReady;
+		skipReveal = alreadyReady;
 	});
 
 	function handleClick(event: MouseEvent) {
@@ -83,7 +86,7 @@
 			<Icon>shield</Icon>
 		</div>
 	{:else if !failed}
-		{#if placeholderUrl}
+		{#if placeholderUrl && !skipReveal}
 			<div
 				class={['card-placeholder', loaded && 'card-placeholder-hidden']}
 				aria-hidden="true"
@@ -96,7 +99,11 @@
 			alt={item.original_filename}
 			loading="lazy"
 			decoding="async"
-			class={['card-img', loaded && 'card-img-loaded']}
+			class={[
+				'card-img',
+				skipReveal && 'card-img-instant',
+				loaded && 'card-img-loaded',
+			]}
 			onload={() => {
 				libraryEvents.markUrlLoaded(src);
 				loaded = true;
@@ -193,6 +200,10 @@
 		transition:
 			opacity var(--tan-image-reveal-transition),
 			transform var(--np-motion-expressive-fast-spatial);
+	}
+
+	.card-img-instant {
+		transition: transform var(--np-motion-expressive-fast-spatial);
 	}
 
 	.card-img-loaded {

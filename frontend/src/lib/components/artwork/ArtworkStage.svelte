@@ -183,8 +183,9 @@
 		}
 		return undefined;
 	});
+	let currentImgPreloaded = $derived(libraryEvents.hasLoadedUrl(imageSrc));
 	let currentImgLoaded = $derived(
-		loadedUrls.has(imageSrc) || libraryEvents.hasLoadedUrl(imageSrc),
+		currentImgPreloaded || loadedUrls.has(imageSrc),
 	);
 	let hiddenBySafeMode = $derived(safeMode.enabled && !isDetailSafe(detail));
 
@@ -767,11 +768,13 @@
 												<Icon>shield</Icon>
 											</div>
 										{:else}
+											{@const pSrc = imageFileUrl(p.id, activeVariant)}
 											<img
-												src={imageFileUrl(p.id, activeVariant)}
+												src={pSrc}
 												alt=""
 												draggable="false"
 												class="swipe-multipage-img"
+												onload={() => markImageLoaded(pSrc)}
 											>
 										{/if}
 									</div>
@@ -814,7 +817,7 @@
 								<span>セーフモードで非表示</span>
 							</div>
 						{:else}
-							{#if placeholderUrl && activeDims}
+							{#if placeholderUrl && activeDims && !currentImgPreloaded}
 								<img
 									src={placeholderUrl}
 									alt=""
@@ -834,6 +837,7 @@
 								class={[
 									'stage-image',
 									activeDims ? 'stage-image-framed' : 'stage-image-fit',
+									currentImgPreloaded && 'stage-image-instant',
 									currentImgLoaded && 'stage-image-loaded',
 								]}
 								onload={() => markImageLoaded(imageSrc)}
@@ -887,11 +891,13 @@
 												<Icon>shield</Icon>
 											</div>
 										{:else}
+											{@const pSrc = imageFileUrl(p.id, activeVariant)}
 											<img
-												src={imageFileUrl(p.id, activeVariant)}
+												src={pSrc}
 												alt=""
 												draggable="false"
 												class="swipe-multipage-img"
+												onload={() => markImageLoaded(pSrc)}
 											>
 										{/if}
 									</div>
@@ -1403,6 +1409,10 @@
 		transition: opacity var(--tan-image-reveal-transition);
 		pointer-events: auto;
 		user-select: none;
+	}
+
+	.stage-image-instant {
+		transition: none;
 	}
 
 	.stage-image-loaded {

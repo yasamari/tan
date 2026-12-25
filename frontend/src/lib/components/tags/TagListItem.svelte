@@ -4,6 +4,7 @@
 	import type { TagSummaryResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
+	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
 		getTagCategoryMeta,
@@ -35,6 +36,7 @@
 	);
 	let src = $derived(sample ? imageFileUrl(sample.id, 'thumbnail') : '');
 	let placeholderUrl = $derived(thumbHashToDataUrl(sample?.thumbhash));
+	let preloaded = $derived(libraryEvents.hasLoadedUrl(src));
 	let searchHref = $derived(buildLibrarySearchUrl({ tags: [tag.name] }));
 	let display = $derived(getTagDisplay(tag.name, tag.translations));
 	let displayName = $derived(display.label);
@@ -51,9 +53,12 @@
 			aria-hidden="true"
 		>
 			{#if sample}
-				{#if placeholderUrl}
+				{#if placeholderUrl && !preloaded}
 					<span
-						class={['tag-item-placeholder', loaded && 'is-hidden']}
+						class={[
+							'tag-item-placeholder',
+							(loaded || preloaded) && 'is-hidden',
+						]}
 						style:background-image={`url("${placeholderUrl}")`}
 					></span>
 				{/if}
@@ -62,8 +67,13 @@
 					alt=""
 					loading="lazy"
 					decoding="async"
-					class={['tag-item-img', loaded && 'is-loaded']}
+					class={[
+						'tag-item-img',
+						preloaded && 'is-instant',
+						(loaded || preloaded) && 'is-loaded',
+					]}
 					onload={() => {
+						libraryEvents.markUrlLoaded(src);
 						loaded = true;
 					}}
 				>
@@ -203,6 +213,10 @@
 		object-fit: cover;
 		opacity: 0;
 		transition: opacity var(--tan-image-reveal-transition);
+	}
+
+	.tag-item-img.is-instant {
+		transition: none;
 	}
 
 	.tag-item-img.is-loaded {

@@ -671,11 +671,13 @@
 												<Icon>shield</Icon>
 											</div>
 										{:else}
+											{@const pSrc = imageFileUrl(p.id, variant)}
 											<img
-												src={imageFileUrl(p.id, variant)}
+												src={pSrc}
 												alt=""
 												draggable="false"
 												class="post-swipe-neighbor-stack-img"
+												onload={() => libraryEvents.markUrlLoaded(pSrc)}
 											>
 										{/if}
 									</div>
@@ -687,6 +689,7 @@
 								alt=""
 								draggable="false"
 								class="post-swipe-neighbor-img"
+								onload={() => libraryEvents.markUrlLoaded(prevSrc)}
 							>
 						{/if}
 					</div>
@@ -733,11 +736,13 @@
 												<Icon>shield</Icon>
 											</div>
 										{:else}
+											{@const pSrc = imageFileUrl(p.id, variant)}
 											<img
-												src={imageFileUrl(p.id, variant)}
+												src={pSrc}
 												alt=""
 												draggable="false"
 												class="post-swipe-neighbor-stack-img"
+												onload={() => libraryEvents.markUrlLoaded(pSrc)}
 											>
 										{/if}
 									</div>
@@ -749,6 +754,7 @@
 								alt=""
 								draggable="false"
 								class="post-swipe-neighbor-img"
+								onload={() => libraryEvents.markUrlLoaded(nextSrc)}
 							>
 						{/if}
 					</div>
@@ -771,9 +777,9 @@
 			{@const src = imageFileUrl(page.id, variant)}
 			{@const placeholderUrl = thumbHashToDataUrl(page.thumbhash)}
 			{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(page.rating)}
+			{@const preloaded = !hiddenBySafeMode && libraryEvents.hasLoadedUrl(src)}
 			{@const isLoaded =
-				!hiddenBySafeMode &&
-				(loadedUrls[src] || libraryEvents.hasLoadedUrl(src))}
+				!hiddenBySafeMode && (preloaded || Boolean(loadedUrls[src]))}
 			{@const isFailed = !hiddenBySafeMode && Boolean(failedUrls[src])}
 			{@const hasDims = Boolean(
 				page.width && page.height && page.width > 0 && page.height > 0,
@@ -807,7 +813,7 @@
 							<span>セーフモードで非表示</span>
 						</div>
 					{:else if !isFailed}
-						{#if placeholderUrl}
+						{#if placeholderUrl && !preloaded}
 							<div
 								class={[
 									'post-stage-placeholder',
@@ -826,6 +832,7 @@
 							class={[
 								'post-stage-img',
 								zoomActual && 'post-stage-img-actual',
+								preloaded && 'post-stage-img-instant',
 								isLoaded && 'post-stage-img-loaded',
 							]}
 							onload={() => {
@@ -1123,6 +1130,10 @@
 
 	.post-stage-img-actual {
 		max-height: none;
+	}
+
+	.post-stage-img-instant {
+		transition: none;
 	}
 
 	.post-stage-img-loaded {
