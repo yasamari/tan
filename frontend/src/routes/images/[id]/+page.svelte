@@ -139,6 +139,17 @@
 		({ imageId: string } & ArtworkScrollSnapshot) | null
 	>(null);
 
+	function saveCurrentArtworkScroll() {
+		if (!imageId || typeof window === 'undefined') return;
+		const snapshot: ArtworkScrollSnapshot = { scrollY: window.scrollY };
+		libraryEvents.saveArtworkScroll(imageId, snapshot);
+		if (postPages.length > 1) {
+			for (const p of postPages) {
+				libraryEvents.saveArtworkScroll(p.id, snapshot);
+			}
+		}
+	}
+
 	beforeNavigate((navigation) => {
 		if (navigation.willUnload || !imageId) return;
 		if (
@@ -147,9 +158,7 @@
 		) {
 			return;
 		}
-		libraryEvents.saveArtworkScroll(imageId, {
-			scrollY: typeof window !== 'undefined' ? window.scrollY : 0,
-		});
+		saveCurrentArtworkScroll();
 	});
 
 	afterNavigate((navigation) => {
@@ -159,9 +168,15 @@
 			pendingScrollRestore = null;
 			return;
 		}
-		const saved = libraryEvents.consumeArtworkScroll(imageId);
+		const saved =
+			pendingScrollRestore?.imageId === imageId
+				? { scrollY: pendingScrollRestore.scrollY }
+				: libraryEvents.consumeArtworkScroll(imageId);
 		if (!saved) {
 			pendingScrollRestore = null;
+			if (wasNeighborNav && typeof window !== 'undefined' && !isMultiPage) {
+				window.scrollTo({ top: 0, behavior: 'instant' });
+			}
 			return;
 		}
 		pendingScrollRestore = { imageId, ...saved };
@@ -421,9 +436,19 @@
 	);
 
 	function navigateNeighbor(href: string) {
+		saveCurrentArtworkScroll();
+		const match = href.match(/^\/images\/([^/?#]+)/);
+		const targetId = match?.[1];
+		if (targetId) {
+			const saved = libraryEvents.consumeArtworkScroll(targetId);
+			pendingScrollRestore = saved ? { imageId: targetId, ...saved } : null;
+		} else {
+			pendingScrollRestore = null;
+		}
 		navigatingNeighbor = true;
 		void goto(href, {
 			replace: true,
+			reset: !pendingScrollRestore,
 			state: { navContext: cloneNavContext(activeNavContext) },
 		}).finally(() => {
 			navigatingNeighbor = false;
