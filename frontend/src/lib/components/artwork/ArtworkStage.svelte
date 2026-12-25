@@ -3,7 +3,10 @@
 	import { Icon } from 'noph-ui/icons';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
-	import type { ImageDetailResponse } from '#lib/api/generated/model/index.ts';
+	import type {
+		ImageDetailResponse,
+		PostPageResponse,
+	} from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
@@ -21,6 +24,8 @@
 		detail,
 		prevId,
 		nextId,
+		prevPages,
+		nextPages,
 		prevHref,
 		nextHref,
 		sheetMode = false,
@@ -37,6 +42,8 @@
 		detail: ImageDetailResponse;
 		prevId?: string;
 		nextId?: string;
+		prevPages?: PostPageResponse[];
+		nextPages?: PostPageResponse[];
 		prevHref?: string;
 		nextHref?: string;
 		sheetMode?: boolean;
@@ -66,6 +73,8 @@
 		prevId?: string;
 		currentId: string;
 		nextId?: string;
+		prevPages?: PostPageResponse[];
+		nextPages?: PostPageResponse[];
 	} | null>(null);
 
 	let swipeOffset = $state(0);
@@ -105,6 +114,31 @@
 		frozenSlides ? frozenSlides.currentId : detail.id,
 	);
 	let displayNextId = $derived(frozenSlides ? frozenSlides.nextId : nextId);
+	let displayPrevPages = $derived(
+		frozenSlides ? frozenSlides.prevPages : prevPages,
+	);
+	let displayNextPages = $derived(
+		frozenSlides ? frozenSlides.nextPages : nextPages,
+	);
+
+	function slicePreviewPages(
+		neighborPages: PostPageResponse[] | undefined,
+		targetId: string | undefined,
+	): PostPageResponse[] {
+		if (!neighborPages || neighborPages.length <= 1) return [];
+		const idx = targetId
+			? neighborPages.findIndex((p) => p.id === targetId)
+			: 0;
+		const start = Math.max(idx, 0);
+		return neighborPages.slice(start, start + 3);
+	}
+
+	let prevPreviewPages = $derived(
+		slicePreviewPages(displayPrevPages, displayPrevId),
+	);
+	let nextPreviewPages = $derived(
+		slicePreviewPages(displayNextPages, displayNextId),
+	);
 
 	let prevSrc = $derived(
 		displayPrevId ? imageFileUrl(displayPrevId, activeVariant) : undefined,
@@ -231,7 +265,13 @@
 		targetHref: string,
 	) {
 		clearSwipeTimers();
-		frozenSlides = { prevId, currentId: detail.id, nextId };
+		frozenSlides = {
+			prevId,
+			currentId: detail.id,
+			nextId,
+			prevPages,
+			nextPages,
+		};
 		swipeTargetId = targetId;
 		swipeSlideDone = false;
 		navigateNeighbor(targetHref);
@@ -661,14 +701,47 @@
 				ontransitionend={handleSwipeTrackTransitionEnd}
 			>
 				{#if prevSrc}
-					<div class="swipe-slide swipe-slide-prev" aria-hidden="true">
-						<img
-							src={prevSrc}
-							alt=""
-							draggable="false"
-							class="stage-image stage-image-fit stage-image-loaded"
-							onload={() => markImageLoaded(prevSrc)}
-						>
+					<div
+						class={[
+							'swipe-slide',
+							'swipe-slide-prev',
+							prevPreviewPages.length > 0 && 'swipe-slide-multipage',
+						]}
+						aria-hidden="true"
+					>
+						{#if prevPreviewPages.length > 0}
+							<div class="swipe-multipage-stack">
+								{#each prevPreviewPages as p (p.id)}
+									{@const hasDims = Boolean(
+										p.width && p.height && p.width > 0 && p.height > 0,
+									)}
+									<div
+										class="swipe-multipage-page"
+										style:width={hasDims
+											? `min(100cqw, calc(100cqh * ${p.width} / ${p.height}))`
+											: undefined}
+										style:aspect-ratio={hasDims
+											? `${p.width} / ${p.height}`
+											: undefined}
+									>
+										<img
+											src={imageFileUrl(p.id, activeVariant)}
+											alt=""
+											draggable="false"
+											class="swipe-multipage-img"
+										>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<img
+								src={prevSrc}
+								alt=""
+								draggable="false"
+								class="stage-image stage-image-fit stage-image-loaded"
+								onload={() => markImageLoaded(prevSrc)}
+							>
+						{/if}
 					</div>
 				{/if}
 
@@ -710,14 +783,47 @@
 				</div>
 
 				{#if nextSrc}
-					<div class="swipe-slide swipe-slide-next" aria-hidden="true">
-						<img
-							src={nextSrc}
-							alt=""
-							draggable="false"
-							class="stage-image stage-image-fit stage-image-loaded"
-							onload={() => markImageLoaded(nextSrc)}
-						>
+					<div
+						class={[
+							'swipe-slide',
+							'swipe-slide-next',
+							nextPreviewPages.length > 0 && 'swipe-slide-multipage',
+						]}
+						aria-hidden="true"
+					>
+						{#if nextPreviewPages.length > 0}
+							<div class="swipe-multipage-stack">
+								{#each nextPreviewPages as p (p.id)}
+									{@const hasDims = Boolean(
+										p.width && p.height && p.width > 0 && p.height > 0,
+									)}
+									<div
+										class="swipe-multipage-page"
+										style:width={hasDims
+											? `min(100cqw, calc(100cqh * ${p.width} / ${p.height}))`
+											: undefined}
+										style:aspect-ratio={hasDims
+											? `${p.width} / ${p.height}`
+											: undefined}
+									>
+										<img
+											src={imageFileUrl(p.id, activeVariant)}
+											alt=""
+											draggable="false"
+											class="swipe-multipage-img"
+										>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<img
+								src={nextSrc}
+								alt=""
+								draggable="false"
+								class="stage-image stage-image-fit stage-image-loaded"
+								onload={() => markImageLoaded(nextSrc)}
+							>
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -1042,6 +1148,33 @@
 		transform: translateX(calc(100% + var(--_swipe-gap, 1rem)));
 	}
 
+	.swipe-slide-multipage {
+		align-items: flex-start;
+		overflow: hidden;
+	}
+
+	.swipe-multipage-stack {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.25rem;
+		width: 100%;
+	}
+
+	.swipe-multipage-page {
+		max-width: 100%;
+		overflow: hidden;
+		background-color: var(--np-color-surface-container-low);
+	}
+
+	.swipe-multipage-img {
+		display: block;
+		width: 100%;
+		max-height: 100cqh;
+		height: auto;
+		object-fit: contain;
+	}
+
 	.lightbox-slide {
 		height: 100%;
 	}
@@ -1153,8 +1286,8 @@
 		pointer-events: none;
 		user-select: none;
 		opacity: 1;
-		transition: opacity var(--np-motion-expressive-default-effects);
-		transition-delay: 120ms;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.stage-placeholder-hidden {
@@ -1168,7 +1301,7 @@
 		margin: 0;
 		border-radius: 0;
 		opacity: 0;
-		transition: opacity var(--np-motion-expressive-default-effects);
+		transition: opacity var(--tan-image-reveal-transition);
 		pointer-events: auto;
 		user-select: none;
 	}

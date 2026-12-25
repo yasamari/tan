@@ -186,8 +186,8 @@
 		background-position: center;
 		background-size: cover;
 		opacity: 1;
-		transition: opacity var(--np-motion-expressive-default-effects);
-		transition-delay: 120ms;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.tag-item-placeholder.is-hidden {
@@ -202,7 +202,7 @@
 		height: 100%;
 		object-fit: cover;
 		opacity: 0;
-		transition: opacity var(--np-motion-expressive-default-effects);
+		transition: opacity var(--tan-image-reveal-transition);
 	}
 
 	.tag-item-img.is-loaded {

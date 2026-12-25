@@ -54,6 +54,15 @@
 	--np-color-tertiary-fixed: light-dark(#d1d4fe, #d1d4fe);
 	--np-color-tertiary-fixed-dim: light-dark(#c3c7f0, #c3c7f0);
 	--np-color-tertiary-palette-key-color: light-dark(#c4c8f1, #c4c8f1);
+	--tan-image-reveal-transition: 360ms cubic-bezier(0.22, 1, 0.36, 1);
+	--tan-placeholder-fade-delay: 260ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	:root {
+		--tan-image-reveal-transition: 0ms linear;
+		--tan-placeholder-fade-delay: 0ms;
+	}
 }
 
 *,

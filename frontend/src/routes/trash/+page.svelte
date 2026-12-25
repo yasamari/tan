@@ -533,8 +533,8 @@
 		background-position: center;
 		pointer-events: none;
 		opacity: 1;
-		transition: opacity var(--np-motion-expressive-default-effects);
-		transition-delay: 120ms;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.card-placeholder-hidden {
@@ -551,7 +551,7 @@
 		opacity: 0;
 		transform: scale(1);
 		transition:
-			opacity var(--np-motion-expressive-default-effects),
+			opacity var(--tan-image-reveal-transition),
 			transform var(--np-motion-expressive-fast-spatial);
 	}
 

@@ -15,6 +15,7 @@
 	import type {
 		ImageDetailResponse,
 		ImageTagResponse,
+		PostPageResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import {
 		formatBytes,
@@ -49,6 +50,7 @@
 	let detail = $state<ImageDetailResponse | null>(null);
 	let activePageId = $state('');
 	let activePageDetail = $state<ImageDetailResponse | null>(null);
+	let neighborPagesById = $state<Record<string, PostPageResponse[]>>({});
 	let loading = $state(true);
 	let notFound = $state(false);
 	let errorMessage = $state('');
@@ -78,16 +80,21 @@
 	let loadSeq = 0;
 	let activePageLoadSeq = 0;
 
-	let postPages = $derived.by(() => {
+	function extractSortedPostPages(
+		target: ImageDetailResponse | null | undefined,
+	): PostPageResponse[] {
 		const raw =
-			detail?.posts?.find((p) => p.pages.length > 1)?.pages ??
-			detail?.posts?.[0]?.pages ??
+			target?.posts?.find((p) => p.pages.length > 1)?.pages ??
+			target?.posts?.[0]?.pages ??
 			[];
+		if (raw.length <= 1) return [];
 		return [...raw].sort((a, b) => {
 			if (a.page_index !== b.page_index) return a.page_index - b.page_index;
 			return a.id.localeCompare(b.id);
 		});
-	});
+	}
+
+	let postPages = $derived(extractSortedPostPages(detail));
 	let isMultiPage = $derived(postPages.length > 1);
 	let effectiveDetail = $derived(
 		isMultiPage && activePageDetail && activePageDetail.id === activePageId
@@ -244,6 +251,48 @@
 			const seq = ++loadSeq;
 			void loadDetail(id, seq);
 		});
+	});
+
+	let prevNeighborPages = $derived(
+		navBounds.prevId ? neighborPagesById[navBounds.prevId] : undefined,
+	);
+	let nextNeighborPages = $derived(
+		navBounds.nextId ? neighborPagesById[navBounds.nextId] : undefined,
+	);
+
+	// Prefetch prev/next neighbor details so swipe previews match multi-page layout with zero jump.
+	$effect(() => {
+		const targets = [navBounds.prevId, navBounds.nextId].filter(
+			(id): id is string => Boolean(id),
+		);
+		if (targets.length === 0) return;
+
+		let cancelled = false;
+		for (const targetId of targets) {
+			const cached = libraryEvents.getDetailCache(targetId);
+			if (cached && cached.revision === libraryEvents.revision) {
+				const pages = extractSortedPostPages(cached.detail);
+				if (untrack(() => neighborPagesById[targetId]) === undefined) {
+					neighborPagesById = { ...neighborPagesById, [targetId]: pages };
+				}
+				continue;
+			}
+			void (async () => {
+				try {
+					const res = await getImage(targetId);
+					if (cancelled) return;
+					libraryEvents.saveDetailCache(targetId, res);
+					const pages = extractSortedPostPages(res);
+					neighborPagesById = { ...neighborPagesById, [targetId]: pages };
+				} catch {
+					// Ignore transient prefetch errors.
+				}
+			})();
+		}
+
+		return () => {
+			cancelled = true;
+		};
 	});
 
 	// Debounced fetch of the active page's detail (tags/meta) when scrolling through a multi-page post.
@@ -570,6 +619,8 @@
 							activeTitle={pageTitle}
 							prevId={navBounds.prevId}
 							nextId={navBounds.nextId}
+							prevPages={prevNeighborPages}
+							nextPages={nextNeighborPages}
 							prevHref={navBounds.prevHref}
 							nextHref={navBounds.nextHref}
 							sheetMode={useBottomSheet}
@@ -590,6 +641,8 @@
 							{detail}
 							prevId={navBounds.prevId}
 							nextId={navBounds.nextId}
+							prevPages={prevNeighborPages}
+							nextPages={nextNeighborPages}
 							prevHref={navBounds.prevHref}
 							nextHref={navBounds.nextHref}
 							sheetMode={useBottomSheet}

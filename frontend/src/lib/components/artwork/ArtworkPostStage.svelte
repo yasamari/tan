@@ -23,6 +23,8 @@
 		activeTitle = '',
 		prevId,
 		nextId,
+		prevPages,
+		nextPages,
 		prevHref,
 		nextHref,
 		sheetMode = false,
@@ -42,6 +44,8 @@
 		activeTitle?: string;
 		prevId?: string;
 		nextId?: string;
+		prevPages?: PostPageResponse[];
+		nextPages?: PostPageResponse[];
 		prevHref?: string;
 		nextHref?: string;
 		sheetMode?: boolean;
@@ -68,6 +72,8 @@
 		currentId: string;
 		prevId?: string;
 		nextId?: string;
+		prevPages?: PostPageResponse[];
+		nextPages?: PostPageResponse[];
 	} | null>(null);
 
 	let activePointerId: number | null = null;
@@ -91,6 +97,31 @@
 	);
 	let displayPrevId = $derived(frozenSwipe ? frozenSwipe.prevId : prevId);
 	let displayNextId = $derived(frozenSwipe ? frozenSwipe.nextId : nextId);
+	let displayPrevPages = $derived(
+		frozenSwipe ? frozenSwipe.prevPages : prevPages,
+	);
+	let displayNextPages = $derived(
+		frozenSwipe ? frozenSwipe.nextPages : nextPages,
+	);
+
+	function slicePreviewPages(
+		neighborPages: PostPageResponse[] | undefined,
+		targetId: string | undefined,
+	): PostPageResponse[] {
+		if (!neighborPages || neighborPages.length <= 1) return [];
+		const idx = targetId
+			? neighborPages.findIndex((p) => p.id === targetId)
+			: 0;
+		const start = Math.max(idx, 0);
+		return neighborPages.slice(start, start + 3);
+	}
+
+	let prevPreviewPages = $derived(
+		slicePreviewPages(displayPrevPages, displayPrevId),
+	);
+	let nextPreviewPages = $derived(
+		slicePreviewPages(displayNextPages, displayNextId),
+	);
 	let prevSrc = $derived(
 		displayPrevId ? imageFileUrl(displayPrevId, variant) : undefined,
 	);
@@ -174,7 +205,13 @@
 		clearSwipeTimers();
 		const stride =
 			(streamElement?.clientWidth || window.innerWidth || 360) + SWIPE_GAP;
-		frozenSwipe = { currentId: initialPageId, prevId, nextId };
+		frozenSwipe = {
+			currentId: initialPageId,
+			prevId,
+			nextId,
+			prevPages,
+			nextPages,
+		};
 		swipeSlideDone = false;
 		navigateNeighbor(targetHref);
 
@@ -542,23 +579,87 @@
 					: undefined}
 			>
 				{#if prevSrc}
-					<div class="post-swipe-neighbor post-swipe-neighbor-prev">
-						<img
-							src={prevSrc}
-							alt=""
-							draggable="false"
-							class="post-swipe-neighbor-img"
-						>
+					<div
+						class={[
+							'post-swipe-neighbor',
+							'post-swipe-neighbor-prev',
+							prevPreviewPages.length > 0 && 'post-swipe-neighbor-multipage',
+						]}
+					>
+						{#if prevPreviewPages.length > 0}
+							<div class="post-swipe-neighbor-stack">
+								{#each prevPreviewPages as p (p.id)}
+									{@const hasDims = Boolean(
+										p.width && p.height && p.width > 0 && p.height > 0,
+									)}
+									<div
+										class="post-swipe-neighbor-page"
+										style:width={hasDims
+											? `min(100%, calc(var(--page-max-h) * ${p.width} / ${p.height}))`
+											: undefined}
+										style:aspect-ratio={hasDims
+											? `${p.width} / ${p.height}`
+											: undefined}
+									>
+										<img
+											src={imageFileUrl(p.id, variant)}
+											alt=""
+											draggable="false"
+											class="post-swipe-neighbor-stack-img"
+										>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<img
+								src={prevSrc}
+								alt=""
+								draggable="false"
+								class="post-swipe-neighbor-img"
+							>
+						{/if}
 					</div>
 				{/if}
 				{#if nextSrc}
-					<div class="post-swipe-neighbor post-swipe-neighbor-next">
-						<img
-							src={nextSrc}
-							alt=""
-							draggable="false"
-							class="post-swipe-neighbor-img"
-						>
+					<div
+						class={[
+							'post-swipe-neighbor',
+							'post-swipe-neighbor-next',
+							nextPreviewPages.length > 0 && 'post-swipe-neighbor-multipage',
+						]}
+					>
+						{#if nextPreviewPages.length > 0}
+							<div class="post-swipe-neighbor-stack">
+								{#each nextPreviewPages as p (p.id)}
+									{@const hasDims = Boolean(
+										p.width && p.height && p.width > 0 && p.height > 0,
+									)}
+									<div
+										class="post-swipe-neighbor-page"
+										style:width={hasDims
+											? `min(100%, calc(var(--page-max-h) * ${p.width} / ${p.height}))`
+											: undefined}
+										style:aspect-ratio={hasDims
+											? `${p.width} / ${p.height}`
+											: undefined}
+									>
+										<img
+											src={imageFileUrl(p.id, variant)}
+											alt=""
+											draggable="false"
+											class="post-swipe-neighbor-stack-img"
+										>
+									</div>
+								{/each}
+							</div>
+						{:else}
+							<img
+								src={nextSrc}
+								alt=""
+								draggable="false"
+								class="post-swipe-neighbor-img"
+							>
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -786,7 +887,34 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
+		overflow: hidden;
 		background-color: var(--np-color-surface-container-lowest);
+	}
+
+	.post-swipe-neighbor-multipage {
+		align-items: flex-start;
+	}
+
+	.post-swipe-neighbor-stack {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 0.25rem;
+		width: 100%;
+	}
+
+	.post-swipe-neighbor-page {
+		max-width: 100%;
+		overflow: hidden;
+		background-color: var(--np-color-surface-container-low);
+	}
+
+	.post-swipe-neighbor-stack-img {
+		display: block;
+		width: 100%;
+		max-height: var(--page-max-h);
+		height: auto;
+		object-fit: contain;
 	}
 
 	.post-swipe-neighbor-prev {
@@ -848,8 +976,8 @@
 		background-position: center;
 		pointer-events: none;
 		opacity: 1;
-		transition: opacity var(--np-motion-expressive-default-effects);
-		transition-delay: 120ms;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.post-stage-placeholder-hidden {
@@ -865,7 +993,7 @@
 		height: auto;
 		object-fit: contain;
 		opacity: 0;
-		transition: opacity var(--np-motion-expressive-default-effects);
+		transition: opacity var(--tan-image-reveal-transition);
 	}
 
 	.post-stage-img-actual {
