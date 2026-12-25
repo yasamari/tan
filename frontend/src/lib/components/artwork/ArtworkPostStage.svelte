@@ -226,27 +226,18 @@
 		if (!frozenSwipe || !swipeSlideDone) return;
 		if (initialPageId === frozenSwipe.currentId) return;
 		const targetScrollY = restoreScrollY;
-		const shouldScrollToTop =
-			targetScrollY === undefined &&
-			(!initialPageId || pages[0]?.id === initialPageId);
 		resetSwipeState();
-		if (typeof window === 'undefined') return;
-		if (targetScrollY !== undefined || shouldScrollToTop) {
-			void tick().then(() => {
-				if (targetScrollY !== undefined) {
-					const maxScroll = Math.max(
-						0,
-						document.documentElement.scrollHeight - window.innerHeight,
-					);
-					window.scrollTo({
-						top: Math.max(0, Math.min(targetScrollY, maxScroll)),
-						behavior: 'instant',
-					});
-				} else {
-					window.scrollTo({ top: 0, behavior: 'instant' });
-				}
+		if (typeof window === 'undefined' || targetScrollY === undefined) return;
+		void tick().then(() => {
+			const maxScroll = Math.max(
+				0,
+				document.documentElement.scrollHeight - window.innerHeight,
+			);
+			window.scrollTo({
+				top: Math.max(0, Math.min(targetScrollY, maxScroll)),
+				behavior: 'instant',
 			});
-		}
+		});
 	}
 
 	function handleSwipeTrackTransitionEnd(event?: TransitionEvent) {
