@@ -4,6 +4,7 @@
 	import { tick, untrack } from 'svelte';
 	import type { PostPageResponse } from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
+	import { computeMultiPageSwipePreview } from '#lib/components/artwork/multipage-preview.ts';
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
 		isPlainLeftClick,
@@ -62,6 +63,10 @@
 	} = $props();
 
 	let streamElement = $state<HTMLElement | undefined>(undefined);
+	let streamWidth = $state(0);
+	let viewportHeight = $state(
+		typeof window !== 'undefined' ? window.innerHeight : 0,
+	);
 	let lightboxElement = $state<HTMLDialogElement | undefined>(undefined);
 	let loadedUrls = $state<Record<string, boolean>>({});
 	let failedUrls = $state<Record<string, boolean>>({});
@@ -105,24 +110,42 @@
 		frozenSwipe ? frozenSwipe.nextPages : nextPages,
 	);
 
-	function slicePreviewPages(
-		neighborPages: PostPageResponse[] | undefined,
-		targetId: string | undefined,
-	): PostPageResponse[] {
-		if (!neighborPages || neighborPages.length <= 1) return [];
-		const idx = targetId
-			? neighborPages.findIndex((p) => p.id === targetId)
-			: 0;
-		const start = Math.max(idx, 0);
-		return neighborPages.slice(start, start + 3);
-	}
+	let previewViewportHeight = $derived(
+		viewportHeight > 0 ? Math.max(0, viewportHeight - (sheetMode ? 0 : 64)) : 0,
+	);
+	let previewBottomPadding = $derived.by(() => {
+		if (!sheetMode) return 0;
+		if (streamElement && typeof getComputedStyle !== 'undefined') {
+			const parsed = Number.parseFloat(
+				getComputedStyle(streamElement).paddingBottom,
+			);
+			if (Number.isFinite(parsed) && parsed > 0) return parsed;
+		}
+		return 88;
+	});
 
-	let prevPreviewPages = $derived(
-		slicePreviewPages(displayPrevPages, displayPrevId),
+	let prevPreview = $derived(
+		computeMultiPageSwipePreview(
+			displayPrevPages,
+			displayPrevId,
+			streamWidth,
+			previewViewportHeight,
+			sheetMode,
+			previewBottomPadding,
+		),
 	);
-	let nextPreviewPages = $derived(
-		slicePreviewPages(displayNextPages, displayNextId),
+	let nextPreview = $derived(
+		computeMultiPageSwipePreview(
+			displayNextPages,
+			displayNextId,
+			streamWidth,
+			previewViewportHeight,
+			sheetMode,
+			previewBottomPadding,
+		),
 	);
+	let prevPreviewPages = $derived(prevPreview.pages);
+	let nextPreviewPages = $derived(nextPreview.pages);
 	let prevSrc = $derived(
 		displayPrevId ? imageFileUrl(displayPrevId, variant) : undefined,
 	);
@@ -327,13 +350,18 @@
 			rafId = requestAnimationFrame(evaluateActivePage);
 		};
 
+		const handleResize = () => {
+			viewportHeight = window.innerHeight;
+			scheduleEvaluate();
+		};
+
 		scheduleEvaluate();
 		window.addEventListener('scroll', scheduleEvaluate, { passive: true });
-		window.addEventListener('resize', scheduleEvaluate, { passive: true });
+		window.addEventListener('resize', handleResize, { passive: true });
 		return () => {
 			if (rafId !== null) cancelAnimationFrame(rafId);
 			window.removeEventListener('scroll', scheduleEvaluate);
-			window.removeEventListener('resize', scheduleEvaluate);
+			window.removeEventListener('resize', handleResize);
 		};
 	});
 
@@ -561,6 +589,7 @@
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <section
 	bind:this={streamElement}
+	bind:clientWidth={streamWidth}
 	class={[
 		'post-stage',
 		sheetMode && 'post-stage-sheet',
@@ -598,7 +627,12 @@
 						]}
 					>
 						{#if prevPreviewPages.length > 0}
-							<div class="post-swipe-neighbor-stack">
+							<div
+								class="post-swipe-neighbor-stack"
+								style:transform={prevPreview.offsetY !== 0
+									? `translate3d(0, ${prevPreview.offsetY}px, 0)`
+									: undefined}
+							>
 								{#each prevPreviewPages as p (p.id)}
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
@@ -655,7 +689,12 @@
 						]}
 					>
 						{#if nextPreviewPages.length > 0}
-							<div class="post-swipe-neighbor-stack">
+							<div
+								class="post-swipe-neighbor-stack"
+								style:transform={nextPreview.offsetY !== 0
+									? `translate3d(0, ${nextPreview.offsetY}px, 0)`
+									: undefined}
+							>
 								{#each nextPreviewPages as p (p.id)}
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,

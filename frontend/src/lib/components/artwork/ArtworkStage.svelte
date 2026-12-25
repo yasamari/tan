@@ -8,6 +8,7 @@
 		PostPageResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
+	import { computeMultiPageSwipePreview } from '#lib/components/artwork/multipage-preview.ts';
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import {
 		isPlainLeftClick,
@@ -66,6 +67,8 @@
 	const loadedUrls = new SvelteSet<string>();
 
 	let stageViewportElement = $state<HTMLDivElement | undefined>(undefined);
+	let stageWidth = $state(0);
+	let stageHeight = $state(0);
 	let stageImgElement = $state<HTMLImageElement | undefined>(undefined);
 	let lightboxElement = $state<HTMLDialogElement | undefined>(undefined);
 	let lightboxBodyElement = $state<HTMLDivElement | undefined>(undefined);
@@ -126,24 +129,28 @@
 		frozenSlides ? frozenSlides.nextPages : nextPages,
 	);
 
-	function slicePreviewPages(
-		neighborPages: PostPageResponse[] | undefined,
-		targetId: string | undefined,
-	): PostPageResponse[] {
-		if (!neighborPages || neighborPages.length <= 1) return [];
-		const idx = targetId
-			? neighborPages.findIndex((p) => p.id === targetId)
-			: 0;
-		const start = Math.max(idx, 0);
-		return neighborPages.slice(start, start + 3);
-	}
-
-	let prevPreviewPages = $derived(
-		slicePreviewPages(displayPrevPages, displayPrevId),
+	let prevPreview = $derived(
+		computeMultiPageSwipePreview(
+			displayPrevPages,
+			displayPrevId,
+			stageWidth,
+			stageHeight,
+			sheetMode,
+			sheetMode ? 88 : 0,
+		),
 	);
-	let nextPreviewPages = $derived(
-		slicePreviewPages(displayNextPages, displayNextId),
+	let nextPreview = $derived(
+		computeMultiPageSwipePreview(
+			displayNextPages,
+			displayNextId,
+			stageWidth,
+			stageHeight,
+			sheetMode,
+			sheetMode ? 88 : 0,
+		),
 	);
+	let prevPreviewPages = $derived(prevPreview.pages);
+	let nextPreviewPages = $derived(nextPreview.pages);
 
 	let prevSrc = $derived(
 		displayPrevId ? imageFileUrl(displayPrevId, activeVariant) : undefined,
@@ -668,6 +675,8 @@
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div
 		bind:this={stageViewportElement}
+		bind:clientWidth={stageWidth}
+		bind:clientHeight={stageHeight}
 		class={[
 			'stage-viewport',
 			sheetMode && 'stage-viewport-sheet-mode',
@@ -716,7 +725,12 @@
 						aria-hidden="true"
 					>
 						{#if prevPreviewPages.length > 0}
-							<div class="swipe-multipage-stack">
+							<div
+								class="swipe-multipage-stack"
+								style:transform={prevPreview.offsetY !== 0
+									? `translate3d(0, ${prevPreview.offsetY}px, 0)`
+									: undefined}
+							>
 								{#each prevPreviewPages as p (p.id)}
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
@@ -831,7 +845,12 @@
 						aria-hidden="true"
 					>
 						{#if nextPreviewPages.length > 0}
-							<div class="swipe-multipage-stack">
+							<div
+								class="swipe-multipage-stack"
+								style:transform={nextPreview.offsetY !== 0
+									? `translate3d(0, ${nextPreview.offsetY}px, 0)`
+									: undefined}
+							>
 								{#each nextPreviewPages as p (p.id)}
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
