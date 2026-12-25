@@ -97,6 +97,11 @@
 	let effectiveImageId = $derived(
 		isMultiPage && activePageId ? activePageId : (detail?.id ?? imageId),
 	);
+	let activePageLoading = $derived(
+		isMultiPage &&
+			Boolean(activePageId) &&
+			effectiveDetail?.id !== activePageId,
+	);
 	let activePageIndex = $derived(
 		isMultiPage
 			? Math.max(
@@ -106,9 +111,14 @@
 			: 0,
 	);
 	let pageTitle = $derived(
-		effectiveDetail ? effectiveDetail.original_filename : '作品詳細',
+		activePageLoading
+			? `${activePageIndex + 1} / ${postPages.length}`
+			: effectiveDetail
+				? effectiveDetail.original_filename
+				: '作品詳細',
 	);
 	let pageSubtitle = $derived.by(() => {
+		if (activePageLoading) return '読み込み中…';
 		if (!effectiveDetail) return undefined;
 		const base = `${formatDimensions(effectiveDetail.width, effectiveDetail.height)} ・ ${formatBytes(effectiveDetail.size_bytes)}`;
 		if (isMultiPage) {
@@ -584,15 +594,47 @@
 				</div>
 
 				{#if !useBottomSheet && effectiveDetail}
-					<aside class="artwork-aside">
-						<ArtworkTagPanel
-							imageId={effectiveDetail.id}
-							tags={effectiveDetail.tags}
-							hasEmbedding={effectiveDetail.has_embedding}
-							onTagsUpdated={handleTagsUpdated}
-						/>
-						<Divider />
-						<ArtworkMetaPanel detail={effectiveDetail} />
+					<aside class="artwork-aside" aria-busy={activePageLoading}>
+						{#if activePageLoading}
+							<div
+								class="aside-skeleton"
+								role="status"
+								aria-label="ページ情報を読み込み中"
+							>
+								<div class="aside-skeleton-heading"></div>
+								<div class="aside-skeleton-chips">
+									<span
+										class="aside-skeleton-chip"
+										style="width: 4.5rem;"
+									></span>
+									<span class="aside-skeleton-chip" style="width: 6rem;"></span>
+									<span class="aside-skeleton-chip" style="width: 5rem;"></span>
+									<span class="aside-skeleton-chip" style="width: 7rem;"></span>
+									<span class="aside-skeleton-chip" style="width: 4rem;"></span>
+									<span
+										class="aside-skeleton-chip"
+										style="width: 5.5rem;"
+									></span>
+								</div>
+								<Divider />
+								<div class="aside-skeleton-heading" style="width: 5rem;"></div>
+								<div class="aside-skeleton-rows">
+									<div class="aside-skeleton-row"></div>
+									<div class="aside-skeleton-row" style="width: 78%;"></div>
+									<div class="aside-skeleton-row" style="width: 64%;"></div>
+									<div class="aside-skeleton-row" style="width: 85%;"></div>
+								</div>
+							</div>
+						{:else}
+							<ArtworkTagPanel
+								imageId={effectiveDetail.id}
+								tags={effectiveDetail.tags}
+								hasEmbedding={effectiveDetail.has_embedding}
+								onTagsUpdated={handleTagsUpdated}
+							/>
+							<Divider />
+							<ArtworkMetaPanel detail={effectiveDetail} />
+						{/if}
 					</aside>
 
 					<div class="artwork-similar-area">
@@ -838,6 +880,70 @@
 		gap: 0.25rem;
 		min-width: 0;
 		padding: 0.5rem 0.25rem;
+	}
+
+	.aside-skeleton {
+		display: flex;
+		flex-direction: column;
+		gap: 0.875rem;
+		padding: 0.75rem 1rem;
+	}
+
+	.aside-skeleton-heading,
+	.aside-skeleton-chip,
+	.aside-skeleton-row {
+		border-radius: var(--np-shape-corner-small);
+		background: linear-gradient(
+			110deg,
+			var(--np-color-surface-container) 25%,
+			var(--np-color-surface-container-highest) 45%,
+			var(--np-color-surface-container) 65%
+		);
+		background-size: 220% 100%;
+	}
+
+	.aside-skeleton-heading {
+		width: 6.5rem;
+		height: 1.125rem;
+	}
+
+	.aside-skeleton-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.5rem;
+	}
+
+	.aside-skeleton-chip {
+		height: 1.875rem;
+		border-radius: var(--np-shape-corner-full);
+	}
+
+	.aside-skeleton-rows {
+		display: flex;
+		flex-direction: column;
+		gap: 0.625rem;
+	}
+
+	.aside-skeleton-row {
+		width: 92%;
+		height: 1rem;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.aside-skeleton-heading,
+		.aside-skeleton-chip,
+		.aside-skeleton-row {
+			animation: aside-skeleton-shimmer 1.4s ease-in-out infinite;
+		}
+	}
+
+	@keyframes aside-skeleton-shimmer {
+		0% {
+			background-position: 100% 0;
+		}
+		100% {
+			background-position: -100% 0;
+		}
 	}
 
 	.artwork-similar-area {

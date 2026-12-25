@@ -413,15 +413,15 @@
 			<figure
 				id={`post-page-${page.id}`}
 				data-post-page-id={page.id}
-				class="post-stage-figure"
-				style:width={hasDims
-					? zoomActual
-						? `${page.width}px`
-						: `min(100%, calc(var(--page-max-h) * ${page.width} / ${page.height}), ${page.width}px)`
-					: undefined}
+				class={['post-stage-figure', zoomActual && 'post-stage-figure-actual']}
 			>
 				<div
 					class="post-stage-media"
+					style:width={hasDims
+						? zoomActual
+							? `${page.width}px`
+							: `min(100%, calc(var(--page-max-h) * ${page.width} / ${page.height}), ${page.width}px)`
+						: undefined}
 					style:aspect-ratio={hasDims
 						? `${page.width} / ${page.height}`
 						: undefined}
@@ -435,6 +435,15 @@
 								]}
 								aria-hidden="true"
 								style:background-image={`url("${placeholderUrl}")`}
+							></div>
+						{/if}
+						{#if !isLoaded}
+							<div
+								class={[
+									'post-stage-skeleton',
+									placeholderUrl && 'post-stage-skeleton-over-thumb',
+								]}
+								aria-hidden="true"
 							></div>
 						{/if}
 						<img
@@ -598,8 +607,16 @@
 
 	.post-stage-figure {
 		margin: 0;
-		max-width: 100%;
+		width: 100%;
+		min-height: var(--page-max-h);
+		display: flex;
+		align-items: center;
+		justify-content: center;
 		scroll-margin-top: 4rem;
+	}
+
+	.post-stage-figure-actual {
+		min-height: 0;
 	}
 
 	.post-stage-sheet .post-stage-figure {
@@ -608,7 +625,7 @@
 
 	.post-stage-media {
 		position: relative;
-		width: 100%;
+		max-width: 100%;
 		overflow: hidden;
 		background-color: var(--np-color-surface-container-low);
 	}
@@ -629,9 +646,48 @@
 		opacity: 0;
 	}
 
+	.post-stage-skeleton {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		pointer-events: none;
+		background: linear-gradient(
+			110deg,
+			var(--np-color-surface-container-low) 25%,
+			var(--np-color-surface-container-high) 45%,
+			var(--np-color-surface-container-low) 65%
+		);
+		background-size: 220% 100%;
+	}
+
+	.post-stage-skeleton-over-thumb {
+		background: linear-gradient(
+			110deg,
+			transparent 25%,
+			rgba(255, 255, 255, 0.18) 45%,
+			transparent 65%
+		);
+		background-size: 220% 100%;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.post-stage-skeleton {
+			animation: post-stage-shimmer 1.4s ease-in-out infinite;
+		}
+	}
+
+	@keyframes post-stage-shimmer {
+		0% {
+			background-position: 100% 0;
+		}
+		100% {
+			background-position: -100% 0;
+		}
+	}
+
 	.post-stage-img {
 		position: relative;
-		z-index: 1;
+		z-index: 2;
 		display: block;
 		width: 100%;
 		max-height: var(--page-max-h);
