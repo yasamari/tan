@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"time"
@@ -51,12 +52,21 @@ func provideHTTPServer(i do.Injector) (*http.Server, error) {
 	cfg := do.MustInvoke[config.Config](i)
 	router := do.MustInvoke[*Router](i)
 
-	return &http.Server{
+	srv := &http.Server{
 		Addr:              cfg.HTTP.ListenAddr,
 		Handler:           router.Handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       2 * time.Minute,
 		WriteTimeout:      60 * time.Second,
 		IdleTimeout:       120 * time.Second,
-	}, nil
+	}
+	if cfg.HTTP.EnableAPI {
+		hub := do.MustInvoke[*events.Hub](i)
+		// Close active SSE streams as soon as HTTP shutdown starts; otherwise
+		// http.Server.Shutdown waits until its timeout before DI shuts down events.Hub.
+		srv.RegisterOnShutdown(func() {
+			_ = hub.Shutdown(context.Background())
+		})
+	}
+	return srv, nil
 }

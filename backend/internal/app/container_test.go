@@ -1,11 +1,13 @@
 package app_test
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,6 +46,12 @@ type stubPinger struct{}
 func (stubPinger) Ping(context.Context) error { return nil }
 
 // Stubs embed their interfaces so only the non-nil router dependency checks are exercised.
+type stubAuthService struct{ api.AuthService }
+
+func (stubAuthService) Authenticate(_ context.Context, _ string) (*auth.AuthenticatedSession, error) {
+	return &auth.AuthenticatedSession{ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+
 type stubImageService struct{ api.ImageService }
 type stubLibraryService struct{ api.LibraryService }
 type stubTagService struct{ api.TagService }
@@ -278,4 +286,71 @@ func TestShutdown_JoinsErrors(t *testing.T) {
 
 	err = app.Shutdown(inj, 5*time.Second)
 	require.ErrorIs(t, err, sentinel)
+}
+
+func TestShutdown_ClosesActiveSSEConnectionsPromptly(t *testing.T) {
+	cfg := config.Config{
+		HTTP: config.HTTPConfig{
+			ListenAddr: "127.0.0.1:0",
+			EnableAPI:  true,
+		},
+		Auth: config.AuthConfig{
+			PasswordHash: testPasswordHash,
+			CookieName:   "tan_session",
+			SessionTTL:   24 * time.Hour,
+		},
+	}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	inj := app.NewContainer(cfg, logger)
+
+	do.OverrideValue[api.AuthService](inj, stubAuthService{})
+	do.OverrideValue[api.Pinger](inj, stubPinger{})
+	do.OverrideValue[api.ImageService](inj, stubImageService{})
+	do.OverrideValue[api.LibraryService](inj, stubLibraryService{})
+	do.OverrideValue[api.TagService](inj, stubTagService{})
+	do.OverrideValue[jobs.AdminJobService](inj, stubAdminJobService{})
+	do.OverrideValue[api.SettingsService](inj, stubSettingsService{})
+	do.OverrideValue[api.ImportService](inj, stubImportService{})
+	do.OverrideValue[api.EmbeddingStatsProvider](inj, stubEmbeddingStats{})
+
+	srv, err := do.Invoke[*http.Server](inj)
+	require.NoError(t, err)
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	serveErrCh := make(chan error, 1)
+	go func() {
+		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			serveErrCh <- serveErr
+		}
+		close(serveErrCh)
+	}()
+
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+ln.Addr().String()+"/api/v1/events", nil)
+	require.NoError(t, err)
+	req.AddCookie(&http.Cookie{Name: "tan_session", Value: "test-token"})
+
+	resp, err := (&http.Client{}).Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	reader := bufio.NewReader(resp.Body)
+	line1, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "event: ready\n", line1)
+	line2, err := reader.ReadString('\n')
+	require.NoError(t, err)
+	require.Equal(t, "data: {}\n", line2)
+	_, err = reader.ReadString('\n')
+	require.NoError(t, err)
+
+	start := time.Now()
+	require.NoError(t, app.Shutdown(inj, 2*time.Second))
+	assert.Less(t, time.Since(start), time.Second)
+
+	_, err = reader.ReadString('\n')
+	assert.ErrorIs(t, err, io.EOF)
+	assert.NoError(t, <-serveErrCh)
 }
