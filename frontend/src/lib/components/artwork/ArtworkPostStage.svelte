@@ -298,11 +298,11 @@
 			});
 			return;
 		}
-		if (
-			untrack(() => skipInitialScroll) ||
-			!targetId ||
-			pages[0]?.id === targetId
-		) {
+		if (untrack(() => skipInitialScroll)) {
+			return;
+		}
+		if (!targetId || pages[0]?.id === targetId) {
+			window.scrollTo({ top: 0, behavior: 'instant' });
 			return;
 		}
 		const el = document.getElementById(`post-page-${targetId}`);

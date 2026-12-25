@@ -163,6 +163,17 @@
 		navigatingNeighbor = false;
 		if (navigation.type !== 'popstate' && !wasNeighborNav) {
 			pendingScrollRestore = null;
+			if (
+				typeof window !== 'undefined' &&
+				detailMatchesCurrent &&
+				isMultiPage &&
+				imageId &&
+				pages[0]?.id !== imageId
+			) {
+				document
+					.getElementById(`post-page-${imageId}`)
+					?.scrollIntoView({ behavior: 'instant', block: 'start' });
+			}
 			return;
 		}
 		const saved =
@@ -172,12 +183,23 @@
 						return { scrollY: pendingScrollRestore.scrollY };
 					})()
 				: libraryEvents.consumeArtworkScroll(imageId);
-		if (!saved || saved.scrollY <= 0) {
+		if (
+			!saved ||
+			(detailMatchesCurrent && !isMultiPage && saved.scrollY <= 0)
+		) {
 			pendingScrollRestore = null;
 			if (wasNeighborNav && typeof window !== 'undefined') {
-				if (detailMatchesCurrent && !isMultiPage) {
-					window.scrollTo({ top: 0, behavior: 'instant' });
+				if (detailMatchesCurrent) {
 					resetScrollOnSingleId = null;
+					if (!isMultiPage) {
+						window.scrollTo({ top: 0, behavior: 'instant' });
+					} else if (imageId && pages[0]?.id !== imageId) {
+						document
+							.getElementById(`post-page-${imageId}`)
+							?.scrollIntoView({ behavior: 'instant', block: 'start' });
+					} else {
+						window.scrollTo({ top: 0, behavior: 'instant' });
+					}
 				} else {
 					resetScrollOnSingleId = imageId;
 				}
@@ -325,15 +347,14 @@
 		keepPreviousForId = targetId ?? null;
 		if (targetId) {
 			const saved = libraryEvents.peekArtworkScroll(targetId);
-			pendingScrollRestore =
-				saved && saved.scrollY > 0 ? { imageId: targetId, ...saved } : null;
+			pendingScrollRestore = saved ? { imageId: targetId, ...saved } : null;
 		} else {
 			pendingScrollRestore = null;
 		}
 		navigatingNeighbor = true;
 		void goto(href, {
 			replace: true,
-			reset: !pendingScrollRestore,
+			reset: false,
 			state: { navContext: cloneNavContext(activeNavContext) },
 		}).finally(() => {
 			navigatingNeighbor = false;
