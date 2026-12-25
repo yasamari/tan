@@ -41,9 +41,19 @@
 	import { page } from '$app/state';
 
 	let imageId = $derived(page.params.id ?? '');
-	let activeNavContext = $derived(
-		page.state.navContext ?? libraryEvents.navContext,
-	);
+	let activeNavContext = $derived.by(() => {
+		const stateCtx = page.state.navContext;
+		const storeCtx = libraryEvents.navContext;
+		if (!stateCtx) return storeCtx;
+		if (
+			!stateCtx.fromSimilar &&
+			storeCtx.returnUrl === stateCtx.returnUrl &&
+			storeCtx.imageIds.length >= stateCtx.imageIds.length
+		) {
+			return storeCtx;
+		}
+		return stateCtx;
+	});
 	let backHref = $derived(activeNavContext.returnUrl || '/');
 	let isSimilarContext = $derived(Boolean(activeNavContext.fromSimilar));
 
@@ -156,6 +166,9 @@
 			!navigatingNeighbor &&
 			!navigation.to?.url.pathname.startsWith('/images/')
 		) {
+			if (!isSimilarContext && navigation.to?.url.pathname === '/') {
+				libraryEvents.requestLibraryFocusImage(imageId);
+			}
 			return;
 		}
 		saveCurrentArtworkScroll();
@@ -289,6 +302,17 @@
 	let nextNeighborPages = $derived(
 		navBounds.nextId ? neighborPagesById[navBounds.nextId] : undefined,
 	);
+
+	// Automatically load the next library page as the user approaches the end while swiping.
+	$effect(() => {
+		if (isSimilarContext) return;
+		const ids = activeNavContext.imageIds;
+		if (ids.length === 0) return;
+		const idx = ids.indexOf(imageId);
+		if (idx >= 0 && idx >= ids.length - 6) {
+			void libraryEvents.loadMoreForNav();
+		}
+	});
 
 	// Prefetch prev/next neighbor details so swipe previews match multi-page layout with zero jump.
 	$effect(() => {
@@ -458,7 +482,7 @@
 	function handleBackClick(event: MouseEvent) {
 		if (!isPlainLeftClick(event)) return;
 		if (!isSimilarContext) {
-			libraryEvents.requestLibraryScrollRestore();
+			libraryEvents.requestLibraryFocusImage(imageId);
 			return;
 		}
 		event.preventDefault();

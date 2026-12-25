@@ -27,6 +27,7 @@
 	import TagSearchBar from '#lib/components/TagSearchBar.svelte';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
 	import {
+		animateWindowScrollTo,
 		libraryEvents,
 		scheduleWindowScrollRestore,
 	} from '#lib/library/events.svelte.ts';
@@ -143,6 +144,9 @@
 	let loadingMore = $state(false);
 	let errorMessage = $state('');
 	let pendingScrollRestoreY = $state<number | null>(null);
+	let pendingFocusImageId = $state<string | null>(null);
+	let masonryGrid = $state<MasonryGrid | undefined>(undefined);
+	let cancelFocusScroll: (() => void) | null = null;
 
 	let sortMenuAnchor = $state<HTMLElement | undefined>(undefined);
 	let sortMenuOpen = $state(false);
@@ -201,6 +205,8 @@
 	}
 
 	beforeNavigate((navigation) => {
+		cancelFocusScroll?.();
+		cancelFocusScroll = null;
 		if (navigation.willUnload || initialLoading) return;
 		libraryEvents.saveLibraryView({
 			search: page.url.search,
@@ -215,14 +221,27 @@
 	});
 
 	afterNavigate((navigation) => {
+		const focusImageId = libraryEvents.consumeLibraryFocusImage();
 		const shouldRestore =
 			navigation.type === 'popstate' ||
-			libraryEvents.consumeLibraryScrollRestore();
+			libraryEvents.consumeLibraryScrollRestore() ||
+			Boolean(focusImageId);
 
 		if (usedInitialCache && initialCachedView) {
 			usedInitialCache = false;
 			if (shouldRestore) {
-				void restoreLibraryScrollImmediately(initialCachedView.scrollY);
+				libraryEvents.setNavPagination(
+					page.url.search,
+					buildApiParams(),
+					nextCursor,
+				);
+				void restoreLibraryScrollImmediately(initialCachedView.scrollY).then(
+					() => {
+						if (focusImageId) {
+							pendingFocusImageId = focusImageId;
+						}
+					},
+				);
 			} else {
 				void loadInitial(false);
 			}
@@ -232,7 +251,18 @@
 		if (shouldRestore) {
 			const cached = libraryEvents.getLibraryView(page.url.search);
 			if (cached) {
-				void restoreLibraryScrollImmediately(cached.scrollY);
+				libraryEvents.setNavPagination(
+					page.url.search,
+					buildApiParams(),
+					cached.nextCursor,
+				);
+				void restoreLibraryScrollImmediately(cached.scrollY).then(() => {
+					if (focusImageId) {
+						pendingFocusImageId = focusImageId;
+					}
+				});
+			} else if (focusImageId) {
+				pendingFocusImageId = focusImageId;
 			}
 		}
 	});
@@ -279,6 +309,36 @@
 		return scheduleWindowScrollRestore(targetY, () => {
 			pendingScrollRestoreY = null;
 		});
+	});
+
+	$effect(() => {
+		const focusId = pendingFocusImageId;
+		if (!focusId || initialLoading || pendingScrollRestoreY !== null) return;
+		const grid = masonryGrid;
+		if (!grid || items.length === 0) return;
+
+		let cancelled = false;
+		let rafId: number | null = null;
+
+		void tick().then(() => {
+			if (cancelled) return;
+			rafId = requestAnimationFrame(() => {
+				rafId = null;
+				if (cancelled) return;
+				const targetY = grid.getScrollOffsetForImage(focusId);
+				pendingFocusImageId = null;
+				if (targetY === null) return;
+				cancelFocusScroll?.();
+				cancelFocusScroll = animateWindowScrollTo(targetY, () => {
+					cancelFocusScroll = null;
+				});
+			});
+		});
+
+		return () => {
+			cancelled = true;
+			if (rafId !== null) cancelAnimationFrame(rafId);
+		};
 	});
 
 	// Refresh immediately when explicit user actions (upload, delete, restore) change the library.
@@ -376,14 +436,19 @@
 		}
 
 		try {
-			const res = await listImages(buildApiParams());
+			const params = buildApiParams();
+			const res = await listImages(params);
 			if (seq !== activeFetchSeq) return;
 			items = res.items;
 			nextCursor = res.next_cursor;
+			const target = currentTargetUrl;
+			const qIndex = target.indexOf('?');
+			const searchKey = qIndex >= 0 ? target.slice(qIndex) : '';
 			libraryEvents.setNavContext(
 				res.items.map((item) => item.id),
-				currentTargetUrl,
+				target,
 			);
+			libraryEvents.setNavPagination(searchKey, params, res.next_cursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {
@@ -408,17 +473,22 @@
 		loadingMore = true;
 
 		try {
-			const res = await listImages(buildApiParams(nextCursor));
+			const params = buildApiParams();
+			const res = await listImages({ ...params, cursor: nextCursor });
 			if (seq !== activeFetchSeq) return;
 
 			const existingIds = new Set(items.map((item) => item.id));
 			const appended = res.items.filter((item) => !existingIds.has(item.id));
 			items = [...items, ...appended];
 			nextCursor = res.next_cursor;
+			const target = currentTargetUrl;
+			const qIndex = target.indexOf('?');
+			const searchKey = qIndex >= 0 ? target.slice(qIndex) : '';
 			libraryEvents.setNavContext(
 				items.map((item) => item.id),
-				currentTargetUrl,
+				target,
 			);
+			libraryEvents.setNavPagination(searchKey, params, res.next_cursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {
@@ -433,7 +503,10 @@
 	}
 
 	function syncUrlAndReload(scrollToTop = true) {
+		cancelFocusScroll?.();
+		cancelFocusScroll = null;
 		pendingScrollRestoreY = null;
+		pendingFocusImageId = null;
 		const target = currentTargetUrl;
 		const qIndex = target.indexOf('?');
 		lastUrlSignature = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -746,6 +819,7 @@
 			{/if}
 		{:else}
 			<MasonryGrid
+				bind:this={masonryGrid}
 				{items}
 				{density}
 				hasMore={Boolean(nextCursor)}

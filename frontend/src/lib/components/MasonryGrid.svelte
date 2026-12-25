@@ -176,6 +176,13 @@
 			: Math.max(0, $virtualizer.getTotalSize() - scrollMargin, maxVisibleEnd),
 	);
 
+	export function getScrollOffsetForImage(imageId: string): number | null {
+		const index = items.findIndex((item) => item.id === imageId);
+		if (index < 0) return null;
+		const offset = $virtualizer.getOffsetForIndex(index, 'center');
+		return offset ? offset[0] : null;
+	}
+
 	// Prefetch the next page as the user approaches the end of the virtualized masonry list.
 	$effect(() => {
 		if (!hasMore || loadingMore || !onLoadMore || items.length === 0) return;

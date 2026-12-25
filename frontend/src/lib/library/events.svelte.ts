@@ -1,6 +1,8 @@
+import { listImages } from '#lib/api/generated/endpoints.ts';
 import type {
 	ImageDetailResponse,
 	ImageSummaryResponse,
+	ListImagesParams,
 	SimilarImageResponse,
 } from '#lib/api/generated/model/index.ts';
 
@@ -85,6 +87,13 @@ class LibraryEventsStore {
 	private removedSeq = 0;
 	private libraryViewCache = new Map<string, LibraryViewCache>();
 	private pendingLibraryScrollRestore = false;
+	private pendingLibraryFocusImageId: string | null = null;
+	private navPagination: {
+		search: string;
+		params: Omit<ListImagesParams, 'cursor'>;
+		nextCursor?: string;
+	} | null = null;
+	private navLoadMorePromise: Promise<boolean> | null = null;
 	private artworkScrollCache = new Map<string, ArtworkScrollSnapshot>();
 	private detailCache = new Map<string, ArtworkDetailCacheEntry>();
 	private similarCache = new Map<string, SimilarArtworksCacheEntry>();
@@ -106,6 +115,80 @@ class LibraryEventsStore {
 			imageIds: [...imageIds],
 			returnUrl: returnUrl || '/',
 		};
+	}
+
+	/** Records the active library query and cursor so artwork detail can load more pages seamlessly. */
+	setNavPagination(
+		search: string,
+		params: Omit<ListImagesParams, 'cursor'>,
+		nextCursor?: string,
+	) {
+		this.navPagination = {
+			search,
+			params: { ...params },
+			nextCursor,
+		};
+	}
+
+	/** Fetches the next page of library images for continuous swiping in artwork detail. */
+	async loadMoreForNav(): Promise<boolean> {
+		const state = this.navPagination;
+		if (!state?.nextCursor) return false;
+		if (this.navLoadMorePromise) return this.navLoadMorePromise;
+
+		const cursor = state.nextCursor;
+		const search = state.search;
+		const params = state.params;
+
+		const promise = (async () => {
+			try {
+				const res = await listImages({ ...params, cursor });
+				if (this.navPagination?.search !== search) return false;
+
+				const existingIds = new Set(this.navContext.imageIds);
+				const appendedItems = res.items.filter(
+					(item) => !existingIds.has(item.id),
+				);
+				if (appendedItems.length > 0) {
+					this.navContext = {
+						...this.navContext,
+						imageIds: [
+							...this.navContext.imageIds,
+							...appendedItems.map((item) => item.id),
+						],
+					};
+				}
+
+				this.navPagination = {
+					...this.navPagination,
+					nextCursor: res.next_cursor,
+				};
+
+				const cached = this.libraryViewCache.get(search);
+				if (cached) {
+					const cachedIds = new Set(cached.items.map((item) => item.id));
+					const newCachedItems = res.items.filter(
+						(item) => !cachedIds.has(item.id),
+					);
+					this.libraryViewCache.set(search, {
+						...cached,
+						items:
+							newCachedItems.length > 0
+								? [...cached.items, ...newCachedItems]
+								: cached.items,
+						nextCursor: res.next_cursor,
+					});
+				}
+				return appendedItems.length > 0;
+			} catch {
+				return false;
+			} finally {
+				this.navLoadMorePromise = null;
+			}
+		})();
+
+		this.navLoadMorePromise = promise;
+		return promise;
 	}
 
 	/** Removes a deleted or rejected image ID from caches and active navigation context. */
@@ -207,6 +290,7 @@ class LibraryEventsStore {
 	clearBrowseCaches() {
 		this.libraryViewCache.clear();
 		this.similarCache.clear();
+		this.navPagination = null;
 	}
 
 	/** Marks that the next return to the library route should restore scroll position. */
@@ -219,6 +303,20 @@ class LibraryEventsStore {
 		const requested = this.pendingLibraryScrollRestore;
 		this.pendingLibraryScrollRestore = false;
 		return requested;
+	}
+
+	/** Records the last viewed artwork ID so returning to the library smoothly scrolls to it. */
+	requestLibraryFocusImage(imageId: string) {
+		if (!imageId) return;
+		this.pendingLibraryFocusImageId = imageId;
+		this.pendingLibraryScrollRestore = true;
+	}
+
+	/** Consumes and returns the pending focus artwork ID for library return scrolling. */
+	consumeLibraryFocusImage(): string | null {
+		const id = this.pendingLibraryFocusImageId;
+		this.pendingLibraryFocusImageId = null;
+		return id;
 	}
 
 	/** Saves scroll and bottom-sheet position for an artwork detail view before leaving it. */
@@ -274,6 +372,115 @@ export function scheduleWindowScrollRestore(
 	requestAnimationFrame(tryRestore);
 	return () => {
 		cancelled = true;
+	};
+}
+
+const SCROLL_CANCEL_KEYS = new Set([
+	'ArrowUp',
+	'ArrowDown',
+	'PageUp',
+	'PageDown',
+	'Home',
+	'End',
+	' ',
+]);
+
+/**
+ * Smoothly animates vertical window scroll to `targetY` with distance-proportional
+ * duration and instant cancellation on user touch, pointer, wheel, or scroll-key input.
+ */
+export function animateWindowScrollTo(
+	targetY: number,
+	onDone?: () => void,
+): () => void {
+	if (typeof window === 'undefined') {
+		onDone?.();
+		return () => {};
+	}
+
+	const maxScroll = Math.max(
+		0,
+		document.documentElement.scrollHeight - window.innerHeight,
+	);
+	const clampedTarget = Math.max(0, Math.min(targetY, maxScroll));
+	const startY = window.scrollY;
+	const delta = clampedTarget - startY;
+
+	if (
+		Math.abs(delta) < 2 ||
+		window.matchMedia('(prefers-reduced-motion: reduce)').matches
+	) {
+		window.scrollTo({ top: clampedTarget, behavior: 'instant' });
+		onDone?.();
+		return () => {};
+	}
+
+	const distance = Math.abs(delta);
+	const duration = Math.min(
+		1500,
+		Math.max(280, Math.round(220 + distance * 0.25)),
+	);
+	const startTime = performance.now();
+
+	let rafId: number | null = null;
+	let finished = false;
+
+	const cleanup = () => {
+		if (rafId !== null) {
+			cancelAnimationFrame(rafId);
+			rafId = null;
+		}
+		window.removeEventListener('pointerdown', handleCancel);
+		window.removeEventListener('touchstart', handleCancel);
+		window.removeEventListener('wheel', handleCancel);
+		window.removeEventListener('keydown', handleKeydown);
+	};
+
+	const stop = () => {
+		if (finished) return;
+		finished = true;
+		cleanup();
+		onDone?.();
+	};
+
+	const handleCancel = () => {
+		stop();
+	};
+
+	const handleKeydown = (event: KeyboardEvent) => {
+		if (SCROLL_CANCEL_KEYS.has(event.key)) {
+			stop();
+		}
+	};
+
+	window.addEventListener('pointerdown', handleCancel, { passive: true });
+	window.addEventListener('touchstart', handleCancel, { passive: true });
+	window.addEventListener('wheel', handleCancel, { passive: true });
+	window.addEventListener('keydown', handleKeydown);
+
+	const step = (now: number) => {
+		if (finished) return;
+		const elapsed = now - startTime;
+		const progress = Math.min(1, elapsed / duration);
+		// easeOutCubic: brisk departure, gentle deceleration onto the target card.
+		const eased = 1 - (1 - progress) ** 3;
+		window.scrollTo({
+			top: startY + delta * eased,
+			behavior: 'instant',
+		});
+		if (progress >= 1) {
+			stop();
+			return;
+		}
+		rafId = requestAnimationFrame(step);
+	};
+
+	rafId = requestAnimationFrame(step);
+	return () => {
+		if (!finished) {
+			finished = true;
+			cleanup();
+		}
 	};
 }
 
