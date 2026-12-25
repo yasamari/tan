@@ -437,15 +437,6 @@
 								style:background-image={`url("${placeholderUrl}")`}
 							></div>
 						{/if}
-						{#if !isLoaded}
-							<div
-								class={[
-									'post-stage-skeleton',
-									placeholderUrl && 'post-stage-skeleton-over-thumb',
-								]}
-								aria-hidden="true"
-							></div>
-						{/if}
 						<img
 							{src}
 							alt={`${idx + 1} ページ目`}
@@ -646,48 +637,9 @@
 		opacity: 0;
 	}
 
-	.post-stage-skeleton {
-		position: absolute;
-		inset: 0;
-		z-index: 1;
-		pointer-events: none;
-		background: linear-gradient(
-			110deg,
-			var(--np-color-surface-container-low) 25%,
-			var(--np-color-surface-container-high) 45%,
-			var(--np-color-surface-container-low) 65%
-		);
-		background-size: 220% 100%;
-	}
-
-	.post-stage-skeleton-over-thumb {
-		background: linear-gradient(
-			110deg,
-			transparent 25%,
-			rgba(255, 255, 255, 0.18) 45%,
-			transparent 65%
-		);
-		background-size: 220% 100%;
-	}
-
-	@media (prefers-reduced-motion: no-preference) {
-		.post-stage-skeleton {
-			animation: post-stage-shimmer 1.4s ease-in-out infinite;
-		}
-	}
-
-	@keyframes post-stage-shimmer {
-		0% {
-			background-position: 100% 0;
-		}
-		100% {
-			background-position: -100% 0;
-		}
-	}
-
 	.post-stage-img {
 		position: relative;
-		z-index: 2;
+		z-index: 1;
 		display: block;
 		width: 100%;
 		max-height: var(--page-max-h);
