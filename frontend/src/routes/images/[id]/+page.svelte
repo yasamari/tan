@@ -204,8 +204,27 @@
 				nextHref: undefined,
 			};
 		}
-		const prevId = idx > 0 ? ids[idx - 1] : undefined;
-		const nextId = idx < ids.length - 1 ? ids[idx + 1] : undefined;
+		const samePostIds =
+			postPages.length > 1 ? new Set(postPages.map((p) => p.id)) : null;
+
+		let prevId: string | undefined;
+		for (let i = idx - 1; i >= 0; i -= 1) {
+			const candidate = ids[i];
+			if (!samePostIds?.has(candidate)) {
+				prevId = candidate;
+				break;
+			}
+		}
+
+		let nextId: string | undefined;
+		for (let i = idx + 1; i < ids.length; i += 1) {
+			const candidate = ids[i];
+			if (!samePostIds?.has(candidate)) {
+				nextId = candidate;
+				break;
+			}
+		}
+
 		return {
 			prevId,
 			nextId,
@@ -549,6 +568,8 @@
 							initialPageId={detail.id}
 							activePageId={effectiveImageId}
 							activeTitle={pageTitle}
+							prevId={navBounds.prevId}
+							nextId={navBounds.nextId}
 							prevHref={navBounds.prevHref}
 							nextHref={navBounds.nextHref}
 							sheetMode={useBottomSheet}

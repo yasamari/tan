@@ -11,14 +11,18 @@
 	} from '#lib/library/events.svelte.ts';
 	import { goto } from '$app/navigation';
 
+	const SWIPE_GAP = 16;
 	const SWIPE_LOCK_PX = 10;
 	const SWIPE_VELOCITY_THRESHOLD = 0.45;
+	const SWIPE_TRANSITION_MS = 260;
 
 	let {
 		pages,
 		initialPageId,
 		activePageId,
 		activeTitle = '',
+		prevId,
+		nextId,
 		prevHref,
 		nextHref,
 		sheetMode = false,
@@ -36,6 +40,8 @@
 		initialPageId: string;
 		activePageId: string;
 		activeTitle?: string;
+		prevId?: string;
+		nextId?: string;
 		prevHref?: string;
 		nextHref?: string;
 		sheetMode?: boolean;
@@ -58,6 +64,11 @@
 	let swipeOffset = $state(0);
 	let swipeDragging = $state(false);
 	let swipeTransitioning = $state(false);
+	let frozenSwipe = $state<{
+		currentId: string;
+		prevId?: string;
+		nextId?: string;
+	} | null>(null);
 
 	let activePointerId: number | null = null;
 	const activeTouchPointers = new Set<number>();
@@ -67,6 +78,9 @@
 	let swipeLastX = 0;
 	let swipeLastTime = 0;
 	let swipeVelocityX = 0;
+	let swipeSlideDone = false;
+	let swipeFallbackTimer: number | undefined;
+	let swipeStallTimer: number | undefined;
 	let tapCandidate = false;
 	let tapPointerId: number | null = null;
 	let tapStartX = 0;
@@ -75,12 +89,125 @@
 	let variant = $derived<'preview' | 'original'>(
 		showOriginal ? 'original' : 'preview',
 	);
+	let displayPrevId = $derived(frozenSwipe ? frozenSwipe.prevId : prevId);
+	let displayNextId = $derived(frozenSwipe ? frozenSwipe.nextId : nextId);
+	let prevSrc = $derived(
+		displayPrevId ? imageFileUrl(displayPrevId, variant) : undefined,
+	);
+	let nextSrc = $derived(
+		displayNextId ? imageFileUrl(displayNextId, variant) : undefined,
+	);
+	let showSwipeNeighbors = $derived(
+		swipeDragging ||
+			swipeTransitioning ||
+			swipeOffset !== 0 ||
+			Boolean(frozenSwipe),
+	);
 	let activePage = $derived(
 		pages.find((p) => p.id === activePageId) ?? pages[0],
 	);
 	let lightboxSrc = $derived(
 		activePage ? imageFileUrl(activePage.id, variant) : '',
 	);
+
+	function prefersReducedMotion(): boolean {
+		return (
+			typeof window !== 'undefined' &&
+			window.matchMedia('(prefers-reduced-motion: reduce)').matches
+		);
+	}
+
+	function clearSwipeTimers() {
+		if (swipeFallbackTimer !== undefined) {
+			window.clearTimeout(swipeFallbackTimer);
+			swipeFallbackTimer = undefined;
+		}
+		if (swipeStallTimer !== undefined) {
+			window.clearTimeout(swipeStallTimer);
+			swipeStallTimer = undefined;
+		}
+	}
+
+	function resetSwipeState() {
+		clearSwipeTimers();
+		frozenSwipe = null;
+		swipeSlideDone = false;
+		swipeTransitioning = false;
+		swipeDragging = false;
+		swipeOffset = 0;
+		swipeVelocityX = 0;
+		activePointerId = null;
+		swipeAxis = 'pending';
+	}
+
+	function tryFinishCommittedSwipe() {
+		if (!frozenSwipe || !swipeSlideDone) return;
+		if (initialPageId === frozenSwipe.currentId) return;
+		resetSwipeState();
+	}
+
+	function handleSwipeTrackTransitionEnd(event?: TransitionEvent) {
+		if (
+			event &&
+			(event.target !== event.currentTarget ||
+				event.propertyName !== 'transform')
+		) {
+			return;
+		}
+		if (swipeFallbackTimer !== undefined) {
+			window.clearTimeout(swipeFallbackTimer);
+			swipeFallbackTimer = undefined;
+		}
+		if (frozenSwipe) {
+			swipeSlideDone = true;
+			swipeTransitioning = false;
+			tryFinishCommittedSwipe();
+			if (frozenSwipe !== null && swipeStallTimer === undefined) {
+				swipeStallTimer = window.setTimeout(resetSwipeState, 2000);
+			}
+		} else {
+			swipeTransitioning = false;
+		}
+	}
+
+	function commitSwipe(dir: 'prev' | 'next', targetHref: string) {
+		clearSwipeTimers();
+		const stride =
+			(streamElement?.clientWidth || window.innerWidth || 360) + SWIPE_GAP;
+		frozenSwipe = { currentId: initialPageId, prevId, nextId };
+		swipeSlideDone = false;
+		navigateNeighbor(targetHref);
+
+		if (prefersReducedMotion()) {
+			swipeTransitioning = false;
+			swipeOffset = dir === 'prev' ? stride : -stride;
+			handleSwipeTrackTransitionEnd();
+			return;
+		}
+
+		swipeTransitioning = true;
+		swipeOffset = dir === 'prev' ? stride : -stride;
+		swipeFallbackTimer = window.setTimeout(
+			() => handleSwipeTrackTransitionEnd(),
+			SWIPE_TRANSITION_MS + 60,
+		);
+	}
+
+	$effect(() => {
+		const _currentId = initialPageId;
+		void _currentId;
+		untrack(() => {
+			if (frozenSwipe) {
+				tryFinishCommittedSwipe();
+			}
+		});
+	});
+
+	$effect(() => {
+		return () => {
+			clearSwipeTimers();
+		};
+	});
 
 	let lastScrolledKey = '';
 
@@ -321,19 +448,26 @@
 				const width = streamElement?.clientWidth || window.innerWidth || 360;
 				const threshold = Math.min(120, width * 0.24);
 				if ((dx > threshold || vx > SWIPE_VELOCITY_THRESHOLD) && prevHref) {
-					swipeOffset = 0;
-					navigateNeighbor(prevHref);
+					commitSwipe('prev', prevHref);
 					return;
 				}
 				if ((dx < -threshold || vx < -SWIPE_VELOCITY_THRESHOLD) && nextHref) {
-					swipeOffset = 0;
-					navigateNeighbor(nextHref);
+					commitSwipe('next', nextHref);
 					return;
 				}
 			}
 
-			swipeTransitioning = true;
-			swipeOffset = 0;
+			if (Math.abs(swipeOffset) < 1 || prefersReducedMotion()) {
+				swipeOffset = 0;
+				swipeTransitioning = false;
+			} else {
+				swipeTransitioning = true;
+				swipeOffset = 0;
+				swipeFallbackTimer = window.setTimeout(
+					() => handleSwipeTrackTransitionEnd(),
+					SWIPE_TRANSITION_MS + 60,
+				);
+			}
 			return;
 		}
 
@@ -390,6 +524,47 @@
 	onpointerup={handlePointerEnd}
 	onpointercancel={handlePointerEnd}
 >
+	{#if prevSrc || nextSrc}
+		<div
+			class={[
+				'post-swipe-neighbors',
+				showSwipeNeighbors && 'post-swipe-neighbors-visible',
+			]}
+			aria-hidden="true"
+		>
+			<div
+				class={[
+					'post-swipe-neighbors-track',
+					swipeTransitioning && 'post-stage-track-transitioning',
+				]}
+				style:transform={swipeOffset !== 0
+					? `translate3d(${swipeOffset}px, 0, 0)`
+					: undefined}
+			>
+				{#if prevSrc}
+					<div class="post-swipe-neighbor post-swipe-neighbor-prev">
+						<img
+							src={prevSrc}
+							alt=""
+							draggable="false"
+							class="post-swipe-neighbor-img"
+						>
+					</div>
+				{/if}
+				{#if nextSrc}
+					<div class="post-swipe-neighbor post-swipe-neighbor-next">
+						<img
+							src={nextSrc}
+							alt=""
+							draggable="false"
+							class="post-swipe-neighbor-img"
+						>
+					</div>
+				{/if}
+			</div>
+		</div>
+	{/if}
+
 	<div
 		class={[
 			'post-stage-track',
@@ -398,9 +573,7 @@
 		style:transform={swipeOffset !== 0
 			? `translate3d(${swipeOffset}px, 0, 0)`
 			: undefined}
-		ontransitionend={() => {
-			swipeTransitioning = false;
-		}}
+		ontransitionend={handleSwipeTrackTransitionEnd}
 	>
 		{#each pages as page, idx (page.id)}
 			{@const src = imageFileUrl(page.id, variant)}
@@ -581,6 +754,58 @@
 		cursor: grabbing;
 	}
 
+	.post-swipe-neighbors {
+		position: sticky;
+		inset-block-start: 4rem;
+		z-index: 4;
+		width: 100%;
+		height: var(--page-max-h);
+		margin-bottom: calc(-1 * var(--page-max-h));
+		pointer-events: none;
+		visibility: hidden;
+	}
+
+	.post-stage-sheet .post-swipe-neighbors {
+		inset-block-start: 0;
+	}
+
+	.post-swipe-neighbors-visible {
+		visibility: visible;
+	}
+
+	.post-swipe-neighbors-track {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		will-change: transform;
+	}
+
+	.post-swipe-neighbor {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		background-color: var(--np-color-surface-container-lowest);
+	}
+
+	.post-swipe-neighbor-prev {
+		transform: translateX(calc(-100% - 1rem));
+	}
+
+	.post-swipe-neighbor-next {
+		transform: translateX(calc(100% + 1rem));
+	}
+
+	.post-swipe-neighbor-img {
+		display: block;
+		max-width: 100%;
+		max-height: 100%;
+		width: auto;
+		height: auto;
+		object-fit: contain;
+	}
+
 	.post-stage-track {
 		display: flex;
 		flex-direction: column;
@@ -592,7 +817,7 @@
 
 	@media (prefers-reduced-motion: no-preference) {
 		.post-stage-track-transitioning {
-			transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+			transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
 		}
 	}
 
