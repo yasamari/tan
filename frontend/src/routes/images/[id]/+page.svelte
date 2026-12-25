@@ -97,9 +97,7 @@
 	let postPages = $derived(extractSortedPostPages(detail));
 	let isMultiPage = $derived(postPages.length > 1);
 	let effectiveDetail = $derived(
-		isMultiPage && activePageDetail && activePageDetail.id === activePageId
-			? activePageDetail
-			: detail,
+		isMultiPage && activePageDetail ? activePageDetail : detail,
 	);
 	let effectiveImageId = $derived(
 		isMultiPage && activePageId ? activePageId : (detail?.id ?? imageId),
@@ -112,11 +110,22 @@
 				)
 			: 0,
 	);
+	let activePostPage = $derived(
+		isMultiPage ? postPages[activePageIndex] : undefined,
+	);
 	let pageTitle = $derived(
 		effectiveDetail ? effectiveDetail.original_filename : '作品詳細',
 	);
 	let pageSubtitle = $derived.by(() => {
 		if (!effectiveDetail) return undefined;
+		if (isMultiPage && effectiveDetail.id !== effectiveImageId) {
+			const dims = activePostPage
+				? formatDimensions(activePostPage.width, activePostPage.height)
+				: '';
+			return dims
+				? `${activePageIndex + 1} / ${postPages.length} ・ ${dims}`
+				: `${activePageIndex + 1} / ${postPages.length}`;
+		}
 		const base = `${formatDimensions(effectiveDetail.width, effectiveDetail.height)} ・ ${formatBytes(effectiveDetail.size_bytes)}`;
 		if (isMultiPage) {
 			return `${activePageIndex + 1} / ${postPages.length} ・ ${base}`;
