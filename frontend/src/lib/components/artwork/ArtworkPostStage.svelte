@@ -320,14 +320,14 @@
 	// Synchronously restore saved scroll position (or jump to initial non-first page) before first paint.
 	$effect(() => {
 		const targetId = initialPageId;
-		const savedY = restoreScrollY;
-		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}:${savedY ?? ''}`;
+		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}`;
 		if (frozenSwipe || postKey === lastScrolledKey) return;
 		lastScrolledKey = postKey;
 
 		if (typeof window === 'undefined' || typeof document === 'undefined') {
 			return;
 		}
+		const savedY = untrack(() => restoreScrollY);
 		if (savedY !== undefined) {
 			const maxScroll = Math.max(
 				0,
@@ -339,7 +339,13 @@
 			});
 			return;
 		}
-		if (skipInitialScroll || !targetId || pages[0]?.id === targetId) return;
+		if (
+			untrack(() => skipInitialScroll) ||
+			!targetId ||
+			pages[0]?.id === targetId
+		) {
+			return;
+		}
 		const el = document.getElementById(`post-page-${targetId}`);
 		if (el) {
 			el.scrollIntoView({ behavior: 'instant', block: 'start' });
