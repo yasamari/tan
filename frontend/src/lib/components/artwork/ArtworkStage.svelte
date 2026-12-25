@@ -778,7 +778,7 @@
 													src={pPlaceholder}
 													alt=""
 													draggable="false"
-													class="swipe-multipage-img"
+													class="swipe-multipage-placeholder"
 												>
 											{/if}
 											<div class="stage-safe-badge">
@@ -786,11 +786,22 @@
 											</div>
 										{:else}
 											{@const pSrc = imageFileUrl(p.id, activeVariant)}
+											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
+												<img
+													src={pPlaceholder}
+													alt=""
+													draggable="false"
+													class="swipe-multipage-placeholder"
+												>
+											{/if}
 											<img
 												src={pSrc}
 												alt=""
 												draggable="false"
-												class="swipe-multipage-img"
+												class={[
+													'swipe-multipage-img',
+													hasDims && 'swipe-multipage-img-framed',
+												]}
 												onload={() => markImageLoaded(pSrc)}
 											>
 										{/if}
@@ -901,7 +912,7 @@
 													src={pPlaceholder}
 													alt=""
 													draggable="false"
-													class="swipe-multipage-img"
+													class="swipe-multipage-placeholder"
 												>
 											{/if}
 											<div class="stage-safe-badge">
@@ -909,11 +920,22 @@
 											</div>
 										{:else}
 											{@const pSrc = imageFileUrl(p.id, activeVariant)}
+											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
+												<img
+													src={pPlaceholder}
+													alt=""
+													draggable="false"
+													class="swipe-multipage-placeholder"
+												>
+											{/if}
 											<img
 												src={pSrc}
 												alt=""
 												draggable="false"
-												class="swipe-multipage-img"
+												class={[
+													'swipe-multipage-img',
+													hasDims && 'swipe-multipage-img-framed',
+												]}
 												onload={() => markImageLoaded(pSrc)}
 											>
 										{/if}
@@ -1289,12 +1311,29 @@
 		background-color: var(--np-color-surface-container-low);
 	}
 
+	.swipe-multipage-placeholder {
+		position: absolute;
+		inset: 0;
+		z-index: 0;
+		display: block;
+		width: 100%;
+		height: 100%;
+		object-fit: cover;
+		pointer-events: none;
+	}
+
 	.swipe-multipage-img {
+		position: relative;
+		z-index: 1;
 		display: block;
 		width: 100%;
 		max-height: 100cqh;
 		height: auto;
 		object-fit: contain;
+	}
+
+	.swipe-multipage-img-framed {
+		height: 100%;
 	}
 
 	.lightbox-slide {

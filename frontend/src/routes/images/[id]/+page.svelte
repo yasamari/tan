@@ -183,7 +183,10 @@
 		}
 		const saved =
 			pendingScrollRestore?.imageId === imageId
-				? { scrollY: pendingScrollRestore.scrollY }
+				? (() => {
+						libraryEvents.consumeArtworkScroll(imageId);
+						return { scrollY: pendingScrollRestore.scrollY };
+					})()
 				: libraryEvents.consumeArtworkScroll(imageId);
 		if (!saved) {
 			pendingScrollRestore = null;
@@ -464,7 +467,7 @@
 		const match = href.match(/^\/images\/([^/?#]+)/);
 		const targetId = match?.[1];
 		if (targetId) {
-			const saved = libraryEvents.consumeArtworkScroll(targetId);
+			const saved = libraryEvents.peekArtworkScroll(targetId);
 			pendingScrollRestore = saved ? { imageId: targetId, ...saved } : null;
 		} else {
 			pendingScrollRestore = null;
@@ -691,6 +694,9 @@
 							immersive={useBottomSheet && immersiveMode}
 							showNavButtons={!isTouchDevice}
 							skipInitialScroll={pendingScrollRestore?.imageId === detail.id}
+							restoreScrollY={pendingScrollRestore?.imageId === detail.id
+								? pendingScrollRestore.scrollY
+								: undefined}
 							onTapStage={useBottomSheet ? toggleImmersiveMode : undefined}
 							onNavigate={navigateNeighbor}
 							onActivePageChange={(id) => {

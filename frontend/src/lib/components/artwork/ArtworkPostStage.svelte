@@ -33,6 +33,7 @@
 		immersive = false,
 		showNavButtons = true,
 		skipInitialScroll = false,
+		restoreScrollY,
 		onTapStage,
 		onNavigate,
 		onActivePageChange,
@@ -54,6 +55,7 @@
 		immersive?: boolean;
 		showNavButtons?: boolean;
 		skipInitialScroll?: boolean;
+		restoreScrollY?: number;
 		onTapStage?: () => void;
 		onNavigate?: (href: string) => void;
 		onActivePageChange?: (pageId: string) => void;
@@ -63,7 +65,9 @@
 	} = $props();
 
 	let streamElement = $state<HTMLElement | undefined>(undefined);
+	let trackElement = $state<HTMLDivElement | undefined>(undefined);
 	let streamWidth = $state(0);
+	let neighborsViewportHeight = $state(0);
 	let viewportHeight = $state(
 		typeof window !== 'undefined' ? window.innerHeight : 0,
 	);
@@ -114,13 +118,18 @@
 	);
 
 	let previewViewportHeight = $derived(
-		viewportHeight > 0 ? Math.max(0, viewportHeight - (sheetMode ? 0 : 64)) : 0,
+		neighborsViewportHeight > 0
+			? neighborsViewportHeight
+			: viewportHeight > 0
+				? Math.max(0, viewportHeight - (sheetMode ? 0 : 64))
+				: 0,
 	);
 	let previewBottomPadding = $derived.by(() => {
 		if (!sheetMode) return 0;
-		if (streamElement && typeof getComputedStyle !== 'undefined') {
+		const padTarget = trackElement ?? streamElement;
+		if (padTarget && typeof getComputedStyle !== 'undefined') {
 			const parsed = Number.parseFloat(
-				getComputedStyle(streamElement).paddingBottom,
+				getComputedStyle(padTarget).paddingBottom,
 			);
 			if (Number.isFinite(parsed) && parsed > 0) return parsed;
 		}
@@ -216,7 +225,28 @@
 	function tryFinishCommittedSwipe() {
 		if (!frozenSwipe || !swipeSlideDone) return;
 		if (initialPageId === frozenSwipe.currentId) return;
+		const targetScrollY = restoreScrollY;
+		const shouldScrollToTop =
+			targetScrollY === undefined &&
+			(!initialPageId || pages[0]?.id === initialPageId);
 		resetSwipeState();
+		if (typeof window === 'undefined') return;
+		if (targetScrollY !== undefined || shouldScrollToTop) {
+			void tick().then(() => {
+				if (targetScrollY !== undefined) {
+					const maxScroll = Math.max(
+						0,
+						document.documentElement.scrollHeight - window.innerHeight,
+					);
+					window.scrollTo({
+						top: Math.max(0, Math.min(targetScrollY, maxScroll)),
+						behavior: 'instant',
+					});
+				} else {
+					window.scrollTo({ top: 0, behavior: 'instant' });
+				}
+			});
+		}
 	}
 
 	function handleSwipeTrackTransitionEnd(event?: TransitionEvent) {
@@ -296,22 +326,33 @@
 
 	let lastScrolledKey = '';
 
-	// Scroll to the initially opened page when entering a post from a non-first page.
+	// Synchronously restore saved scroll position (or jump to initial non-first page) before first paint.
 	$effect(() => {
 		const targetId = initialPageId;
-		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}`;
-		if (postKey === lastScrolledKey) return;
+		const savedY = restoreScrollY;
+		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}:${savedY ?? ''}`;
+		if (frozenSwipe || postKey === lastScrolledKey) return;
 		lastScrolledKey = postKey;
 
+		if (typeof window === 'undefined' || typeof document === 'undefined') {
+			return;
+		}
+		if (savedY !== undefined) {
+			const maxScroll = Math.max(
+				0,
+				document.documentElement.scrollHeight - window.innerHeight,
+			);
+			window.scrollTo({
+				top: Math.max(0, Math.min(savedY, maxScroll)),
+				behavior: 'instant',
+			});
+			return;
+		}
 		if (skipInitialScroll || !targetId || pages[0]?.id === targetId) return;
-		void (async () => {
-			await tick();
-			if (typeof document === 'undefined') return;
-			const el = document.getElementById(`post-page-${targetId}`);
-			if (el) {
-				el.scrollIntoView({ behavior: 'instant', block: 'start' });
-			}
-		})();
+		const el = document.getElementById(`post-page-${targetId}`);
+		if (el) {
+			el.scrollIntoView({ behavior: 'instant', block: 'start' });
+		}
 	});
 
 	// Track which page currently occupies the most viewport height.
@@ -630,6 +671,7 @@
 >
 	{#if prevSrc || nextSrc}
 		<div
+			bind:clientHeight={neighborsViewportHeight}
 			class={[
 				'post-swipe-neighbors',
 				showSwipeNeighbors && 'post-swipe-neighbors-visible',
@@ -688,11 +730,20 @@
 											</div>
 										{:else}
 											{@const pSrc = imageFileUrl(p.id, variant)}
+											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
+												<div
+													class="post-stage-placeholder"
+													style:background-image={`url("${pPlaceholder}")`}
+												></div>
+											{/if}
 											<img
 												src={pSrc}
 												alt=""
 												draggable="false"
-												class="post-swipe-neighbor-stack-img"
+												class={[
+													'post-swipe-neighbor-stack-img',
+													hasDims && 'post-swipe-neighbor-stack-img-framed',
+												]}
 												onload={() => libraryEvents.markUrlLoaded(pSrc)}
 											>
 										{/if}
@@ -753,11 +804,20 @@
 											</div>
 										{:else}
 											{@const pSrc = imageFileUrl(p.id, variant)}
+											{#if pPlaceholder && !libraryEvents.hasLoadedUrl(pSrc)}
+												<div
+													class="post-stage-placeholder"
+													style:background-image={`url("${pPlaceholder}")`}
+												></div>
+											{/if}
 											<img
 												src={pSrc}
 												alt=""
 												draggable="false"
-												class="post-swipe-neighbor-stack-img"
+												class={[
+													'post-swipe-neighbor-stack-img',
+													hasDims && 'post-swipe-neighbor-stack-img-framed',
+												]}
 												onload={() => libraryEvents.markUrlLoaded(pSrc)}
 											>
 										{/if}
@@ -780,6 +840,7 @@
 	{/if}
 
 	<div
+		bind:this={trackElement}
 		class={[
 			'post-stage-track',
 			swipeTransitioning && 'post-stage-track-transitioning',
@@ -842,11 +903,14 @@
 						<img
 							{src}
 							alt={`${idx + 1} ページ目`}
-							loading={idx <= 1 || page.id === initialPageId ? 'eager' : 'lazy'}
+							loading={idx <= 1 || page.id === initialPageId || preloaded
+								? 'eager'
+								: 'lazy'}
 							decoding="async"
 							draggable="false"
 							class={[
 								'post-stage-img',
+								hasDims && !zoomActual && 'post-stage-img-framed',
 								zoomActual && 'post-stage-img-actual',
 								preloaded && 'post-stage-img-instant',
 								isLoaded && 'post-stage-img-loaded',
@@ -995,7 +1059,6 @@
 	.post-stage-sheet {
 		--page-max-h: 100dvh;
 		min-height: 100dvh;
-		padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
 	}
 
 	.post-stage-dragging {
@@ -1058,11 +1121,17 @@
 	}
 
 	.post-swipe-neighbor-stack-img {
+		position: relative;
+		z-index: 1;
 		display: block;
 		width: 100%;
 		max-height: var(--page-max-h);
 		height: auto;
 		object-fit: contain;
+	}
+
+	.post-swipe-neighbor-stack-img-framed {
+		height: 100%;
 	}
 
 	.post-swipe-neighbor-prev {
@@ -1089,6 +1158,10 @@
 		gap: 0.25rem;
 		width: 100%;
 		will-change: transform;
+	}
+
+	.post-stage-sheet .post-stage-track {
+		padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
 	}
 
 	@media (prefers-reduced-motion: no-preference) {
@@ -1142,6 +1215,10 @@
 		object-fit: contain;
 		opacity: 0;
 		transition: opacity var(--tan-image-reveal-transition);
+	}
+
+	.post-stage-img-framed {
+		height: 100%;
 	}
 
 	.post-stage-img-actual {
