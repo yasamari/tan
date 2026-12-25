@@ -413,7 +413,7 @@
 			<figure
 				id={`post-page-${page.id}`}
 				data-post-page-id={page.id}
-				class={['post-stage-figure', zoomActual && 'post-stage-figure-actual']}
+				class="post-stage-figure"
 			>
 				<div
 					class="post-stage-media"
@@ -599,15 +599,9 @@
 	.post-stage-figure {
 		margin: 0;
 		width: 100%;
-		min-height: var(--page-max-h);
 		display: flex;
-		align-items: center;
 		justify-content: center;
 		scroll-margin-top: 4rem;
-	}
-
-	.post-stage-figure-actual {
-		min-height: 0;
 	}
 
 	.post-stage-sheet .post-stage-figure {
