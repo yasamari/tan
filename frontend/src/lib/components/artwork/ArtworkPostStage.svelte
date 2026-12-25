@@ -481,31 +481,33 @@
 				// Ignore capture release errors.
 			}
 
-			if (wasHorizontal && event.type === 'pointerup') {
-				const width = streamElement?.clientWidth || window.innerWidth || 360;
-				const threshold = Math.min(120, width * 0.24);
-				if ((dx > threshold || vx > SWIPE_VELOCITY_THRESHOLD) && prevHref) {
-					commitSwipe('prev', prevHref);
-					return;
+			if (wasHorizontal) {
+				if (event.type === 'pointerup') {
+					const width = streamElement?.clientWidth || window.innerWidth || 360;
+					const threshold = Math.min(120, width * 0.24);
+					if ((dx > threshold || vx > SWIPE_VELOCITY_THRESHOLD) && prevHref) {
+						commitSwipe('prev', prevHref);
+						return;
+					}
+					if ((dx < -threshold || vx < -SWIPE_VELOCITY_THRESHOLD) && nextHref) {
+						commitSwipe('next', nextHref);
+						return;
+					}
 				}
-				if ((dx < -threshold || vx < -SWIPE_VELOCITY_THRESHOLD) && nextHref) {
-					commitSwipe('next', nextHref);
-					return;
-				}
-			}
 
-			if (Math.abs(swipeOffset) < 1 || prefersReducedMotion()) {
-				swipeOffset = 0;
-				swipeTransitioning = false;
-			} else {
-				swipeTransitioning = true;
-				swipeOffset = 0;
-				swipeFallbackTimer = window.setTimeout(
-					() => handleSwipeTrackTransitionEnd(),
-					SWIPE_TRANSITION_MS + 60,
-				);
+				if (Math.abs(swipeOffset) < 1 || prefersReducedMotion()) {
+					swipeOffset = 0;
+					swipeTransitioning = false;
+				} else {
+					swipeTransitioning = true;
+					swipeOffset = 0;
+					swipeFallbackTimer = window.setTimeout(
+						() => handleSwipeTrackTransitionEnd(),
+						SWIPE_TRANSITION_MS + 60,
+					);
+				}
+				return;
 			}
-			return;
 		}
 
 		if (wasTap) {
