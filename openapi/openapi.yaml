@@ -1518,6 +1518,8 @@ components:
         page_index:
           format: int64
           type: integer
+        rating:
+          type: string
         thumbhash:
           type: string
         width:

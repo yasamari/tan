@@ -11,6 +11,7 @@
 		type LibraryNavContext,
 		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
+	import { isSafeRating, safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import { goto } from '$app/navigation';
 
 	let {
@@ -31,6 +32,9 @@
 	let imgElement = $state<HTMLImageElement | undefined>(undefined);
 	let src = $derived(imageFileUrl(item.id, 'thumbnail'));
 	let placeholderUrl = $derived(thumbHashToDataUrl(item.thumbhash));
+	let hiddenBySafeMode = $derived(
+		safeMode.enabled && !isSafeRating(item.rating),
+	);
 	let loaded = $state(untrack(() => libraryEvents.hasLoadedUrl(src)));
 	let failed = $state(false);
 	let ratio = $derived.by(() => {
@@ -67,7 +71,18 @@
 	style={!fillHeight ? `aspect-ratio: ${ratio};` : undefined}
 	aria-label={item.original_filename}
 >
-	{#if !failed}
+	{#if hiddenBySafeMode}
+		{#if placeholderUrl}
+			<div
+				class="card-placeholder"
+				aria-hidden="true"
+				style:background-image={`url("${placeholderUrl}")`}
+			></div>
+		{/if}
+		<div class="card-safe-overlay" aria-hidden="true">
+			<Icon>shield</Icon>
+		</div>
+	{:else if !failed}
 		{#if placeholderUrl}
 			<div
 				class={['card-placeholder', loaded && 'card-placeholder-hidden']}
@@ -197,6 +212,19 @@
 		justify-content: center;
 		color: var(--np-color-on-surface-variant);
 		--np-icon-size: 2rem;
+	}
+
+	.card-safe-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #f7fafe;
+		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+		pointer-events: none;
+		--np-icon-size: 1.5rem;
 	}
 
 	.stack-badge {

@@ -1,4 +1,50 @@
+import type {
+	ImageDetailResponse,
+	ImageTagResponse,
+} from '#lib/api/generated/model/index.ts';
 import { libraryEvents } from '#lib/library/events.svelte.ts';
+
+export const SAFE_MODE_RATING = 'rating:g';
+
+export function isSafeRating(rating?: string | null): boolean {
+	return rating === SAFE_MODE_RATING;
+}
+
+export function getPrimaryRatingFromTags(
+	tags?: ReadonlyArray<ImageTagResponse> | null,
+): string | undefined {
+	if (!tags || tags.length === 0) return undefined;
+	let best: ImageTagResponse | undefined;
+	for (const tg of tags) {
+		if (tg.category !== 'rating') continue;
+		if (!best) {
+			best = tg;
+			continue;
+		}
+		const tgManual = tg.source === 'manual_added';
+		const bestManual = best.source === 'manual_added';
+		if (tgManual !== bestManual) {
+			if (tgManual) best = tg;
+			continue;
+		}
+		const tgConf = tg.confidence ?? -1;
+		const bestConf = best.confidence ?? -1;
+		if (tgConf !== bestConf) {
+			if (tgConf > bestConf) best = tg;
+			continue;
+		}
+		if (tg.name < best.name) {
+			best = tg;
+		}
+	}
+	return best?.name;
+}
+
+export function isDetailSafe(
+	detail?: Pick<ImageDetailResponse, 'tags'> | null,
+): boolean {
+	return isSafeRating(getPrimaryRatingFromTags(detail?.tags));
+}
 
 const STORAGE_KEY = 'tan.safeMode';
 

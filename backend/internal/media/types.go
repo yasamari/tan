@@ -87,6 +87,7 @@ type PostPage struct {
 	ThumbHash *string
 	Width     *int
 	Height    *int
+	Rating    *string
 }
 
 // PostAuthor identifies a normalized external creator account linked to a post.

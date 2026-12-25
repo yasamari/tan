@@ -163,6 +163,7 @@ type PostPageSummary struct {
 	ThumbHash *string   `bun:"thumbhash"`
 	Width     *int      `bun:"width"`
 	Height    *int      `bun:"height"`
+	Rating    *string   `bun:"rating"`
 }
 
 // ImageValidation stores pre-stage anime_real_cls and anime_classification results for an image.

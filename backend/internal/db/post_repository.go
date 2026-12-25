@@ -260,7 +260,17 @@ func (r *BunPostRepository) ListPostPages(ctx context.Context, postID uuid.UUID)
 		ColumnExpr("i.thumbhash").
 		ColumnExpr("i.width").
 		ColumnExpr("i.height").
+		ColumnExpr("rt.rating_name AS rating").
 		Join("JOIN images AS i ON i.id = ip.image_id").
+		Join(`LEFT JOIN LATERAL (
+			SELECT t.name AS rating_name
+			FROM image_tags AS it
+			JOIN tags AS t ON t.id = it.tag_id
+			WHERE it.image_id = i.id
+				AND t.category = ?
+			ORDER BY (it.source = ?) DESC, it.confidence DESC NULLS LAST, t.name ASC
+			LIMIT 1
+		) rt ON TRUE`, TagCategoryRating, TagSourceManualAdded).
 		Where("ip.post_id = ? AND i.deleted_at IS NULL", postID).
 		OrderExpr("ip.page_index ASC, i.id ASC").
 		Scan(ctx, &pages)

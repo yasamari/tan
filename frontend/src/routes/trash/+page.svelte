@@ -29,6 +29,7 @@
 	import MasonryGrid from '#lib/components/MasonryGrid.svelte';
 	import { thumbHashToDataUrl } from '#lib/imaging/thumbhash.ts';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
+	import { isSafeRating, safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { goto } from '$app/navigation';
 
@@ -224,16 +225,29 @@
 	{#if item}
 		{@const src = imageFileUrl(item.id, 'thumbnail')}
 		{@const placeholder = thumbHashToDataUrl(item.thumbhash)}
+		{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(item.rating)}
 		{@const isLoaded =
-			Boolean(loadedIds[item.id]) || libraryEvents.hasLoadedUrl(src)}
-		{@const isFailed = Boolean(failedIds[item.id])}
+			!hiddenBySafeMode &&
+			(Boolean(loadedIds[item.id]) || libraryEvents.hasLoadedUrl(src))}
+		{@const isFailed = !hiddenBySafeMode && Boolean(failedIds[item.id])}
 		{@const isBusy = Boolean(busyIds[item.id]) || emptying}
 		{@const reasonLabel = reasonBadgeLabel(item.deleted_reason)}
 		<div class={['trash-card', isBusy && 'trash-card-busy']}>
 			{#if reasonLabel}
 				<span class="reason-badge">{reasonLabel}</span>
 			{/if}
-			{#if !isFailed}
+			{#if hiddenBySafeMode}
+				{#if placeholder}
+					<div
+						class="card-placeholder"
+						aria-hidden="true"
+						style:background-image={`url("${placeholder}")`}
+					></div>
+				{/if}
+				<div class="card-safe-overlay" aria-hidden="true">
+					<Icon>shield</Icon>
+				</div>
+			{:else if !isFailed}
 				{#if placeholder}
 					<div
 						class={['card-placeholder', isLoaded && 'card-placeholder-hidden']}
@@ -572,6 +586,19 @@
 		justify-content: center;
 		color: var(--np-color-on-surface-variant);
 		--np-icon-size: 2rem;
+	}
+
+	.card-safe-overlay {
+		position: absolute;
+		inset: 0;
+		z-index: 1;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		color: #f7fafe;
+		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+		pointer-events: none;
+		--np-icon-size: 1.5rem;
 	}
 
 	.card-actions {

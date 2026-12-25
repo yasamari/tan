@@ -166,6 +166,7 @@ func registerImageRoutes(
 					ThumbHash: p.ThumbHash,
 					Width:     p.Width,
 					Height:    p.Height,
+					Rating:    p.Rating,
 				})
 			}
 			var authorResp *PostAuthorResponse

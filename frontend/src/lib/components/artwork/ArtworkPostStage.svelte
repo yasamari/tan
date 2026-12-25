@@ -9,6 +9,7 @@
 		isPlainLeftClick,
 		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
+	import { isSafeRating, safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
@@ -137,8 +138,16 @@
 	let activePage = $derived(
 		pages.find((p) => p.id === activePageId) ?? pages[0],
 	);
+	let activePageHiddenBySafeMode = $derived(
+		safeMode.enabled && !isSafeRating(activePage?.rating),
+	);
+	let activePagePlaceholderUrl = $derived(
+		thumbHashToDataUrl(activePage?.thumbhash),
+	);
 	let lightboxSrc = $derived(
-		activePage ? imageFileUrl(activePage.id, variant) : '',
+		activePage && !activePageHiddenBySafeMode
+			? imageFileUrl(activePage.id, variant)
+			: '',
 	);
 
 	function prefersReducedMotion(): boolean {
@@ -594,6 +603,9 @@
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
 									)}
+									{@const pageBlocked =
+										safeMode.enabled && !isSafeRating(p.rating)}
+									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
 									<div
 										class="post-swipe-neighbor-page"
 										style:width={hasDims
@@ -603,12 +615,24 @@
 											? `${p.width} / ${p.height}`
 											: undefined}
 									>
-										<img
-											src={imageFileUrl(p.id, variant)}
-											alt=""
-											draggable="false"
-											class="post-swipe-neighbor-stack-img"
-										>
+										{#if pageBlocked}
+											{#if pPlaceholder}
+												<div
+													class="post-stage-placeholder"
+													style:background-image={`url("${pPlaceholder}")`}
+												></div>
+											{/if}
+											<div class="post-stage-safe-badge">
+												<Icon>shield</Icon>
+											</div>
+										{:else}
+											<img
+												src={imageFileUrl(p.id, variant)}
+												alt=""
+												draggable="false"
+												class="post-swipe-neighbor-stack-img"
+											>
+										{/if}
 									</div>
 								{/each}
 							</div>
@@ -636,6 +660,9 @@
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
 									)}
+									{@const pageBlocked =
+										safeMode.enabled && !isSafeRating(p.rating)}
+									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
 									<div
 										class="post-swipe-neighbor-page"
 										style:width={hasDims
@@ -645,12 +672,24 @@
 											? `${p.width} / ${p.height}`
 											: undefined}
 									>
-										<img
-											src={imageFileUrl(p.id, variant)}
-											alt=""
-											draggable="false"
-											class="post-swipe-neighbor-stack-img"
-										>
+										{#if pageBlocked}
+											{#if pPlaceholder}
+												<div
+													class="post-stage-placeholder"
+													style:background-image={`url("${pPlaceholder}")`}
+												></div>
+											{/if}
+											<div class="post-stage-safe-badge">
+												<Icon>shield</Icon>
+											</div>
+										{:else}
+											<img
+												src={imageFileUrl(p.id, variant)}
+												alt=""
+												draggable="false"
+												class="post-swipe-neighbor-stack-img"
+											>
+										{/if}
 									</div>
 								{/each}
 							</div>
@@ -681,8 +720,11 @@
 		{#each pages as page, idx (page.id)}
 			{@const src = imageFileUrl(page.id, variant)}
 			{@const placeholderUrl = thumbHashToDataUrl(page.thumbhash)}
-			{@const isLoaded = loadedUrls[src] || libraryEvents.hasLoadedUrl(src)}
-			{@const isFailed = Boolean(failedUrls[src])}
+			{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(page.rating)}
+			{@const isLoaded =
+				!hiddenBySafeMode &&
+				(loadedUrls[src] || libraryEvents.hasLoadedUrl(src))}
+			{@const isFailed = !hiddenBySafeMode && Boolean(failedUrls[src])}
 			{@const hasDims = Boolean(
 				page.width && page.height && page.width > 0 && page.height > 0,
 			)}
@@ -702,7 +744,19 @@
 						? `${page.width} / ${page.height}`
 						: undefined}
 				>
-					{#if !isFailed}
+					{#if hiddenBySafeMode}
+						{#if placeholderUrl}
+							<div
+								class="post-stage-placeholder"
+								aria-hidden="true"
+								style:background-image={`url("${placeholderUrl}")`}
+							></div>
+						{/if}
+						<div class="post-stage-safe-badge" role="status">
+							<Icon>shield</Icon>
+							<span>セーフモードで非表示</span>
+						</div>
+					{:else if !isFailed}
 						{#if placeholderUrl}
 							<div
 								class={[
@@ -823,7 +877,25 @@
 			</IconButton>
 		</div>
 	</div>
-	{#if lightboxSrc}
+	{#if activePageHiddenBySafeMode}
+		<div class="lightbox-body">
+			<div class="lightbox-safe-cover">
+				{#if activePagePlaceholderUrl}
+					<img
+						src={activePagePlaceholderUrl}
+						alt=""
+						aria-hidden="true"
+						class="lightbox-image"
+						draggable="false"
+					>
+				{/if}
+				<div class="post-stage-safe-badge" role="status">
+					<Icon>shield</Icon>
+					<span>セーフモードで非表示</span>
+				</div>
+			</div>
+		</div>
+	{:else if lightboxSrc}
 		<div class="lightbox-body">
 			<img
 				src={lightboxSrc}
@@ -906,6 +978,7 @@
 	}
 
 	.post-swipe-neighbor-page {
+		position: relative;
 		max-width: 100%;
 		overflow: hidden;
 		background-color: var(--np-color-surface-container-low);
@@ -1013,6 +1086,31 @@
 		min-height: 12rem;
 		color: var(--np-color-on-surface-variant);
 		--np-icon-size: 2rem;
+	}
+
+	.post-stage-safe-badge {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.375rem;
+		color: #f7fafe;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+		pointer-events: none;
+		--np-icon-size: 1.25rem;
+	}
+
+	.lightbox-safe-cover {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		display: flex;
+		align-items: center;
+		justify-content: center;
 	}
 
 	.variant-pill {

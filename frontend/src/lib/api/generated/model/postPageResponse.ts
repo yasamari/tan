@@ -10,6 +10,7 @@ export interface PostPageResponse {
   height?: number;
   id: string;
   page_index: number;
+  rating?: string;
   thumbhash?: string;
   width?: number;
 }

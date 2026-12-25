@@ -13,6 +13,11 @@
 		isPlainLeftClick,
 		libraryEvents,
 	} from '#lib/library/events.svelte.ts';
+	import {
+		isDetailSafe,
+		isSafeRating,
+		safeMode,
+	} from '#lib/settings/safe-mode.svelte.ts';
 	import { goto } from '$app/navigation';
 
 	const SWIPE_GAP = 16;
@@ -173,6 +178,7 @@
 	let currentImgLoaded = $derived(
 		loadedUrls.has(imageSrc) || libraryEvents.hasLoadedUrl(imageSrc),
 	);
+	let hiddenBySafeMode = $derived(safeMode.enabled && !isDetailSafe(detail));
 
 	function markImageLoaded(url: string | undefined) {
 		if (url) {
@@ -674,7 +680,7 @@
 		onpointerup={(event) => handleSwipePointerEnd(event, 'stage')}
 		onpointercancel={(event) => handleSwipePointerEnd(event, 'stage')}
 	>
-		{#if zoomActual}
+		{#if zoomActual && !hiddenBySafeMode}
 			<img
 				bind:this={stageImgElement}
 				src={imageSrc}
@@ -715,6 +721,9 @@
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
 									)}
+									{@const pageBlocked =
+										safeMode.enabled && !isSafeRating(p.rating)}
+									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
 									<div
 										class="swipe-multipage-page"
 										style:width={hasDims
@@ -724,12 +733,26 @@
 											? `${p.width} / ${p.height}`
 											: undefined}
 									>
-										<img
-											src={imageFileUrl(p.id, activeVariant)}
-											alt=""
-											draggable="false"
-											class="swipe-multipage-img"
-										>
+										{#if pageBlocked}
+											{#if pPlaceholder}
+												<img
+													src={pPlaceholder}
+													alt=""
+													draggable="false"
+													class="swipe-multipage-img"
+												>
+											{/if}
+											<div class="stage-safe-badge">
+												<Icon>shield</Icon>
+											</div>
+										{:else}
+											<img
+												src={imageFileUrl(p.id, activeVariant)}
+												alt=""
+												draggable="false"
+												class="swipe-multipage-img"
+											>
+										{/if}
 									</div>
 								{/each}
 							</div>
@@ -755,30 +778,46 @@
 							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
 							: undefined}
 					>
-						{#if placeholderUrl && activeDims}
+						{#if hiddenBySafeMode}
+							{#if placeholderUrl}
+								<img
+									src={placeholderUrl}
+									alt=""
+									aria-hidden="true"
+									draggable="false"
+									class="stage-placeholder"
+								>
+							{/if}
+							<div class="stage-safe-badge" role="status">
+								<Icon>shield</Icon>
+								<span>セーフモードで非表示</span>
+							</div>
+						{:else}
+							{#if placeholderUrl && activeDims}
+								<img
+									src={placeholderUrl}
+									alt=""
+									aria-hidden="true"
+									draggable="false"
+									class={[
+										'stage-placeholder',
+										currentImgLoaded && 'stage-placeholder-hidden',
+									]}
+								>
+							{/if}
 							<img
-								src={placeholderUrl}
-								alt=""
-								aria-hidden="true"
+								bind:this={stageImgElement}
+								src={imageSrc}
+								alt={detail.original_filename}
 								draggable="false"
 								class={[
-									'stage-placeholder',
-									currentImgLoaded && 'stage-placeholder-hidden',
+									'stage-image',
+									activeDims ? 'stage-image-framed' : 'stage-image-fit',
+									currentImgLoaded && 'stage-image-loaded',
 								]}
+								onload={() => markImageLoaded(imageSrc)}
 							>
 						{/if}
-						<img
-							bind:this={stageImgElement}
-							src={imageSrc}
-							alt={detail.original_filename}
-							draggable="false"
-							class={[
-								'stage-image',
-								activeDims ? 'stage-image-framed' : 'stage-image-fit',
-								currentImgLoaded && 'stage-image-loaded',
-							]}
-							onload={() => markImageLoaded(imageSrc)}
-						>
 					</div>
 				</div>
 
@@ -797,6 +836,9 @@
 									{@const hasDims = Boolean(
 										p.width && p.height && p.width > 0 && p.height > 0,
 									)}
+									{@const pageBlocked =
+										safeMode.enabled && !isSafeRating(p.rating)}
+									{@const pPlaceholder = thumbHashToDataUrl(p.thumbhash)}
 									<div
 										class="swipe-multipage-page"
 										style:width={hasDims
@@ -806,12 +848,26 @@
 											? `${p.width} / ${p.height}`
 											: undefined}
 									>
-										<img
-											src={imageFileUrl(p.id, activeVariant)}
-											alt=""
-											draggable="false"
-											class="swipe-multipage-img"
-										>
+										{#if pageBlocked}
+											{#if pPlaceholder}
+												<img
+													src={pPlaceholder}
+													alt=""
+													draggable="false"
+													class="swipe-multipage-img"
+												>
+											{/if}
+											<div class="stage-safe-badge">
+												<Icon>shield</Icon>
+											</div>
+										{:else}
+											<img
+												src={imageFileUrl(p.id, activeVariant)}
+												alt=""
+												draggable="false"
+												class="swipe-multipage-img"
+											>
+										{/if}
 									</div>
 								{/each}
 							</div>
@@ -1024,25 +1080,41 @@
 						? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
 						: undefined}
 				>
-					{#if placeholderUrl && activeDims}
+					{#if hiddenBySafeMode}
+						{#if placeholderUrl}
+							<img
+								src={placeholderUrl}
+								alt=""
+								aria-hidden="true"
+								draggable="false"
+								class="stage-placeholder"
+							>
+						{/if}
+						<div class="stage-safe-badge" role="status">
+							<Icon>shield</Icon>
+							<span>セーフモードで非表示</span>
+						</div>
+					{:else}
+						{#if placeholderUrl && activeDims}
+							<img
+								src={placeholderUrl}
+								alt=""
+								aria-hidden="true"
+								draggable="false"
+								class={[
+									'stage-placeholder',
+									currentImgLoaded && 'stage-placeholder-hidden',
+								]}
+							>
+						{/if}
 						<img
-							src={placeholderUrl}
-							alt=""
-							aria-hidden="true"
+							src={imageSrc}
+							alt={detail.original_filename}
 							draggable="false"
-							class={[
-								'stage-placeholder',
-								currentImgLoaded && 'stage-placeholder-hidden',
-							]}
+							class={['lightbox-image', activeDims && 'lightbox-image-framed']}
+							onload={() => markImageLoaded(imageSrc)}
 						>
 					{/if}
-					<img
-						src={imageSrc}
-						alt={detail.original_filename}
-						draggable="false"
-						class={['lightbox-image', activeDims && 'lightbox-image-framed']}
-						onload={() => markImageLoaded(imageSrc)}
-					>
 				</div>
 			</div>
 
@@ -1162,6 +1234,7 @@
 	}
 
 	.swipe-multipage-page {
+		position: relative;
 		max-width: 100%;
 		overflow: hidden;
 		background-color: var(--np-color-surface-container-low);
@@ -1308,6 +1381,22 @@
 
 	.stage-image-loaded {
 		opacity: 1;
+	}
+
+	.stage-safe-badge {
+		position: absolute;
+		inset: 0;
+		z-index: 2;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.375rem;
+		color: #f7fafe;
+		font-size: 0.8125rem;
+		font-weight: 500;
+		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+		pointer-events: none;
+		--np-icon-size: 1.25rem;
 	}
 
 	.stage-image-framed {

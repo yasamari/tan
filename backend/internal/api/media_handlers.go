@@ -55,6 +55,7 @@ type PostPageResponse struct {
 	ThumbHash *string `json:"thumbhash,omitempty"`
 	Width     *int    `json:"width,omitempty"`
 	Height    *int    `json:"height,omitempty"`
+	Rating    *string `json:"rating,omitempty"`
 }
 
 // PostAuthorResponse exposes normalized external creator information linked to a post.

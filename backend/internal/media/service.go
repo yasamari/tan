@@ -626,6 +626,7 @@ func (s *ImageService) GetImageDetail(ctx context.Context, imageID uuid.UUID) (*
 					ThumbHash: p.ThumbHash,
 					Width:     p.Width,
 					Height:    p.Height,
+					Rating:    p.Rating,
 				})
 			}
 			var author *PostAuthor
