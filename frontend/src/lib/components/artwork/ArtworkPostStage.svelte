@@ -585,7 +585,7 @@
 		display: flex;
 		flex-direction: column;
 		align-items: center;
-		gap: 0;
+		gap: 0.25rem;
 		width: 100%;
 		will-change: transform;
 	}
