@@ -69,11 +69,19 @@
 	let deleting = $state(false);
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
+	let keepPreviousForId: string | null = null;
+	let resetScrollOnSingleId = $state<string | null>(null);
 	let pendingScrollRestore = $state<
 		({ imageId: string } & ArtworkScrollSnapshot) | null
 	>(null);
 
 	let detail = $derived(loader.detail);
+	let detailMatchesCurrent = $derived(
+		Boolean(detail?.pages.some((p) => p.id === imageId)),
+	);
+	let loadedPageId = $derived(
+		detailMatchesCurrent ? imageId : (detail?.id ?? imageId),
+	);
 	let pages = $derived(detail?.pages ?? []);
 	let isMultiPage = $derived(pages.length > 1);
 	let activePage = $derived(findArtworkPage(detail, activePageId || imageId));
@@ -100,26 +108,35 @@
 	let sourceUrl = $derived(extractSourceUrl(detail?.posts));
 	let overlayHeader = $derived(viewport.useBottomSheet && Boolean(detail));
 
-	let navBounds = $derived(
-		resolveNavBounds(activeNavContext.imageIds, imageId, pages),
+	let currentPagesForNav = $derived(
+		detailMatchesCurrent
+			? pages
+			: (libraryEvents.getArtworkPages(imageId) ?? []),
+	);
+	let targetNavBounds = $derived(
+		resolveNavBounds(activeNavContext.imageIds, imageId, currentPagesForNav),
+	);
+	let stageNavBounds = $derived(
+		resolveNavBounds(activeNavContext.imageIds, loadedPageId, pages),
 	);
 	let prevNeighborPages = $derived(
-		navBounds.prevId
-			? (neighborPagesById[navBounds.prevId] ??
-					libraryEvents.getArtworkPages(navBounds.prevId))
+		stageNavBounds.prevId
+			? (neighborPagesById[stageNavBounds.prevId] ??
+					libraryEvents.getArtworkPages(stageNavBounds.prevId))
 			: undefined,
 	);
 	let nextNeighborPages = $derived(
-		navBounds.nextId
-			? (neighborPagesById[navBounds.nextId] ??
-					libraryEvents.getArtworkPages(navBounds.nextId))
+		stageNavBounds.nextId
+			? (neighborPagesById[stageNavBounds.nextId] ??
+					libraryEvents.getArtworkPages(stageNavBounds.nextId))
 			: undefined,
 	);
 
 	function saveCurrentArtworkScroll() {
-		if (!imageId || typeof window === 'undefined') return;
+		if (!loadedPageId || !detailMatchesCurrent || typeof window === 'undefined')
+			return;
 		const snapshot: ArtworkScrollSnapshot = { scrollY: window.scrollY };
-		libraryEvents.saveArtworkScroll(imageId, snapshot);
+		libraryEvents.saveArtworkScroll(loadedPageId, snapshot);
 		if (pages.length > 1) {
 			for (const p of pages) {
 				libraryEvents.saveArtworkScroll(p.id, snapshot);
@@ -155,13 +172,19 @@
 						return { scrollY: pendingScrollRestore.scrollY };
 					})()
 				: libraryEvents.consumeArtworkScroll(imageId);
-		if (!saved) {
+		if (!saved || saved.scrollY <= 0) {
 			pendingScrollRestore = null;
-			if (wasNeighborNav && typeof window !== 'undefined' && !isMultiPage) {
-				window.scrollTo({ top: 0, behavior: 'instant' });
+			if (wasNeighborNav && typeof window !== 'undefined') {
+				if (detailMatchesCurrent && !isMultiPage) {
+					window.scrollTo({ top: 0, behavior: 'instant' });
+					resetScrollOnSingleId = null;
+				} else {
+					resetScrollOnSingleId = imageId;
+				}
 			}
 			return;
 		}
+		resetScrollOnSingleId = null;
 		pendingScrollRestore = { imageId, ...saved };
 		void (async () => {
 			await tick();
@@ -192,20 +215,35 @@
 		});
 	});
 
-	$effect(() => {
+	$effect.pre(() => {
 		const id = imageId;
 		if (!id) return;
 		untrack(() => {
 			zoomActual = false;
 			similarLoadedId = '';
 			activePageId = id;
+			const keepPrevious = keepPreviousForId === id || navigatingNeighbor;
+			if (keepPreviousForId === id) {
+				keepPreviousForId = null;
+			}
 			void loader.load(id, {
-				keepPrevious: navigatingNeighbor,
+				keepPrevious,
 				onResetUi: () => {
 					lightboxOpen = false;
 					viewport.resetImmersive();
 				},
 			});
+		});
+	});
+
+	$effect.pre(() => {
+		const targetId = resetScrollOnSingleId;
+		if (!targetId || targetId !== imageId || !detailMatchesCurrent) return;
+		untrack(() => {
+			resetScrollOnSingleId = null;
+			if (!isMultiPage && typeof window !== 'undefined') {
+				window.scrollTo({ top: 0, behavior: 'instant' });
+			}
 		});
 	});
 
@@ -232,7 +270,7 @@
 	// Prefetch prev/next neighbor details so swipe previews match multi-page layout with zero jump.
 	$effect(() => {
 		const rev = libraryEvents.revision;
-		const targets = [navBounds.prevId, navBounds.nextId].filter(
+		const targets = [targetNavBounds.prevId, targetNavBounds.nextId].filter(
 			(id): id is string => Boolean(id),
 		);
 		if (targets.length === 0) return;
@@ -284,9 +322,11 @@
 	function navigateNeighbor(href: string) {
 		saveCurrentArtworkScroll();
 		const targetId = extractArtworkIdFromHref(href);
+		keepPreviousForId = targetId ?? null;
 		if (targetId) {
 			const saved = libraryEvents.peekArtworkScroll(targetId);
-			pendingScrollRestore = saved ? { imageId: targetId, ...saved } : null;
+			pendingScrollRestore =
+				saved && saved.scrollY > 0 ? { imageId: targetId, ...saved } : null;
 		} else {
 			pendingScrollRestore = null;
 		}
@@ -417,20 +457,20 @@
 					{#if isMultiPage}
 						<ArtworkPostStage
 							{pages}
-							initialPageId={imageId}
+							initialPageId={loadedPageId}
 							activePageId={effectiveImageId}
 							activeTitle={pageTitle}
-							prevId={navBounds.prevId}
-							nextId={navBounds.nextId}
+							prevId={stageNavBounds.prevId}
+							nextId={stageNavBounds.nextId}
 							prevPages={prevNeighborPages}
 							nextPages={nextNeighborPages}
-							prevHref={navBounds.prevHref}
-							nextHref={navBounds.nextHref}
+							prevHref={stageNavBounds.prevHref}
+							nextHref={stageNavBounds.nextHref}
 							sheetMode={viewport.useBottomSheet}
 							immersive={viewport.useBottomSheet && viewport.immersiveMode}
 							showNavButtons={!viewport.isTouchDevice}
-							skipInitialScroll={pendingScrollRestore?.imageId === imageId}
-							restoreScrollY={pendingScrollRestore?.imageId === imageId
+							skipInitialScroll={pendingScrollRestore?.imageId === loadedPageId}
+							restoreScrollY={pendingScrollRestore?.imageId === loadedPageId
 								? pendingScrollRestore.scrollY
 								: undefined}
 							onTapStage={viewport.useBottomSheet
@@ -447,12 +487,12 @@
 					{:else}
 						<ArtworkStage
 							page={activePage}
-							prevId={navBounds.prevId}
-							nextId={navBounds.nextId}
+							prevId={stageNavBounds.prevId}
+							nextId={stageNavBounds.nextId}
 							prevPages={prevNeighborPages}
 							nextPages={nextNeighborPages}
-							prevHref={navBounds.prevHref}
-							nextHref={navBounds.nextHref}
+							prevHref={stageNavBounds.prevHref}
+							nextHref={stageNavBounds.nextHref}
 							sheetMode={viewport.useBottomSheet}
 							immersive={viewport.useBottomSheet && viewport.immersiveMode}
 							showNavButtons={!viewport.isTouchDevice}

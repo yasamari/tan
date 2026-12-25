@@ -70,7 +70,7 @@ export function resolveNavBounds(
 	let prevId: string | undefined;
 	for (let i = idx - 1; i >= 0; i -= 1) {
 		const candidate = imageIds[i];
-		if (!sameArtworkIds?.has(candidate)) {
+		if (candidate !== currentId && !sameArtworkIds?.has(candidate)) {
 			prevId = candidate;
 			break;
 		}
@@ -79,7 +79,7 @@ export function resolveNavBounds(
 	let nextId: string | undefined;
 	for (let i = idx + 1; i < imageIds.length; i += 1) {
 		const candidate = imageIds[i];
-		if (!sameArtworkIds?.has(candidate)) {
+		if (candidate !== currentId && !sameArtworkIds?.has(candidate)) {
 			nextId = candidate;
 			break;
 		}

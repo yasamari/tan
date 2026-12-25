@@ -109,7 +109,7 @@
 		onImageLoad?.(url);
 	}
 
-	$effect(() => {
+	$effect.pre(() => {
 		const currentId = imageId;
 		untrack(() => {
 			swipe.notifyCurrentIdChanged(currentId);
@@ -233,9 +233,7 @@
 				'swipe-track',
 				swipe.transitioning && 'swipe-track-transitioning',
 			]}
-			style:transform={swipe.offset !== 0
-				? `translate3d(${swipe.offset}px, 0, 0)`
-				: undefined}
+			style:transform={`translate3d(${swipe.offset}px, 0, 0)`}
 			ontransitionend={(event) => swipe.onTransitionEnd(event)}
 		>
 			{#if prevSrc}
@@ -258,12 +256,15 @@
 				class="swipe-slide swipe-slide-current lightbox-slide"
 			>
 				<div
-					class="stage-media-frame"
+					class={[
+						'stage-media-frame',
+						!activeDims && 'stage-media-frame-unframed',
+					]}
 					style:width={activeDims
-						? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}))`
+						? `min(100%, calc(var(--stage-h) * ${activeDims.width} / ${activeDims.height}))`
 						: undefined}
-					style:height={activeDims
-						? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
+					style:aspect-ratio={activeDims
+						? `${activeDims.width} / ${activeDims.height}`
 						: undefined}
 				>
 					{#if hiddenBySafeMode}
@@ -395,6 +396,7 @@
 
 	.lightbox-body {
 		--_swipe-gap: 1rem;
+		--stage-h: 100dvh;
 		position: relative;
 		width: 100%;
 		height: 100%;
@@ -432,7 +434,6 @@
 		position: relative;
 		width: 100%;
 		height: 100%;
-		container-type: size;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -459,12 +460,15 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 100%;
-		height: 100%;
 		max-width: 100%;
 		max-height: 100%;
 		overflow: hidden;
 		pointer-events: none;
+	}
+
+	.stage-media-frame-unframed {
+		width: 100%;
+		height: 100%;
 	}
 
 	.stage-placeholder {
@@ -515,6 +519,8 @@
 	}
 
 	.lightbox-image-framed {
+		position: absolute;
+		inset: 0;
 		width: 100%;
 		height: 100%;
 	}

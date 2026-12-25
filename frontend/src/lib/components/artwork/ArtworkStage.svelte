@@ -187,7 +187,7 @@
 		});
 	});
 
-	$effect(() => {
+	$effect.pre(() => {
 		const currentId = page.id;
 		untrack(() => {
 			swipe.notifyCurrentIdChanged(currentId);
@@ -280,9 +280,7 @@
 					'swipe-track',
 					swipe.transitioning && 'swipe-track-transitioning',
 				]}
-				style:transform={swipe.offset !== 0
-					? `translate3d(${swipe.offset}px, 0, 0)`
-					: undefined}
+				style:transform={`translate3d(${swipe.offset}px, 0, 0)`}
 				ontransitionend={(event) => swipe.onTransitionEnd(event)}
 			>
 				{#if prevSrc}
@@ -298,12 +296,15 @@
 
 				<div class="swipe-slide swipe-slide-current">
 					<div
-						class="stage-media-frame"
+						class={[
+							'stage-media-frame',
+							!activeDims && 'stage-media-frame-unframed',
+						]}
 						style:width={activeDims
-							? `min(100cqw, calc(100cqh * ${activeDims.width} / ${activeDims.height}))`
+							? `min(100%, calc(var(--stage-h) * ${activeDims.width} / ${activeDims.height}))`
 							: undefined}
-						style:height={activeDims
-							? `min(100cqh, calc(100cqw * ${activeDims.height} / ${activeDims.width}))`
+						style:aspect-ratio={activeDims
+							? `${activeDims.width} / ${activeDims.height}`
 							: undefined}
 					>
 						{#if hiddenBySafeMode}
@@ -333,19 +334,21 @@
 									]}
 								>
 							{/if}
-							<img
-								bind:this={stageImgElement}
-								src={imageSrc}
-								alt={page.original_filename}
-								draggable="false"
-								class={[
-									'stage-image',
-									activeDims ? 'stage-image-framed' : 'stage-image-fit',
-									currentImgPreloaded && 'stage-image-instant',
-									currentImgLoaded && 'stage-image-loaded',
-								]}
-								onload={() => markImageLoaded(imageSrc)}
-							>
+							{#key displayCurrentId}
+								<img
+									bind:this={stageImgElement}
+									src={imageSrc}
+									alt={page.original_filename}
+									draggable="false"
+									class={[
+										'stage-image',
+										activeDims ? 'stage-image-framed' : 'stage-image-fit',
+										currentImgPreloaded && 'stage-image-instant',
+										currentImgLoaded && 'stage-image-loaded',
+									]}
+									onload={() => markImageLoaded(imageSrc)}
+								>
+							{/key}
 						{/if}
 					</div>
 				</div>
@@ -407,12 +410,13 @@
 
 	.stage-viewport {
 		--_swipe-gap: 1rem;
+		--stage-h: calc(100dvh - 4rem);
 		position: relative;
 		display: flex;
 		align-items: center;
 		justify-content: center;
 		width: 100%;
-		height: calc(100dvh - 4rem);
+		height: var(--stage-h);
 		min-height: 0;
 		max-height: none;
 		padding: 0;
@@ -424,7 +428,9 @@
 	}
 
 	.stage-viewport-sheet-mode {
-		height: 100dvh;
+		--stage-h: 100dvh;
+		height: var(--stage-h);
+		touch-action: pinch-zoom;
 	}
 
 	.stage-viewport-zoom {
@@ -459,7 +465,6 @@
 		position: relative;
 		width: 100%;
 		height: 100%;
-		container-type: size;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -470,12 +475,15 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		width: 100%;
-		height: 100%;
 		max-width: 100%;
 		max-height: 100%;
 		overflow: hidden;
 		pointer-events: none;
+	}
+
+	.stage-media-frame-unframed {
+		width: 100%;
+		height: 100%;
 	}
 
 	.stage-placeholder {
@@ -533,6 +541,8 @@
 	}
 
 	.stage-image-framed {
+		position: absolute;
+		inset: 0;
 		width: 100%;
 		height: 100%;
 		object-fit: contain;

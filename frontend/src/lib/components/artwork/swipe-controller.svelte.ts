@@ -26,7 +26,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 	offset = $state(0);
 	dragging = $state(false);
 	transitioning = $state(false);
-	frozen = $state<TSnapshot | null>(null);
+	frozen = $state.raw<TSnapshot | null>(null);
 
 	private activePointerId: number | null = null;
 	private activeTouchPointers = new Set<number>();
@@ -47,6 +47,8 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 	private tapStartX = 0;
 	private tapStartY = 0;
 	private suppressClickUntil = 0;
+	private dragPrev: { id?: string; href?: string } = {};
+	private dragNext: { id?: string; href?: string } = {};
 
 	constructor(private readonly cb: HorizontalSwipeCallbacks<TSnapshot>) {}
 
@@ -79,6 +81,8 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 		this.axis = 'pending';
 		this.tapCandidate = false;
 		this.tapPointerId = null;
+		this.dragPrev = {};
+		this.dragNext = {};
 	}
 
 	notifyCurrentIdChanged(currentId: string) {
@@ -203,10 +207,29 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 		if (target?.closest(ignore)) return;
 
 		if (this.frozen !== null) {
-			const href = this.pendingHref;
-			this.reset();
-			if (href) {
+			if (this.pendingHref) {
+				const href = this.pendingHref;
+				this.pendingHref = undefined;
+				this.clearTimers();
+				this.slideDone = true;
+				this.transitioning = false;
 				this.cb.onNavigate(href);
+				if (
+					this.frozen &&
+					this.cb.createSnapshot().currentId !== this.frozen.currentId
+				) {
+					this.finishCommittedSwipe();
+				} else if (this.frozen !== null) {
+					this.stallTimer = window.setTimeout(() => this.reset(), 2000);
+					return;
+				}
+			} else if (
+				this.slideDone &&
+				this.cb.createSnapshot().currentId !== this.frozen.currentId
+			) {
+				this.finishCommittedSwipe();
+			} else {
+				return;
 			}
 		} else if (this.transitioning) {
 			this.clearTimers();
@@ -230,6 +253,8 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 			event.preventDefault();
 		}
 
+		this.dragPrev = prev;
+		this.dragNext = next;
 		this.startX = event.clientX;
 		this.startY = event.clientY;
 		this.lastX = event.clientX;
@@ -299,8 +324,8 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 			this.lastX = event.clientX;
 			this.lastTime = event.timeStamp;
 
-			const atStartEdge = dx > 0 && !this.cb.getPrev().href;
-			const atEndEdge = dx < 0 && !this.cb.getNext().href;
+			const atStartEdge = dx > 0 && !this.dragPrev.href;
+			const atEndEdge = dx < 0 && !this.dragNext.href;
 			const damping = this.cb.edgeResistance ?? 0.28;
 			this.offset = atStartEdge || atEndEdge ? dx * damping : dx;
 		}
@@ -358,8 +383,8 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 
 		const viewportWidth = Math.max(1, this.stride - SWIPE_GAP);
 		const distanceThreshold = Math.min(96, viewportWidth * 0.18);
-		const prev = this.cb.getPrev();
-		const next = this.cb.getNext();
+		const prev = this.dragPrev;
+		const next = this.dragNext;
 
 		const goPrev =
 			Boolean(prev.href && prev.id) &&

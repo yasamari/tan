@@ -55,9 +55,7 @@
 				<div
 					class="neighbor-multipage-page"
 					style:width={hasDims
-						? mode === 'stage'
-							? `min(100cqw, calc(100cqh * ${p.width} / ${p.height}))`
-							: `min(100%, calc(var(--page-max-h) * ${p.width} / ${p.height}))`
+						? `min(100%, calc(var(--stage-h, var(--page-max-h, 100dvh)) * ${p.width} / ${p.height}))`
 						: undefined}
 					style:aspect-ratio={hasDims ? `${p.width} / ${p.height}` : undefined}
 				>
@@ -101,13 +99,15 @@
 			{/each}
 		</div>
 	{:else}
-		<img
-			src={imageSrc}
-			alt=""
-			draggable="false"
-			class="neighbor-single-img"
-			onload={() => handleLoad(imageSrc)}
-		>
+		{#key imageSrc}
+			<img
+				src={imageSrc}
+				alt=""
+				draggable="false"
+				class="neighbor-single-img"
+				onload={() => handleLoad(imageSrc)}
+			>
+		{/key}
 	{/if}
 </div>
 
@@ -123,7 +123,6 @@
 	.neighbor-slide-stage {
 		width: 100%;
 		height: 100%;
-		container-type: size;
 	}
 
 	.neighbor-slide-post {
@@ -180,7 +179,7 @@
 	}
 
 	.neighbor-multipage-img-stage {
-		max-height: 100cqh;
+		max-height: var(--stage-h, 100dvh);
 	}
 
 	.neighbor-multipage-img-post {
@@ -188,6 +187,9 @@
 	}
 
 	.neighbor-multipage-img-framed {
+		position: absolute;
+		inset: 0;
+		width: 100%;
 		height: 100%;
 	}
 

@@ -254,7 +254,7 @@
 		};
 	}
 
-	$effect(() => {
+	$effect.pre(() => {
 		const currentId = initialPageId;
 		untrack(() => {
 			swipe.notifyCurrentIdChanged(currentId);
@@ -435,9 +435,7 @@
 					'post-swipe-neighbors-track',
 					swipe.transitioning && 'post-stage-track-transitioning',
 				]}
-				style:transform={swipe.offset !== 0
-					? `translate3d(${swipe.offset}px, 0, 0)`
-					: undefined}
+				style:transform={`translate3d(${swipe.offset}px, 0, 0)`}
 			>
 				{#if prevSrc}
 					<SwipeNeighborSlide
@@ -467,9 +465,7 @@
 			'post-stage-track',
 			swipe.transitioning && 'post-stage-track-transitioning',
 		]}
-		style:transform={swipe.offset !== 0
-			? `translate3d(${swipe.offset}px, 0, 0)`
-			: undefined}
+		style:transform={`translate3d(${swipe.offset}px, 0, 0)`}
 		ontransitionend={(event) => swipe.onTransitionEnd(event)}
 	>
 		{#each displayPages as page, idx (page.id)}
