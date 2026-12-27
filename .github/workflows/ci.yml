@@ -25,15 +25,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: cachix/install-nix-action@v32
 
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
-          restore-prefixes-first-match: nix-dev-${{ runner.os }}-
+          primary-key: nix-v2-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-v2-dev-${{ runner.os }}-
           gc-max-store-size-linux: 4G
           purge: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          purge-prefixes: nix-dev-${{ runner.os }}-
+          purge-prefixes: nix-v2-dev-${{ runner.os }}-
           purge-primary-key: never
 
       - uses: actions/cache@v4
@@ -63,12 +63,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: cachix/install-nix-action@v32
 
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
-          restore-prefixes-first-match: nix-dev-${{ runner.os }}-
+          primary-key: nix-v2-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-v2-dev-${{ runner.os }}-
           gc-max-store-size-linux: 4G
           purge: false
 
@@ -115,12 +115,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: cachix/install-nix-action@v32
 
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
-          restore-prefixes-first-match: nix-dev-${{ runner.os }}-
+          primary-key: nix-v2-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-v2-dev-${{ runner.os }}-
           gc-max-store-size-linux: 4G
           purge: false
 
@@ -164,12 +164,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: cachix/install-nix-action@v32
 
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
-          restore-prefixes-first-match: nix-dev-${{ runner.os }}-
+          primary-key: nix-v2-dev-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix') }}
+          restore-prefixes-first-match: nix-v2-dev-${{ runner.os }}-
           gc-max-store-size-linux: 4G
           purge: false
 
@@ -212,15 +212,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: cachix/install-nix-action@v32
 
       - uses: nix-community/cache-nix-action@v7
         with:
-          primary-key: nix-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix', 'backend/go.sum', 'frontend/pnpm-lock.yaml') }}
-          restore-prefixes-first-match: nix-build-${{ runner.os }}-
+          primary-key: nix-v2-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock', 'nix/**/*.nix', 'backend/go.sum', 'frontend/pnpm-lock.yaml') }}
+          restore-prefixes-first-match: nix-v2-build-${{ runner.os }}-
           gc-max-store-size-linux: 6G
           purge: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          purge-prefixes: nix-build-${{ runner.os }}-
+          purge-prefixes: nix-v2-build-${{ runner.os }}-
           purge-primary-key: never
 
       - name: Build tan package and vchord extension test
