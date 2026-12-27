@@ -150,6 +150,7 @@
           self'.packages.tan-gallery-dl
           (postgresql.withPackages (ps: [
             ps.pgvector
+            ps.pgroonga
             self'.packages.vchord
           ]))
         ];
