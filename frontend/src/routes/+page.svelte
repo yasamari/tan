@@ -547,12 +547,6 @@
 		void loadInitial(false);
 	}
 
-	function handleTaggedChange(next: ListImagesTagged) {
-		if (tagged === next) return;
-		tagged = next;
-		syncUrlAndReload(true);
-	}
-
 	function toggleGroupByPost() {
 		groupBy = groupBy === 'post' ? 'none' : 'post';
 		syncUrlAndReload(true);
@@ -631,37 +625,6 @@
 			</div>
 
 			<div class="toolbar-controls">
-				<ButtonGroup
-					variant="connected"
-					selection="single"
-					required
-					size="xs"
-					value={tagged}
-					aria-label="タグ状態フィルター"
-				>
-					<Button
-						variant="tonal"
-						value="all"
-						onclick={() => handleTaggedChange('all')}
-					>
-						すべて
-					</Button>
-					<Button
-						variant="tonal"
-						value="tagged"
-						onclick={() => handleTaggedChange('tagged')}
-					>
-						タグ済み
-					</Button>
-					<Button
-						variant="tonal"
-						value="untagged"
-						onclick={() => handleTaggedChange('untagged')}
-					>
-						未タグ
-					</Button>
-				</ButtonGroup>
-
 				{#if hasPendingUpdates}
 					<Button
 						variant="tonal"
