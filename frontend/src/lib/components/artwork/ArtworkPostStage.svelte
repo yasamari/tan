@@ -246,16 +246,10 @@
 	let activePagePlaceholderUrl = $derived(
 		thumbHashToDataUrl(activePage?.thumbhash),
 	);
-	function resolvePageDims(
+	function resolveOriginalDims(
 		target: ArtworkPageDetailResponse | undefined,
 	): { width: number; height: number } | undefined {
 		if (!target) return undefined;
-		if (!showOriginal) {
-			const preview = target.variants.find((v) => v.kind === 'preview');
-			if (preview && preview.width > 0 && preview.height > 0) {
-				return { width: preview.width, height: preview.height };
-			}
-		}
 		if (
 			target.width &&
 			target.height &&
@@ -264,28 +258,22 @@
 		) {
 			return { width: target.width, height: target.height };
 		}
+		const preview = target.variants.find((v) => v.kind === 'preview');
+		if (preview && preview.width > 0 && preview.height > 0) {
+			return { width: preview.width, height: preview.height };
+		}
 		return undefined;
 	}
 
-	let activePageDims = $derived(resolvePageDims(activePage));
+	let activePageDims = $derived(resolveOriginalDims(activePage));
 	let lightboxPrevPlaceholderUrl = $derived(
 		thumbHashToDataUrl(lightboxPrevPage?.thumbhash),
 	);
 	let lightboxNextPlaceholderUrl = $derived(
 		thumbHashToDataUrl(lightboxNextPage?.thumbhash),
 	);
-	let lightboxPrevDims = $derived(resolvePageDims(lightboxPrevPage));
-	let lightboxNextDims = $derived(resolvePageDims(lightboxNextPage));
-	let activePageSrc = $derived(
-		activePage ? imageFileUrl(activePage.id, variant) : '',
-	);
-	let activePageImgLoaded = $derived(
-		Boolean(
-			activePageSrc &&
-				(libraryEvents.hasLoadedUrl(activePageSrc) ||
-					loadedUrls.has(activePageSrc)),
-		),
-	);
+	let lightboxPrevDims = $derived(resolveOriginalDims(lightboxPrevPage));
+	let lightboxNextDims = $derived(resolveOriginalDims(lightboxNextPage));
 
 	function markImageLoaded(url: string) {
 		loadedUrls.add(url);
@@ -744,14 +732,12 @@
 {#if activePage}
 	<ArtworkLightbox
 		bind:open={lightboxOpen}
-		bind:showOriginal
 		imageId={activePage.id}
 		title={activeTitle}
 		pageCounter={lightboxPageCounter}
 		placeholderUrl={activePagePlaceholderUrl}
 		activeDims={activePageDims}
 		hiddenBySafeMode={activePageHiddenBySafeMode}
-		currentImgLoaded={activePageImgLoaded}
 		isFavorite={activePage.is_favorite}
 		favoriteBusy={favoriteBusyIds?.has(activePage.id) ?? false}
 		prevId={lightboxPrevPage?.id}

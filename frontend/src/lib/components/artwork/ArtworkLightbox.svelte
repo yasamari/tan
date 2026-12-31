@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { IconButton } from 'noph-ui';
+	import { AppBar, Fab, IconButton } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
@@ -28,14 +28,12 @@
 
 	let {
 		open = $bindable(false),
-		showOriginal = $bindable(false),
 		imageId,
 		title,
 		pageCounter,
 		placeholderUrl,
 		activeDims,
 		hiddenBySafeMode = false,
-		currentImgLoaded = false,
 		isFavorite = false,
 		favoriteBusy = false,
 		prevId,
@@ -55,14 +53,12 @@
 		onToggleFavorite,
 	}: {
 		open?: boolean;
-		showOriginal?: boolean;
 		imageId: string;
 		title: string;
 		pageCounter?: string;
 		placeholderUrl?: string | null;
 		activeDims?: LightboxSlideDims;
 		hiddenBySafeMode?: boolean;
-		currentImgLoaded?: boolean;
 		isFavorite?: boolean;
 		favoriteBusy?: boolean;
 		prevId?: string;
@@ -129,12 +125,11 @@
 				chromeHidden = !chromeHidden;
 			}
 		},
-		ignoreSelector: 'button, a, .lightbox-header, .lightbox-nav-slot',
+		ignoreSelector:
+			'button, a, .lightbox-app-bar, .lightbox-fab-wrap, .lightbox-nav-slot',
 	});
 
-	let activeVariant = $derived<'preview' | 'original'>(
-		showOriginal ? 'original' : 'preview',
-	);
+	const activeVariant = 'original' as const;
 	let displayPrevId = $derived(swipe.frozen ? swipe.frozen.prevId : prevId);
 	let displayCurrentId = $derived(
 		swipe.frozen ? swipe.frozen.currentId : imageId,
@@ -165,11 +160,9 @@
 
 	function resolveCachedFallback(id: string | undefined): string | undefined {
 		if (!id) return undefined;
-		if (showOriginal) {
-			const previewSrc = imageFileUrl(id, 'preview');
-			if (libraryEvents.hasLoadedUrl(previewSrc)) {
-				return previewSrc;
-			}
+		const previewSrc = imageFileUrl(id, 'preview');
+		if (libraryEvents.hasLoadedUrl(previewSrc)) {
+			return previewSrc;
 		}
 		const thumbSrc = imageFileUrl(id, 'thumbnail');
 		if (libraryEvents.hasLoadedUrl(thumbSrc)) {
@@ -193,9 +186,10 @@
 	);
 	let currentImgPreloaded = $derived(libraryEvents.hasLoadedUrl(imageSrc));
 	let lightboxImgLoaded = $derived(
-		currentImgPreloaded ||
-			(displayCurrentId === imageId && currentImgLoaded) ||
-			loadedUrls.has(imageSrc),
+		currentImgPreloaded || loadedUrls.has(imageSrc),
+	);
+	let favoriteLabel = $derived(
+		isFavorite ? 'お気に入りを解除' : 'お気に入りに追加',
 	);
 	let cachedFallbackSrc = $derived(resolveCachedFallback(displayCurrentId));
 	let nextSrc = $derived(
@@ -318,12 +312,13 @@
 		}
 	}}
 >
-	<div
-		class={['lightbox-header', chromeHidden && 'lightbox-chrome-hidden']}
+	<AppBar
+		variant="small"
+		class={['lightbox-app-bar', chromeHidden && 'lightbox-chrome-hidden']}
 		inert={chromeHidden}
 		aria-hidden={chromeHidden ? 'true' : undefined}
 	>
-		<div class="lightbox-leading">
+		{#snippet leading()}
 			<IconButton
 				type="button"
 				aria-label="プレビューに戻る"
@@ -334,48 +329,8 @@
 			>
 				<Icon>arrow_back</Icon>
 			</IconButton>
-			<div class="lightbox-heading">
-				{#if pageCounter}
-					<span class="lightbox-counter">{pageCounter}</span>
-				{/if}
-				<span class="lightbox-title">{title}</span>
-			</div>
-		</div>
-		<div class="lightbox-actions">
-			{#if onToggleFavorite}
-				<IconButton
-					type="button"
-					class={isFavorite ? 'lightbox-fav-active' : undefined}
-					disabled={favoriteBusy}
-					aria-pressed={isFavorite}
-					aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
-					title={isFavorite ? 'お気に入りを解除 (L)' : 'お気に入りに追加 (L)'}
-					onclick={() => onToggleFavorite?.()}
-				>
-					<Icon>favorite</Icon>
-				</IconButton>
-			{/if}
-			<IconButton
-				type="button"
-				toggle
-				bind:selected={showOriginal}
-				aria-label="オリジナル画像表示"
-				title={showOriginal ? 'プレビュー表示へ' : 'オリジナル表示へ'}
-			>
-				<Icon>high_quality</Icon>
-			</IconButton>
-			<IconButton
-				type="button"
-				aria-label="全画面表示を閉じる"
-				title="閉じる (Esc)"
-				onclick={() => {
-					open = false;
-				}}
-			>
-				<Icon>close</Icon>
-			</IconButton>
-		</div>
-	</div>
+		{/snippet}
+	</AppBar>
 
 	{#if showNavButtons && !chromeHidden}
 		<StageNavButtons {prevHref} {nextHref} variant="lightbox" {onNavigate} />
@@ -640,6 +595,44 @@
 			{/if}
 		</div>
 	</div>
+
+	{#if pageCounter}
+		<span
+			class={['lightbox-counter', chromeHidden && 'lightbox-bottom-hidden']}
+			aria-hidden={chromeHidden ? 'true' : undefined}
+		>
+			{pageCounter}
+		</span>
+	{/if}
+
+	{#if onToggleFavorite}
+		<div
+			class={['lightbox-fab-wrap', chromeHidden && 'lightbox-bottom-hidden']}
+			inert={chromeHidden}
+			aria-hidden={chromeHidden ? 'true' : undefined}
+		>
+			<Fab
+				type="button"
+				size="s"
+				variant={isFavorite ? 'primary' : 'secondary-container'}
+				class={[
+					'lightbox-fav-fab',
+					isFavorite && 'lightbox-fav-fab-active',
+					favoriteBusy && 'lightbox-fav-fab-busy',
+				]}
+				label={favoriteLabel}
+				aria-pressed={isFavorite}
+				aria-disabled={favoriteBusy ? 'true' : undefined}
+				onclick={() => {
+					if (!favoriteBusy) onToggleFavorite?.();
+				}}
+			>
+				{#snippet icon()}
+					<Icon>favorite</Icon>
+				{/snippet}
+			</Fab>
+		</div>
+	{/if}
 </dialog>
 
 <style>
@@ -654,8 +647,8 @@
 		padding: 0;
 		border: none;
 		overflow: hidden;
-		background-color: rgba(11, 15, 18, 0.96);
-		color: #f7fafe;
+		background-color: var(--np-color-surface-container-lowest);
+		color: var(--np-color-on-surface);
 		display: none;
 	}
 
@@ -663,112 +656,94 @@
 		display: block;
 	}
 
-	@media (prefers-reduced-motion: no-preference) {
-		.artwork-lightbox[open] {
-			animation: lightbox-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
-		}
-	}
-
-	@keyframes lightbox-enter {
-		from {
-			opacity: 0;
-		}
-		to {
-			opacity: 1;
-		}
-	}
-
 	.artwork-lightbox::backdrop {
-		background-color: rgba(0, 0, 0, 0.9);
+		background-color: var(--np-color-surface-container-lowest);
 	}
 
-	.lightbox-header {
+	.artwork-lightbox :global(.lightbox-app-bar) {
 		position: absolute;
 		inset-block-start: 0;
 		inset-inline: 0;
-		z-index: 2;
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 0.75rem;
-		padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
-		background: linear-gradient(
-			to bottom,
-			rgba(0, 0, 0, 0.58) 0%,
-			rgba(0, 0, 0, 0) 100%
-		);
+		z-index: 4;
+		background-color: transparent;
+		--np-app-bar-container-color: transparent;
+		--np-app-bar-scrolled-container-color: transparent;
+		--np-icon-button-icon-color: var(--np-color-on-surface);
+		animation: none;
 		pointer-events: none;
 		transform: translateY(0);
 		opacity: 1;
-		--np-icon-button-icon-color: #f7fafe;
 	}
 
-	.lightbox-chrome-hidden {
+	.artwork-lightbox :global(.lightbox-app-bar button) {
+		pointer-events: auto;
+		filter: drop-shadow(
+			0 1px 2px light-dark(rgba(255, 255, 255, 0.85), rgba(0, 0, 0, 0.85))
+		);
+	}
+
+	.artwork-lightbox :global(.lightbox-chrome-hidden) {
 		transform: translateY(-100%);
 		opacity: 0;
 		pointer-events: none;
 	}
 
+	.lightbox-counter {
+		position: absolute;
+		inset-block-end: calc(1.75rem + env(safe-area-inset-bottom));
+		inset-inline-start: 1rem;
+		z-index: 4;
+		padding: 0.25rem 0.625rem;
+		border-radius: var(--np-shape-corner-full);
+		background-color: color-mix(
+			in srgb,
+			var(--np-color-surface-container-high) 84%,
+			transparent
+		);
+		color: var(--np-color-on-surface);
+		font-size: 0.75rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		backdrop-filter: blur(10px);
+		box-shadow: var(--np-elevation-1);
+		pointer-events: none;
+		transform: translateY(0);
+		opacity: 1;
+	}
+
+	.lightbox-fab-wrap {
+		position: absolute;
+		inset-block-end: calc(1rem + env(safe-area-inset-bottom));
+		inset-inline-end: 1rem;
+		z-index: 4;
+		display: flex;
+		transform: translateY(0);
+		opacity: 1;
+	}
+
+	.lightbox-fab-wrap :global(.lightbox-fav-fab-active .np-icon) {
+		font-variation-settings: "FILL" 1;
+	}
+
+	.lightbox-fab-wrap :global(.lightbox-fav-fab-busy) {
+		opacity: 0.6;
+		pointer-events: none;
+	}
+
+	.lightbox-bottom-hidden {
+		transform: translateY(calc(100% + 2rem));
+		opacity: 0;
+		pointer-events: none;
+	}
+
 	@media (prefers-reduced-motion: no-preference) {
-		.lightbox-header {
+		.artwork-lightbox :global(.lightbox-app-bar),
+		.lightbox-counter,
+		.lightbox-fab-wrap {
 			transition:
 				transform var(--np-motion-expressive-default-effects),
 				opacity var(--np-motion-expressive-default-effects);
 		}
-	}
-
-	.lightbox-leading {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		min-width: 0;
-		pointer-events: auto;
-	}
-
-	.lightbox-heading {
-		display: flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-width: 0;
-	}
-
-	.lightbox-counter {
-		flex: none;
-		padding: 0.125rem 0.5rem;
-		border-radius: var(--np-shape-corner-full);
-		background-color: rgba(255, 255, 255, 0.16);
-		font-size: 0.75rem;
-		font-weight: 600;
-		font-variant-numeric: tabular-nums;
-		color: #f7fafe;
-	}
-
-	.lightbox-title {
-		font-size: 0.9375rem;
-		font-weight: 500;
-		color: #f7fafe;
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		text-shadow: 0 1px 3px rgba(0, 0, 0, 0.75);
-	}
-
-	.lightbox-actions {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
-		flex: none;
-		pointer-events: auto;
-		filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
-	}
-
-	.lightbox-actions :global(.lightbox-fav-active) {
-		--np-icon-button-icon-color: #ff859d;
-		color: #ff859d;
-	}
-
-	.lightbox-actions :global(.lightbox-fav-active .np-icon) {
-		font-variation-settings: "FILL" 1;
 	}
 
 	.lightbox-body {

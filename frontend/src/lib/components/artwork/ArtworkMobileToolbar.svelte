@@ -93,7 +93,7 @@
 		<Fab
 			type="button"
 			size="s"
-			variant="secondary-container"
+			variant={isFavorite ? 'primary' : 'secondary-container'}
 			class={[
 				'artwork-fav-fab',
 				isFavorite && 'artwork-fav-fab-active',
@@ -138,11 +138,6 @@
 	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab) {
 		flex: none;
 		pointer-events: auto;
-	}
-
-	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-active) {
-		--np-fab-container-color: light-dark(#ffd9e2, #6f1d35);
-		--np-fab-icon-color: light-dark(#b31b46, #ffb2c3);
 	}
 
 	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-active .np-icon) {

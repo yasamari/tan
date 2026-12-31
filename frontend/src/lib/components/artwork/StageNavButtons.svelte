@@ -132,14 +132,18 @@
 		}
 
 		.lightbox-nav-slot :global(.lightbox-nav-btn) {
-			--np-tonal-icon-button-container-color: rgba(28, 32, 35, 0.72);
-			--np-tonal-icon-button-icon-color: #f7fafe;
+			--np-tonal-icon-button-container-color: color-mix(
+				in srgb,
+				var(--np-color-surface-container-high) 82%,
+				transparent
+			);
+			--np-tonal-icon-button-icon-color: var(--np-color-on-surface);
 			backdrop-filter: blur(10px);
 			box-shadow: var(--np-elevation-2);
 		}
 
 		.lightbox-nav-slot :global(.lightbox-nav-btn.disabled) {
-			opacity: 0.28;
+			opacity: 0.32;
 			box-shadow: none;
 			backdrop-filter: none;
 		}

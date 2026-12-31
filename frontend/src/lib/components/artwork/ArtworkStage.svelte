@@ -191,52 +191,12 @@
 	let currentImgLoaded = $derived(
 		currentImgPreloaded || loadedUrls.has(imageSrc),
 	);
-	let prevNeighborPage = $derived(
-		prevId
-			? (prevPages?.find((p) => p.id === prevId) ?? prevPages?.[0])
-			: undefined,
-	);
-	let nextNeighborPage = $derived(
-		nextId
-			? (nextPages?.find((p) => p.id === nextId) ?? nextPages?.[0])
-			: undefined,
-	);
-	let prevNeighborPlaceholderUrl = $derived(
-		thumbHashToDataUrl(prevNeighborPage?.thumbhash),
-	);
-	let nextNeighborPlaceholderUrl = $derived(
-		thumbHashToDataUrl(nextNeighborPage?.thumbhash),
-	);
-	let prevNeighborDims = $derived(
-		prevNeighborPage?.width &&
-			prevNeighborPage?.height &&
-			prevNeighborPage.width > 0 &&
-			prevNeighborPage.height > 0
-			? { width: prevNeighborPage.width, height: prevNeighborPage.height }
-			: undefined,
-	);
-	let nextNeighborDims = $derived(
-		nextNeighborPage?.width &&
-			nextNeighborPage?.height &&
-			nextNeighborPage.width > 0 &&
-			nextNeighborPage.height > 0
-			? { width: nextNeighborPage.width, height: nextNeighborPage.height }
-			: undefined,
-	);
-	let prevNeighborHiddenBySafeMode = $derived(
-		Boolean(
-			prevNeighborPage &&
-				safeMode.enabled &&
-				!isSafeRating(prevNeighborPage.rating),
-		),
-	);
-	let nextNeighborHiddenBySafeMode = $derived(
-		Boolean(
-			nextNeighborPage &&
-				safeMode.enabled &&
-				!isSafeRating(nextNeighborPage.rating),
-		),
-	);
+	let lightboxDims = $derived.by(() => {
+		if (page.width && page.height && page.width > 0 && page.height > 0) {
+			return { width: page.width, height: page.height };
+		}
+		return activeDims;
+	});
 
 	let hiddenBySafeMode = $derived(
 		safeMode.enabled && !isSafeRating(page.rating),
@@ -297,6 +257,7 @@
 			lightboxOpen = !lightboxOpen;
 			return;
 		}
+		if (lightboxOpen) return;
 		if (event.key === 'ArrowLeft' && prevHref) {
 			event.preventDefault();
 			navigateNeighbor(prevHref);
@@ -477,28 +438,15 @@
 
 <ArtworkLightbox
 	bind:open={lightboxOpen}
-	bind:showOriginal
 	imageId={page.id}
 	title={page.original_filename}
 	{placeholderUrl}
-	{activeDims}
+	activeDims={lightboxDims}
 	{hiddenBySafeMode}
-	{currentImgLoaded}
 	isFavorite={page.is_favorite}
 	{favoriteBusy}
-	{prevId}
-	{nextId}
-	{prevHref}
-	{nextHref}
-	prevPlaceholderUrl={prevNeighborPlaceholderUrl}
-	nextPlaceholderUrl={nextNeighborPlaceholderUrl}
-	prevDims={prevNeighborDims}
-	nextDims={nextNeighborDims}
-	prevHiddenBySafeMode={prevNeighborHiddenBySafeMode}
-	nextHiddenBySafeMode={nextNeighborHiddenBySafeMode}
-	{showNavButtons}
-	enableSwipe
-	onNavigate={navigateNeighbor}
+	showNavButtons={false}
+	enableSwipe={false}
 	onImageLoad={markImageLoaded}
 	{onToggleFavorite}
 />
