@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { IconButton, Toolbar } from 'noph-ui';
+	import { Fab, IconButton, Toolbar } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { artworkSubPageHref } from '#lib/components/artwork/artwork-detail.ts';
 	import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
@@ -32,6 +32,9 @@
 	let detailsHref = $derived(artworkSubPageHref(currentId, 'details'));
 	let tagsHref = $derived(artworkSubPageHref(currentId, 'tags'));
 	let similarHref = $derived(artworkSubPageHref(currentId, 'similar'));
+	let favoriteLabel = $derived(
+		isFavorite ? 'お気に入りを解除' : 'お気に入りに追加',
+	);
 </script>
 
 <div
@@ -48,17 +51,6 @@
 		class="artwork-mobile-toolbar"
 		aria-label="作品メニュー"
 	>
-		<IconButton
-			type="button"
-			class={isFavorite ? 'favorite-btn-active' : undefined}
-			disabled={favoriteBusy}
-			aria-pressed={isFavorite}
-			aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
-			title={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
-			onclick={() => onToggleFavorite?.()}
-		>
-			<Icon>favorite</Icon>
-		</IconButton>
 		<IconButton
 			href={detailsHref}
 			aria-label="詳細"
@@ -94,6 +86,27 @@
 			<Icon>auto_awesome</Icon>
 		</IconButton>
 	</Toolbar>
+
+	<Fab
+		type="button"
+		size="s"
+		variant="secondary-container"
+		class={[
+			'artwork-fav-fab',
+			isFavorite && 'artwork-fav-fab-active',
+			favoriteBusy && 'artwork-fav-fab-busy',
+		]}
+		label={favoriteLabel}
+		aria-pressed={isFavorite}
+		aria-disabled={favoriteBusy ? 'true' : undefined}
+		onclick={() => {
+			if (!favoriteBusy) onToggleFavorite?.();
+		}}
+	>
+		{#snippet icon()}
+			<Icon>favorite</Icon>
+		{/snippet}
+	</Fab>
 </div>
 
 <style>
@@ -103,7 +116,10 @@
 		inset-inline: 0;
 		z-index: 16;
 		display: flex;
+		align-items: center;
 		justify-content: center;
+		gap: 0.5rem;
+		padding-inline: 1rem;
 		pointer-events: none;
 		transform: translateY(0);
 		opacity: 1;
@@ -111,7 +127,27 @@
 
 	.artwork-mobile-toolbar-wrap :global(.artwork-mobile-toolbar) {
 		position: static;
+		margin-inline: 0;
 		pointer-events: auto;
+	}
+
+	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab) {
+		flex: none;
+		pointer-events: auto;
+	}
+
+	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-active) {
+		--np-fab-container-color: light-dark(#ffd9e2, #6f1d35);
+		--np-fab-icon-color: light-dark(#b31b46, #ffb2c3);
+	}
+
+	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-active .np-icon) {
+		font-variation-settings: "FILL" 1;
+	}
+
+	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-busy) {
+		opacity: 0.6;
+		pointer-events: none;
 	}
 
 	.artwork-mobile-toolbar-hidden {

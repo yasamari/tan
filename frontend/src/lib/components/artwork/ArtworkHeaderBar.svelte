@@ -67,17 +67,19 @@
 	{/snippet}
 	{#snippet trailing()}
 		{#if hasDetail}
-			<IconButton
-				type="button"
-				class={isFavorite ? 'favorite-btn-active' : undefined}
-				disabled={favoriteBusy}
-				aria-pressed={isFavorite}
-				aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
-				title={isFavorite ? 'お気に入りを解除 (L)' : 'お気に入りに追加 (L)'}
-				onclick={() => onToggleFavorite?.()}
-			>
-				<Icon>favorite</Icon>
-			</IconButton>
+			{#if !useBottomSheet}
+				<IconButton
+					type="button"
+					class={isFavorite ? 'favorite-btn-active' : undefined}
+					disabled={favoriteBusy}
+					aria-pressed={isFavorite}
+					aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+					title={isFavorite ? 'お気に入りを解除 (L)' : 'お気に入りに追加 (L)'}
+					onclick={() => onToggleFavorite?.()}
+				>
+					<Icon>favorite</Icon>
+				</IconButton>
+			{/if}
 			<span class="app-bar-wide-actions">
 				<IconButton
 					type="button"
