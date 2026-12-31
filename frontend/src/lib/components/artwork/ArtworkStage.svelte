@@ -142,6 +142,19 @@
 		displayPrevId ? imageFileUrl(displayPrevId, activeVariant) : undefined,
 	);
 	let imageSrc = $derived(imageFileUrl(displayCurrentId, activeVariant));
+	let cachedFallbackSrc = $derived.by(() => {
+		if (showOriginal) {
+			const previewSrc = imageFileUrl(displayCurrentId, 'preview');
+			if (libraryEvents.hasLoadedUrl(previewSrc)) {
+				return previewSrc;
+			}
+		}
+		const thumbSrc = imageFileUrl(displayCurrentId, 'thumbnail');
+		if (libraryEvents.hasLoadedUrl(thumbSrc)) {
+			return thumbSrc;
+		}
+		return undefined;
+	});
 	let placeholderUrl = $derived(
 		thumbHashToDataUrl(
 			displayCurrentId === page.id ? page.thumbhash : undefined,
@@ -322,23 +335,50 @@
 								<span>セーフモードで非表示</span>
 							</div>
 						{:else}
-							{#if placeholderUrl && activeDims && !currentImgPreloaded}
-								<img
-									src={placeholderUrl}
-									alt=""
-									aria-hidden="true"
-									draggable="false"
-									class={[
-										'stage-placeholder',
-										currentImgLoaded && 'stage-placeholder-hidden',
-									]}
-								>
-							{/if}
 							{#key displayCurrentId}
+								{#if activeDims && !currentImgPreloaded}
+									{#if placeholderUrl}
+										<img
+											src={placeholderUrl}
+											alt=""
+											aria-hidden="true"
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												currentImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{:else if !cachedFallbackSrc}
+										<div
+											aria-hidden="true"
+											class={[
+												'stage-placeholder',
+												'stage-placeholder-surface',
+												currentImgLoaded && 'stage-placeholder-hidden',
+											]}
+										></div>
+									{/if}
+									{#if cachedFallbackSrc}
+										<img
+											src={cachedFallbackSrc}
+											alt=""
+											aria-hidden="true"
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												'stage-placeholder-fallback',
+												currentImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{/if}
+								{/if}
 								<img
 									bind:this={stageImgElement}
 									src={imageSrc}
 									alt={page.original_filename}
+									decoding={currentImgPreloaded ? 'sync' : 'async'}
 									draggable="false"
 									class={[
 										'stage-image',
@@ -495,12 +535,20 @@
 		pointer-events: none;
 		user-select: none;
 		opacity: 1;
-		transition: opacity var(--tan-image-reveal-transition);
-		transition-delay: var(--tan-placeholder-fade-delay);
+	}
+
+	.stage-placeholder-fallback {
+		object-fit: contain;
+	}
+
+	.stage-placeholder-surface {
+		background-color: var(--np-color-surface-container-low);
 	}
 
 	.stage-placeholder-hidden {
 		opacity: 0;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.stage-image {

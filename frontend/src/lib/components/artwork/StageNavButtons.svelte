@@ -17,39 +17,7 @@
 </script>
 
 {#if prevHref || nextHref}
-	{#if variant === 'post-stage'}
-		<div class="post-nav-overlay">
-			<div class="post-nav-slot post-nav-prev">
-				<IconButton
-					variant="tonal"
-					size="m"
-					class="stage-nav-btn"
-					href={prevHref}
-					disabled={!prevHref}
-					title="前の作品 (←)"
-					aria-label="前の作品"
-					onclick={(event) => navigateNeighborLink(event, prevHref, onNavigate)}
-				>
-					<Icon>chevron_left</Icon>
-				</IconButton>
-			</div>
-
-			<div class="post-nav-slot post-nav-next">
-				<IconButton
-					variant="tonal"
-					size="m"
-					class="stage-nav-btn"
-					href={nextHref}
-					disabled={!nextHref}
-					title="次の作品 (→)"
-					aria-label="次の作品"
-					onclick={(event) => navigateNeighborLink(event, nextHref, onNavigate)}
-				>
-					<Icon>chevron_right</Icon>
-				</IconButton>
-			</div>
-		</div>
-	{:else}
+	{#snippet navSlots()}
 		<div
 			class={[
 				'nav-slot',
@@ -91,15 +59,35 @@
 				<Icon>chevron_right</Icon>
 			</IconButton>
 		</div>
+	{/snippet}
+
+	{#if variant === 'post-stage'}
+		<div class="post-nav-overlay">
+			{@render navSlots()}
+		</div>
+	{:else}
+		{@render navSlots()}
 	{/if}
 {/if}
 
 <style>
+	.post-nav-overlay,
 	.nav-slot {
 		display: none;
 	}
 
 	@media (width >= 600px) {
+		.post-nav-overlay {
+			position: sticky;
+			inset-block-start: var(--post-nav-top, 4rem);
+			z-index: 5;
+			display: block;
+			width: 100%;
+			height: var(--page-max-h, calc(100dvh - 4rem));
+			margin-bottom: calc(-1 * var(--page-max-h, calc(100dvh - 4rem)));
+			pointer-events: none;
+		}
+
 		.nav-slot {
 			position: absolute;
 			inset-block-start: 50%;
@@ -107,6 +95,7 @@
 			display: flex;
 			align-items: center;
 			justify-content: center;
+			pointer-events: auto;
 		}
 
 		.stage-nav-slot {
@@ -115,7 +104,6 @@
 
 		.lightbox-nav-slot {
 			z-index: 3;
-			pointer-events: auto;
 		}
 
 		.nav-prev {
@@ -155,35 +143,5 @@
 			box-shadow: none;
 			backdrop-filter: none;
 		}
-	}
-
-	.post-nav-overlay {
-		position: sticky;
-		inset-block-end: 50dvh;
-		height: 0;
-		pointer-events: none;
-		z-index: 5;
-	}
-
-	.post-nav-slot {
-		position: absolute;
-		top: 0;
-		transform: translateY(-50%);
-		pointer-events: auto;
-		opacity: 0.75;
-		transition: opacity var(--np-motion-expressive-fast-effects);
-	}
-
-	.post-nav-slot:hover,
-	.post-nav-slot:focus-within {
-		opacity: 1;
-	}
-
-	.post-nav-prev {
-		inset-inline-start: 0.75rem;
-	}
-
-	.post-nav-next {
-		inset-inline-end: 0.75rem;
 	}
 </style>

@@ -408,12 +408,12 @@
 		background-position: center;
 		pointer-events: none;
 		opacity: 1;
-		transition: opacity var(--tan-image-reveal-transition);
-		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.card-placeholder-hidden {
 		opacity: 0;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.card-img {

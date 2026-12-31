@@ -123,7 +123,7 @@
 				});
 			});
 		},
-		ignoreSelector: 'button, a',
+		ignoreSelector: 'button, a, .stage-nav-slot',
 		edgeResistance: 0.25,
 	});
 
@@ -444,6 +444,7 @@
 						imageSrc={prevSrc}
 						preview={prevPreview}
 						{variant}
+						onImageLoad={markImageLoaded}
 					/>
 				{/if}
 				{#if nextSrc}
@@ -453,10 +454,20 @@
 						imageSrc={nextSrc}
 						preview={nextPreview}
 						{variant}
+						onImageLoad={markImageLoaded}
 					/>
 				{/if}
 			</div>
 		</div>
+	{/if}
+
+	{#if showNavButtons && !immersive}
+		<StageNavButtons
+			{prevHref}
+			{nextHref}
+			variant="post-stage"
+			onNavigate={navigateNeighbor}
+		/>
 	{/if}
 
 	<div
@@ -470,6 +481,14 @@
 	>
 		{#each displayPages as page, idx (page.id)}
 			{@const src = imageFileUrl(page.id, variant)}
+			{@const cachedFallbackSrc = (() => {
+				if (showOriginal) {
+					const previewSrc = imageFileUrl(page.id, 'preview');
+					if (libraryEvents.hasLoadedUrl(previewSrc)) return previewSrc;
+				}
+				const thumbSrc = imageFileUrl(page.id, 'thumbnail');
+				return libraryEvents.hasLoadedUrl(thumbSrc) ? thumbSrc : undefined;
+			})()}
 			{@const placeholderUrl = thumbHashToDataUrl(page.thumbhash)}
 			{@const hiddenBySafeMode = safeMode.enabled && !isSafeRating(page.rating)}
 			{@const preloaded = !hiddenBySafeMode && libraryEvents.hasLoadedUrl(src)}
@@ -508,15 +527,31 @@
 							<span>セーフモードで非表示</span>
 						</div>
 					{:else if !isFailed}
-						{#if placeholderUrl && !preloaded}
-							<div
-								class={[
-									'post-stage-placeholder',
-									isLoaded && 'post-stage-placeholder-hidden',
-								]}
-								aria-hidden="true"
-								style:background-image={`url("${placeholderUrl}")`}
-							></div>
+						{#if !preloaded}
+							{#if placeholderUrl}
+								<div
+									class={[
+										'post-stage-placeholder',
+										isLoaded && 'post-stage-placeholder-hidden',
+									]}
+									aria-hidden="true"
+									style:background-image={`url("${placeholderUrl}")`}
+								></div>
+							{/if}
+							{#if cachedFallbackSrc}
+								<img
+									src={cachedFallbackSrc}
+									alt=""
+									aria-hidden="true"
+									decoding="sync"
+									draggable="false"
+									class={[
+										'post-stage-placeholder',
+										'post-stage-placeholder-fallback',
+										isLoaded && 'post-stage-placeholder-hidden',
+									]}
+								>
+							{/if}
 						{/if}
 						<img
 							use:syncCachedImages={src}
@@ -525,7 +560,7 @@
 							loading={idx <= 1 || page.id === initialPageId || preloaded
 								? 'eager'
 								: 'lazy'}
-							decoding="async"
+							decoding={preloaded ? 'sync' : 'async'}
 							draggable="false"
 							class={[
 								'post-stage-img',
@@ -552,15 +587,6 @@
 	{#if showOriginal && !immersive}
 		<span class="variant-pill">オリジナル</span>
 	{/if}
-
-	{#if showNavButtons && !immersive}
-		<StageNavButtons
-			{prevHref}
-			{nextHref}
-			variant="post-stage"
-			onNavigate={navigateNeighbor}
-		/>
-	{/if}
 </section>
 
 {#if activePage}
@@ -582,6 +608,7 @@
 <style>
 	.post-stage {
 		--page-max-h: calc(100dvh - 4rem);
+		--post-nav-top: 4rem;
 		position: relative;
 		width: 100%;
 		min-height: calc(100dvh - 4rem);
@@ -593,6 +620,7 @@
 
 	.post-stage-sheet {
 		--page-max-h: 100dvh;
+		--post-nav-top: 0px;
 		min-height: 100dvh;
 	}
 
@@ -672,12 +700,18 @@
 		background-position: center;
 		pointer-events: none;
 		opacity: 1;
-		transition: opacity var(--tan-image-reveal-transition);
-		transition-delay: var(--tan-placeholder-fade-delay);
+	}
+
+	.post-stage-placeholder-fallback {
+		width: 100%;
+		height: 100%;
+		object-fit: contain;
 	}
 
 	.post-stage-placeholder-hidden {
 		opacity: 0;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.post-stage-img {

@@ -2,6 +2,7 @@
 	import { IconButton } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
 	import { navigateNeighborLink } from '#lib/components/artwork/artwork-detail.ts';
 	import StageNavButtons from '#lib/components/artwork/StageNavButtons.svelte';
@@ -51,10 +52,13 @@
 		onImageLoad?: (url: string) => void;
 	} = $props();
 
+	const loadedUrls = new SvelteSet<string>();
+
 	let dialogElement = $state<HTMLDialogElement | undefined>(undefined);
 	let bodyElement = $state<HTMLDivElement | undefined>(undefined);
 	let trackElement = $state<HTMLDivElement | undefined>(undefined);
 	let currentSlideElement = $state<HTMLDivElement | undefined>(undefined);
+	let lightboxImgElement = $state<HTMLImageElement | undefined>(undefined);
 	let prevOpen = untrack(() => open);
 
 	function navigateTo(href: string) {
@@ -98,6 +102,26 @@
 	let imageSrc = $derived(
 		displayCurrentId ? imageFileUrl(displayCurrentId, activeVariant) : '',
 	);
+	let currentImgPreloaded = $derived(libraryEvents.hasLoadedUrl(imageSrc));
+	let lightboxImgLoaded = $derived(
+		currentImgPreloaded ||
+			(displayCurrentId === imageId && currentImgLoaded) ||
+			loadedUrls.has(imageSrc),
+	);
+	let cachedFallbackSrc = $derived.by(() => {
+		if (!displayCurrentId) return undefined;
+		if (showOriginal) {
+			const previewSrc = imageFileUrl(displayCurrentId, 'preview');
+			if (libraryEvents.hasLoadedUrl(previewSrc)) {
+				return previewSrc;
+			}
+		}
+		const thumbSrc = imageFileUrl(displayCurrentId, 'thumbnail');
+		if (libraryEvents.hasLoadedUrl(thumbSrc)) {
+			return thumbSrc;
+		}
+		return undefined;
+	});
 	let nextSrc = $derived(
 		enableSwipe && displayNextId
 			? imageFileUrl(displayNextId, activeVariant)
@@ -105,9 +129,23 @@
 	);
 
 	function handleImageLoad(url: string) {
+		loadedUrls.add(url);
 		libraryEvents.markUrlLoaded(url);
 		onImageLoad?.(url);
 	}
+
+	$effect(() => {
+		const src = imageSrc;
+		untrack(() => {
+			if (
+				src &&
+				lightboxImgElement?.complete &&
+				lightboxImgElement.naturalWidth > 0
+			) {
+				handleImageLoad(src);
+			}
+		});
+	});
 
 	$effect.pre(() => {
 		const currentId = imageId;
@@ -282,25 +320,51 @@
 							<span>セーフモードで非表示</span>
 						</div>
 					{:else if imageSrc}
-						{#if placeholderUrl && activeDims}
+						{#key displayCurrentId}
+							{#if activeDims && !currentImgPreloaded}
+								{#if placeholderUrl}
+									<img
+										src={placeholderUrl}
+										alt=""
+										aria-hidden="true"
+										decoding="sync"
+										draggable="false"
+										class={[
+											'stage-placeholder',
+											lightboxImgLoaded && 'stage-placeholder-hidden',
+										]}
+									>
+								{/if}
+								{#if cachedFallbackSrc}
+									<img
+										src={cachedFallbackSrc}
+										alt=""
+										aria-hidden="true"
+										decoding="sync"
+										draggable="false"
+										class={[
+											'stage-placeholder',
+											'stage-placeholder-fallback',
+											lightboxImgLoaded && 'stage-placeholder-hidden',
+										]}
+									>
+								{/if}
+							{/if}
 							<img
-								src={placeholderUrl}
-								alt=""
-								aria-hidden="true"
+								bind:this={lightboxImgElement}
+								src={imageSrc}
+								alt={title}
+								decoding={currentImgPreloaded ? 'sync' : 'async'}
 								draggable="false"
 								class={[
-									'stage-placeholder',
-									currentImgLoaded && 'stage-placeholder-hidden',
+									'lightbox-image',
+									activeDims && 'lightbox-image-framed',
+									currentImgPreloaded && 'lightbox-image-instant',
+									lightboxImgLoaded && 'lightbox-image-loaded',
 								]}
+								onload={() => handleImageLoad(imageSrc)}
 							>
-						{/if}
-						<img
-							src={imageSrc}
-							alt={title}
-							draggable="false"
-							class={['lightbox-image', activeDims && 'lightbox-image-framed']}
-							onload={() => handleImageLoad(imageSrc)}
-						>
+						{/key}
 					{/if}
 				</div>
 			</div>
@@ -480,12 +544,16 @@
 		pointer-events: none;
 		user-select: none;
 		opacity: 1;
-		transition: opacity var(--tan-image-reveal-transition);
-		transition-delay: var(--tan-placeholder-fade-delay);
+	}
+
+	.stage-placeholder-fallback {
+		object-fit: contain;
 	}
 
 	.stage-placeholder-hidden {
 		opacity: 0;
+		transition: opacity var(--tan-image-reveal-transition);
+		transition-delay: var(--tan-placeholder-fade-delay);
 	}
 
 	.stage-safe-badge {
@@ -513,8 +581,18 @@
 		max-width: 100%;
 		max-height: 100%;
 		object-fit: contain;
+		opacity: 0;
+		transition: opacity var(--tan-image-reveal-transition);
 		pointer-events: auto;
 		user-select: none;
+	}
+
+	.lightbox-image-instant {
+		transition: none;
+	}
+
+	.lightbox-image-loaded {
+		opacity: 1;
 	}
 
 	.lightbox-image-framed {
