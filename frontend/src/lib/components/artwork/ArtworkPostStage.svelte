@@ -409,9 +409,11 @@
 			const nodes = root.querySelectorAll<HTMLElement>('[data-post-page-id]');
 			if (nodes.length === 0) return;
 
-			const topInset = sheetMode ? 0 : 64;
+			const topInset = 64;
+			const bottomInset = sheetMode ? 88 : 0;
 			const viewportH = window.innerHeight;
-			const viewportMid = topInset + (viewportH - topInset) / 2;
+			const visibleBottom = Math.max(topInset + 1, viewportH - bottomInset);
+			const viewportMid = topInset + (visibleBottom - topInset) / 2;
 			const maxScroll = Math.max(
 				0,
 				document.documentElement.scrollHeight - viewportH,
@@ -447,10 +449,11 @@
 				if (!id) continue;
 				const rect = node.getBoundingClientRect();
 				const visTop = Math.max(rect.top, topInset);
-				const visBottom = Math.min(rect.bottom, viewportH);
+				const visBottom = Math.min(rect.bottom, visibleBottom);
 				const visHeight = Math.max(0, visBottom - visTop);
 				const ratio =
-					visHeight / Math.max(1, Math.min(rect.height, viewportH - topInset));
+					visHeight /
+					Math.max(1, Math.min(rect.height, visibleBottom - topInset));
 				const centerDist = Math.abs((rect.top + rect.bottom) / 2 - viewportMid);
 
 				if (
@@ -797,8 +800,10 @@
 	}
 
 	.post-stage-sheet {
-		--page-max-h: 100dvh;
-		--post-nav-top: 0px;
+		--post-pad-top: 4rem;
+		--post-pad-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+		--page-max-h: calc(100dvh - var(--post-pad-top) - var(--post-pad-bottom));
+		--post-nav-top: var(--post-pad-top);
 		min-height: 100dvh;
 	}
 
@@ -808,17 +813,13 @@
 
 	.post-swipe-neighbors {
 		position: sticky;
-		inset-block-start: 4rem;
+		inset-block-start: var(--post-nav-top, 4rem);
 		z-index: 4;
 		width: 100%;
 		height: var(--page-max-h);
 		margin-bottom: calc(-1 * var(--page-max-h));
 		pointer-events: none;
 		visibility: hidden;
-	}
-
-	.post-stage-sheet .post-swipe-neighbors {
-		inset-block-start: 0;
 	}
 
 	.post-swipe-neighbors-visible {
@@ -842,7 +843,10 @@
 	}
 
 	.post-stage-sheet .post-stage-track {
-		padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+		min-height: 100dvh;
+		justify-content: safe center;
+		padding-top: var(--post-pad-top);
+		padding-bottom: var(--post-pad-bottom);
 	}
 
 	@media (prefers-reduced-motion: no-preference) {
@@ -857,10 +861,6 @@
 		display: flex;
 		justify-content: center;
 		scroll-margin-top: 4rem;
-	}
-
-	.post-stage-sheet .post-stage-figure {
-		scroll-margin-top: 0;
 	}
 
 	.post-stage-media {

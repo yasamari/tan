@@ -121,11 +121,14 @@
 		swipe.frozen ? swipe.frozen.nextPages : nextPages,
 	);
 
+	let previewStageHeight = $derived(
+		sheetMode ? Math.max(0, stageHeight - 152) : stageHeight,
+	);
 	let prevPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayPrevPages,
 			stageWidth,
-			stageHeight,
+			previewStageHeight,
 			sheetMode,
 			sheetMode ? 88 : 0,
 			displayPrevId
@@ -137,7 +140,7 @@
 		computeMultiPageSwipePreview(
 			displayNextPages,
 			stageWidth,
-			stageHeight,
+			previewStageHeight,
 			sheetMode,
 			sheetMode ? 88 : 0,
 			displayNextId
@@ -527,8 +530,12 @@
 	}
 
 	.stage-viewport-sheet-mode {
-		--stage-h: 100dvh;
-		height: var(--stage-h);
+		--stage-pad-top: 4rem;
+		--stage-pad-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+		--stage-h: calc(100dvh - var(--stage-pad-top) - var(--stage-pad-bottom));
+		height: 100dvh;
+		padding-block-start: var(--stage-pad-top);
+		padding-block-end: var(--stage-pad-bottom);
 		touch-action: pinch-zoom;
 	}
 

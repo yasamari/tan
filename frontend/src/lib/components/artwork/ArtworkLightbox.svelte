@@ -663,6 +663,21 @@
 		display: block;
 	}
 
+	@media (prefers-reduced-motion: no-preference) {
+		.artwork-lightbox[open] {
+			animation: lightbox-enter 160ms cubic-bezier(0.22, 1, 0.36, 1);
+		}
+	}
+
+	@keyframes lightbox-enter {
+		from {
+			opacity: 0;
+		}
+		to {
+			opacity: 1;
+		}
+	}
+
 	.artwork-lightbox::backdrop {
 		background-color: rgba(0, 0, 0, 0.9);
 	}
