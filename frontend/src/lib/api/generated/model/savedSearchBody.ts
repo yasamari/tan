@@ -5,7 +5,6 @@
  * Self-hosted anime image library API
  * OpenAPI spec version: 0.1.0
  */
-import type { SavedSearchBodyGroupBy } from './savedSearchBodyGroupBy.ts';
 import type { SavedSearchBodySort } from './savedSearchBodySort.ts';
 import type { SavedSearchBodyTagged } from './savedSearchBodyTagged.ts';
 
@@ -20,8 +19,6 @@ export interface SavedSearchBody {
   exclude_tags?: string[] | null;
   /** Only include favorited artworks */
   favorites_only?: boolean;
-  /** Grouping mode */
-  group_by?: SavedSearchBodyGroupBy;
   /**
      * Display name
      * @minLength 1

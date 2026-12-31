@@ -62,9 +62,6 @@ func provideImageService(i do.Injector) (*ImageService, error) {
 func provideLibraryService(i do.Injector) (*LibraryService, error) {
 	repo := do.MustInvoke[db.ImageRepository](i)
 	svc := NewLibraryService(repo)
-	if postRepo, err := do.Invoke[db.PostRepository](i); err == nil {
-		svc.SetPostRepository(postRepo)
-	}
 	if savedSearchRepo, err := do.Invoke[db.SavedSearchRepository](i); err == nil {
 		svc.SetSavedSearchRepository(savedSearchRepo)
 	}

@@ -25,7 +25,6 @@ type SavedSearchResponse struct {
 	Query         string                           `json:"query" doc:"Free-text search keyword"`
 	Tagged        string                           `json:"tagged" doc:"Tagging status filter (all, tagged, untagged)"`
 	FavoritesOnly bool                             `json:"favorites_only" doc:"Whether restricted to favorited artworks"`
-	GroupBy       string                           `json:"group_by" doc:"Grouping mode (none or post)"`
 	Sort          string                           `json:"sort" doc:"Sort mode"`
 	Position      int                              `json:"position" doc:"0-based user display order"`
 	MatchCount    *int64                           `json:"match_count,omitempty" doc:"Total matching items when include_preview=true"`
@@ -53,7 +52,6 @@ type SavedSearchBody struct {
 	Query         string   `json:"query,omitempty" maxLength:"200" doc:"Free-text keyword query"`
 	Tagged        string   `json:"tagged,omitempty" enum:"all,tagged,untagged" default:"all" doc:"Tagging status filter"`
 	FavoritesOnly bool     `json:"favorites_only,omitempty" default:"false" doc:"Only include favorited artworks"`
-	GroupBy       string   `json:"group_by,omitempty" enum:"none,post" default:"none" doc:"Grouping mode"`
 	Sort          string   `json:"sort,omitempty" enum:"newest,oldest,posted_newest,posted_oldest,favorited_newest,largest,filename,shuffle" default:"newest" doc:"Sort mode"`
 }
 
@@ -114,7 +112,6 @@ func toSavedSearchResponse(item media.SavedSearch) SavedSearchResponse {
 		Query:         item.Query,
 		Tagged:        item.Tagged,
 		FavoritesOnly: item.FavoritesOnly,
-		GroupBy:       item.GroupBy,
 		Sort:          item.Sort,
 		Position:      item.Position,
 		MatchCount:    item.MatchCount,
@@ -132,7 +129,6 @@ func toSavedSearchMediaInput(body SavedSearchBody) media.SavedSearchInput {
 		Query:         body.Query,
 		Tagged:        body.Tagged,
 		FavoritesOnly: body.FavoritesOnly,
-		GroupBy:       body.GroupBy,
 		Sort:          body.Sort,
 	}
 }

@@ -41,6 +41,7 @@
 		sheetMode = false,
 		immersive = false,
 		showNavButtons = true,
+		startAtTop = false,
 		skipInitialScroll = false,
 		restoreScrollY,
 		onTapStage,
@@ -63,6 +64,7 @@
 		sheetMode?: boolean;
 		immersive?: boolean;
 		showNavButtons?: boolean;
+		startAtTop?: boolean;
 		skipInitialScroll?: boolean;
 		restoreScrollY?: number;
 		onTapStage?: () => void;
@@ -110,8 +112,9 @@
 		onNavigate: navigateNeighbor,
 		onTap: () => onTapStage?.(),
 		onCommittedFinished: () => {
-			const targetScrollY = restoreScrollY;
-			if (typeof window === 'undefined' || targetScrollY === undefined) return;
+			if (typeof window === 'undefined') return;
+			const targetScrollY = restoreScrollY ?? (startAtTop ? 0 : undefined);
+			if (targetScrollY === undefined) return;
 			void tick().then(() => {
 				const maxScroll = Math.max(
 					0,
@@ -162,7 +165,6 @@
 	let prevPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayPrevPages,
-			displayPrevId,
 			streamWidth,
 			previewViewportHeight,
 			sheetMode,
@@ -175,7 +177,6 @@
 	let nextPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayNextPages,
-			displayNextId,
 			streamWidth,
 			previewViewportHeight,
 			sheetMode,
@@ -276,10 +277,11 @@
 
 	let lastScrolledKey = '';
 
-	// Synchronously restore saved scroll position (or jump to initial non-first page) before first paint.
+	// Synchronously restore saved scroll position (or jump to top / initial page) before first paint.
 	$effect(() => {
 		const targetId = initialPageId;
-		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}`;
+		const topMode = startAtTop;
+		const postKey = `${pages[0]?.id ?? ''}:${pages.length}:${targetId}:${topMode ? 'top' : 'target'}`;
 		if (swipe.frozen || postKey === lastScrolledKey) return;
 		lastScrolledKey = postKey;
 
@@ -301,7 +303,7 @@
 		if (untrack(() => skipInitialScroll)) {
 			return;
 		}
-		if (!targetId || pages[0]?.id === targetId) {
+		if (topMode || !targetId || pages[0]?.id === targetId) {
 			window.scrollTo({ top: 0, behavior: 'instant' });
 			return;
 		}

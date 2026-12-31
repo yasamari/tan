@@ -9,7 +9,7 @@
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
-		ArtworkPageSummaryResponse,
+		ArtworkPageDetailResponse,
 		ImageTagResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import { formatBytes, formatDimensions } from '#lib/api/media-url.ts';
@@ -64,7 +64,7 @@
 	let isSimilarContext = $derived(Boolean(activeNavContext.fromSimilar));
 
 	let activePageId = $state('');
-	let neighborPagesById = $state<Record<string, ArtworkPageSummaryResponse[]>>(
+	let neighborPagesById = $state<Record<string, ArtworkPageDetailResponse[]>>(
 		{},
 	);
 
@@ -77,6 +77,8 @@
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
 	let keepPreviousForId: string | null = null;
+	let neighborStartTopId = $state<string | null>(null);
+	let appliedStartTopKey = '';
 	let resetScrollOnSingleId = $state<string | null>(null);
 	let pendingScrollRestore = $state<
 		({ imageId: string } & ArtworkScrollSnapshot) | null
@@ -170,6 +172,8 @@
 		navigatingNeighbor = false;
 		if (navigation.type !== 'popstate' && !wasNeighborNav) {
 			pendingScrollRestore = null;
+			neighborStartTopId = null;
+			appliedStartTopKey = '';
 			if (
 				typeof window !== 'undefined' &&
 				detailMatchesCurrent &&
@@ -196,24 +200,27 @@
 		) {
 			pendingScrollRestore = null;
 			if (wasNeighborNav && typeof window !== 'undefined') {
+				neighborStartTopId = imageId;
 				if (detailMatchesCurrent) {
 					resetScrollOnSingleId = null;
-					if (!isMultiPage) {
-						window.scrollTo({ top: 0, behavior: 'instant' });
-					} else if (imageId && pages[0]?.id !== imageId) {
-						document
-							.getElementById(`post-page-${imageId}`)
-							?.scrollIntoView({ behavior: 'instant', block: 'start' });
+					if (isMultiPage && pages[0]) {
+						activePageId = pages[0].id;
 					} else {
 						window.scrollTo({ top: 0, behavior: 'instant' });
 					}
 				} else {
 					resetScrollOnSingleId = imageId;
 				}
+			} else {
+				neighborStartTopId = null;
 			}
 			return;
 		}
+		neighborStartTopId = null;
 		resetScrollOnSingleId = null;
+		if (saved.scrollY <= 0 && detailMatchesCurrent && isMultiPage && pages[0]) {
+			activePageId = pages[0].id;
+		}
 		pendingScrollRestore = { imageId, ...saved };
 		void (async () => {
 			await tick();
@@ -262,6 +269,19 @@
 					viewport.resetImmersive();
 				},
 			});
+		});
+	});
+
+	$effect.pre(() => {
+		const targetId = neighborStartTopId;
+		if (!targetId || targetId !== imageId || !detailMatchesCurrent) return;
+		const firstPageId = pages[0]?.id;
+		if (!isMultiPage || !firstPageId) return;
+		const key = `${targetId}:${firstPageId}`;
+		if (key === appliedStartTopKey) return;
+		appliedStartTopKey = key;
+		untrack(() => {
+			activePageId = firstPageId;
 		});
 	});
 
@@ -352,11 +372,14 @@
 		saveCurrentArtworkScroll();
 		const targetId = extractArtworkIdFromHref(href);
 		keepPreviousForId = targetId ?? null;
+		appliedStartTopKey = '';
 		if (targetId) {
 			const saved = libraryEvents.peekArtworkScroll(targetId);
 			pendingScrollRestore = saved ? { imageId: targetId, ...saved } : null;
+			neighborStartTopId = saved ? null : targetId;
 		} else {
 			pendingScrollRestore = null;
+			neighborStartTopId = null;
 		}
 		navigatingNeighbor = true;
 		void goto(href, {
@@ -552,6 +575,7 @@
 							sheetMode={viewport.useBottomSheet}
 							immersive={viewport.useBottomSheet && viewport.immersiveMode}
 							showNavButtons={!viewport.isTouchDevice}
+							startAtTop={neighborStartTopId === loadedPageId}
 							skipInitialScroll={pendingScrollRestore?.imageId === loadedPageId}
 							restoreScrollY={pendingScrollRestore?.imageId === loadedPageId
 								? pendingScrollRestore.scrollY

@@ -16,8 +16,6 @@ export interface SavedSearchResponse {
   exclude_tags: string[];
   /** Whether restricted to favorited artworks */
   favorites_only: boolean;
-  /** Grouping mode (none or post) */
-  group_by: string;
   /** Saved search ID */
   id: string;
   /** Total matching items when include_preview=true */

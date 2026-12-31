@@ -11,7 +11,7 @@ import {
 } from '#lib/tags/tag-meta.ts';
 
 describe('parseLibraryUrlState & buildLibrarySearchUrl', () => {
-	it('round-trips tags, exclusions, keyword, favorites, grouping, and sort options', () => {
+	it('round-trips tags, exclusions, keyword, favorites, and sort options', () => {
 		const url = buildLibrarySearchUrl({
 			tags: ['Hatsune Miku', '1girl', 'hatsune_miku'],
 			exclude: ['comic'],
@@ -19,7 +19,6 @@ describe('parseLibraryUrlState & buildLibrarySearchUrl', () => {
 			favoritesOnly: true,
 			sort: 'favorited_newest',
 			tagged: 'tagged',
-			groupBy: 'post',
 		});
 
 		const parsed = parseLibraryUrlState(
@@ -34,19 +33,15 @@ describe('parseLibraryUrlState & buildLibrarySearchUrl', () => {
 		expect(parsed.favoritesOnly).toBe(true);
 		expect(parsed.sort).toBe('favorited_newest');
 		expect(parsed.tagged).toBe('tagged');
-		expect(parsed.groupBy).toBe('post');
 	});
 
-	it('falls back safely on invalid sort/group values and drops seed when sort is not shuffle', () => {
+	it('falls back safely on invalid sort values and drops seed when sort is not shuffle', () => {
 		const parsed = parseLibraryUrlState(
-			new URLSearchParams(
-				'sort=invalid_sort&seed=abcd&favorites=false&group_by=unknown',
-			),
+			new URLSearchParams('sort=invalid_sort&seed=abcd&favorites=false'),
 		);
 		expect(parsed.sort).toBe('newest');
 		expect(parsed.seed).toBe('');
 		expect(parsed.favoritesOnly).toBe(false);
-		expect(parsed.groupBy).toBe('none');
 	});
 
 	it('preserves shuffle seed when sort=shuffle', () => {
@@ -80,7 +75,6 @@ describe('saved search URL & summaries', () => {
 			query: 'sky',
 			tagged: 'all',
 			favorites_only: true,
-			group_by: 'post',
 			sort: 'favorited_newest',
 		};
 
@@ -90,7 +84,6 @@ describe('saved search URL & summaries', () => {
 		expect(params.getAll('exclude')).toEqual(['monochrome']);
 		expect(params.get('q')).toBe('sky');
 		expect(params.get('favorites')).toBe('1');
-		expect(params.get('group_by')).toBe('post');
 		expect(params.get('sort')).toBe('favorited_newest');
 
 		const summary = summarizeSavedSearch(preset);
@@ -98,7 +91,6 @@ describe('saved search URL & summaries', () => {
 		expect(summary).toContain('初音ミク');
 		expect(summary).toContain('-monochrome');
 		expect(summary).toContain('キーワード: sky');
-		expect(summary).toContain('投稿まとめ');
 		expect(summary).toContain('お気に入り登録順');
 	});
 
@@ -124,8 +116,7 @@ describe('saved search URL & summaries', () => {
 				tokens: [],
 				query: '',
 				favoritesOnly: false,
-				groupBy: 'post',
 			}),
-		).toBe('投稿まとめ一覧');
+		).toBe('保存した検索');
 	});
 });

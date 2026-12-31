@@ -13,9 +13,7 @@
 	import { untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
-		batchFavoriteImages,
 		favoriteImage,
-		listArtworks,
 		listImages,
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
@@ -25,7 +23,6 @@
 		SavedSearchResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
-	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 	import LibraryBatchToolbar from '#lib/components/batch/LibraryBatchToolbar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
@@ -37,7 +34,6 @@
 	import {
 		generateShuffleSeed,
 		LIBRARY_SORT_LABELS,
-		type LibraryGroupBy,
 		type LibrarySortKey,
 		VALID_LIBRARY_SORTS,
 	} from '#lib/library/search-url.ts';
@@ -60,7 +56,6 @@
 	let activeTab = $state<SavedTab>(
 		parseTab(untrack(() => page.url.searchParams.get('tab'))),
 	);
-	let groupBy = $state<LibraryGroupBy>('none');
 	let sort = $state<LibrarySortKey>('favorited_newest');
 	let seed = $state('');
 	let density = $state<MasonryDensity>('comfortable');
@@ -156,16 +151,7 @@
 		items: ImageSummaryResponse[];
 		nextCursor?: string;
 	}> {
-		const params = buildFavParams(cursor);
-		if (groupBy === 'post') {
-			const res = await listArtworks(params);
-			libraryEvents.rememberArtworkPages(res.items);
-			return {
-				items: res.items.map(artworkSummaryToImageSummary),
-				nextCursor: res.next_cursor,
-			};
-		}
-		const res = await listImages(params);
+		const res = await listImages(buildFavParams(cursor));
 		return {
 			items: res.items,
 			nextCursor: res.next_cursor,
@@ -193,7 +179,6 @@
 			);
 			libraryEvents.setNavPagination(
 				returnUrl,
-				groupBy === 'post' ? 'artworks' : 'images',
 				buildFavParams(),
 				res.nextCursor,
 			);
@@ -232,7 +217,6 @@
 			);
 			libraryEvents.setNavPagination(
 				returnUrl,
-				groupBy === 'post' ? 'artworks' : 'images',
 				buildFavParams(),
 				res.nextCursor,
 			);
@@ -356,12 +340,6 @@
 		void loadFavorites(false);
 	}
 
-	function toggleGroupBy() {
-		groupBy = groupBy === 'post' ? 'none' : 'post';
-		favSelection.clear();
-		void loadFavorites(false);
-	}
-
 	async function handleCardToggleFavorite(item: ImageSummaryResponse) {
 		const nextFav = !item.is_favorite;
 		try {
@@ -382,33 +360,13 @@
 						: entry,
 				);
 			} else {
-				const pages =
-					groupBy === 'post'
-						? libraryEvents.getArtworkPages(item.id)
-						: undefined;
-				const favPageIds =
-					pages && pages.length > 1
-						? pages.filter((p) => p.is_favorite).map((p) => p.id)
-						: [];
-				const targetIds = favPageIds.length > 0 ? favPageIds : [item.id];
-				let removedCount = 1;
-				if (targetIds.length > 1) {
-					const res = await batchFavoriteImages({
-						image_ids: targetIds,
-						favorite: false,
-					});
-					removedCount = res.updated_count;
-				} else {
-					await unfavoriteImage(targetIds[0]);
-				}
-				for (const targetId of targetIds) {
-					libraryEvents.updateImageFavorite(targetId, false);
-				}
+				await unfavoriteImage(item.id);
+				libraryEvents.updateImageFavorite(item.id, false);
 				favItems = favItems.filter((entry) => entry.id !== item.id);
 				favSelection.removeIds([item.id]);
 				savedSearchesStore.favoritesCount = Math.max(
 					0,
-					savedSearchesStore.favoritesCount - removedCount,
+					savedSearchesStore.favoritesCount - 1,
 				);
 				toast.show('お気に入りを解除しました');
 			}
@@ -604,19 +562,6 @@
 							</Button>
 						{/if}
 
-						<Button
-							variant={groupBy === 'post' ? 'filled' : 'tonal'}
-							size="xs"
-							type="button"
-							title="同一投稿の複数画像をまとめて表示"
-							onclick={toggleGroupBy}
-						>
-							{#snippet start()}
-								<Icon>layers</Icon>
-							{/snippet}
-							投稿まとめ
-						</Button>
-
 						<div class="sort-menu-wrap">
 							<Button
 								bind:element={sortMenuAnchor}
@@ -727,7 +672,6 @@
 						loadingMore={favLoadingMore}
 						onLoadMore={() => void loadMoreFavorites()}
 						navContext={libraryEvents.navContext}
-						showStackBadge={groupBy === 'post'}
 						selectable={favSelection.active}
 						selectedSet={favSelection.selectedSet}
 						onToggleSelect={(item, opts) =>
@@ -749,7 +693,6 @@
 <LibraryBatchToolbar
 	selection={favSelection}
 	items={favItems}
-	groupByPost={groupBy === 'post'}
 	onItemsFavorited={(ids, favorite) => {
 		if (!favorite) {
 			const dropSet = new Set(ids);
@@ -760,8 +703,8 @@
 		}
 		void loadSavedSearches();
 	}}
-	onItemsTrashed={(selectedIds, expandedIds) => {
-		const dropSet = new Set([...selectedIds, ...expandedIds]);
+	onItemsTrashed={(trashedIds) => {
+		const dropSet = new Set(trashedIds);
 		favItems = favItems.filter((item) => !dropSet.has(item.id));
 		void loadSavedSearches();
 	}}

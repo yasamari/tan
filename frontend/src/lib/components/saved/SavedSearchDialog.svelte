@@ -15,7 +15,6 @@
 	import { listTags } from '#lib/api/generated/endpoints.ts';
 	import type {
 		SavedSearchBody,
-		SavedSearchBodyGroupBy,
 		SavedSearchBodySort,
 		SavedSearchBodyTagged,
 		SavedSearchResponse,
@@ -23,7 +22,6 @@
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import {
 		LIBRARY_SORT_LABELS,
-		type LibraryGroupBy,
 		type LibrarySortKey,
 		type LibraryTaggedKey,
 		suggestSavedSearchName,
@@ -46,7 +44,6 @@
 		query: string;
 		favoritesOnly: boolean;
 		tagged?: LibraryTaggedKey;
-		groupBy: LibraryGroupBy;
 		sort: LibrarySortKey;
 	}
 
@@ -66,7 +63,6 @@
 	let tokens = $state<SearchTagToken[]>([]);
 	let query = $state('');
 	let favoritesOnly = $state(false);
-	let groupBy = $state<LibraryGroupBy>('none');
 	let tagged = $state<LibraryTaggedKey>('all');
 	let sort = $state<LibrarySortKey>('newest');
 
@@ -116,7 +112,6 @@
 			tokens = hydratedTokens;
 			query = editing.query;
 			favoritesOnly = editing.favorites_only;
-			groupBy = editing.group_by === 'post' ? 'post' : 'none';
 			tagged =
 				editing.tagged === 'tagged' || editing.tagged === 'untagged'
 					? editing.tagged
@@ -131,14 +126,12 @@
 			tokens = initialCriteria.tokens.map((t) => ({ ...t }));
 			query = initialCriteria.query;
 			favoritesOnly = initialCriteria.favoritesOnly;
-			groupBy = initialCriteria.groupBy;
 			tagged = initialCriteria.tagged ?? 'all';
 			sort = initialCriteria.sort;
 			name = suggestSavedSearchName({
 				tokens: initialCriteria.tokens,
 				query: initialCriteria.query,
 				favoritesOnly: initialCriteria.favoritesOnly,
-				groupBy: initialCriteria.groupBy,
 			});
 			return;
 		}
@@ -147,7 +140,6 @@
 		tokens = [];
 		query = '';
 		favoritesOnly = false;
-		groupBy = 'none';
 		tagged = 'all';
 		sort = 'newest';
 	}
@@ -274,7 +266,6 @@
 			query: query.trim() || undefined,
 			tagged: tagged as SavedSearchBodyTagged,
 			favorites_only: favoritesOnly,
-			group_by: groupBy as SavedSearchBodyGroupBy,
 			sort: sort as SavedSearchBodySort,
 		};
 
@@ -422,20 +413,6 @@
 			>
 				{#snippet icon()}
 					<Icon>favorite</Icon>
-				{/snippet}
-			</FilterChip>
-
-			<FilterChip
-				label="投稿まとめ表示"
-				bind:selected={
-					() => groupBy === 'post',
-					(next) => {
-		groupBy = next ? 'post' : 'none';
-	}
-				}
-			>
-				{#snippet icon()}
-					<Icon>layers</Icon>
 				{/snippet}
 			</FilterChip>
 		</div>

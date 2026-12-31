@@ -119,56 +119,10 @@ describe('libraryEvents store & navigation helpers', () => {
 		expect(libraryEvents.getLibraryView('?favorites=1')).toBeNull();
 		expect(libraryEvents.getLibraryView('?sort=favorited_newest')).toBeNull();
 
-		// Multi-page post stays favorited when cover (p0) is unfavorited while sibling page (p1) remains favorited.
-		libraryEvents.rememberArtworkPages([
-			{
-				id: 'p0',
-				pages: [
-					{
-						id: 'p0',
-						page_index: 0,
-						original_filename: 'p0.png',
-						mime_type: 'image/png',
-						size_bytes: 500,
-						has_thumbnail: true,
-						has_preview: true,
-						tag_count: 0,
-						is_favorite: true,
-						favorited_at: '2026-12-29T01:00:00Z',
-						created_at: '2026-12-20T00:00:00Z',
-					},
-					{
-						id: 'p1',
-						page_index: 1,
-						original_filename: 'p1.png',
-						mime_type: 'image/png',
-						size_bytes: 500,
-						has_thumbnail: true,
-						has_preview: true,
-						tag_count: 0,
-						is_favorite: true,
-						favorited_at: '2026-12-29T02:00:00Z',
-						created_at: '2026-12-20T00:00:00Z',
-					},
-				],
-				posts: [],
-			},
-		]);
-		libraryEvents.saveLibraryView({
-			search: '?group_by=post',
-			items: [makeSummary('p0', true)],
-			nextCursor: undefined,
-			density: 'comfortable',
-			scrollY: 0,
-			revision: libraryEvents.revision,
-		});
-		libraryEvents.updateImageFavorite('p0', false);
+		libraryEvents.updateImageFavorite('img-a', false);
 		expect(
-			libraryEvents.getLibraryView('?group_by=post')?.items[0]?.is_favorite,
-		).toBe(true);
-		libraryEvents.updateImageFavorite('p1', false);
-		expect(
-			libraryEvents.getLibraryView('?group_by=post')?.items[0]?.is_favorite,
+			libraryEvents.getLibraryView('')?.items.find((i) => i.id === 'img-a')
+				?.is_favorite,
 		).toBe(false);
 	});
 

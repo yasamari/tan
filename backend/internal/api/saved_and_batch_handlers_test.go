@@ -195,16 +195,14 @@ func TestAPI_FavoritesAndSavedSearchesLifecycle(t *testing.T) {
 
 	// Update ss2 name and criteria.
 	updRec := doJSON(t, h, http.MethodPut, "/api/v1/saved-searches/"+ss2.ID, map[string]any{
-		"name":     "鏡音リン ライブ",
-		"tags":     []string{"kagamine_rin"},
-		"group_by": "post",
-		"sort":     "oldest",
+		"name": "鏡音リン ライブ",
+		"tags": []string{"kagamine_rin"},
+		"sort": "oldest",
 	}, cookie)
 	require.Equal(t, http.StatusOK, updRec.Code, updRec.Body.String())
 	var updatedSS2 api.SavedSearchResponse
 	require.NoError(t, json.Unmarshal(updRec.Body.Bytes(), &updatedSS2))
 	assert.Equal(t, "鏡音リン ライブ", updatedSS2.Name)
-	assert.Equal(t, "post", updatedSS2.GroupBy)
 	assert.Equal(t, "oldest", updatedSS2.Sort)
 
 	// Unfavorite img1 and delete ss1.

@@ -2,18 +2,17 @@ import { describe, expect, it } from 'vitest';
 import type {
 	ArtworkDetailResponse,
 	ArtworkPageDetailResponse,
-	ArtworkSummaryResponse,
 } from '#lib/api/generated/model/index.ts';
 import {
 	artworkHref,
 	artworkSubPageHref,
-	artworkSummaryToImageSummary,
 	extractArtworkIdFromHref,
 	findArtworkPage,
 	resolveNavBounds,
 	updateArtworkPageFavorite,
 	updateArtworkPageTags,
 } from '#lib/components/artwork/artwork-detail.ts';
+import { computeMultiPageSwipePreview } from '#lib/components/artwork/multipage-preview.ts';
 
 function makePageDetail(
 	id: string,
@@ -66,45 +65,7 @@ describe('artwork-detail helpers', () => {
 		});
 	});
 
-	it('propagates favorite status across multi-page artwork summaries and detail updates', () => {
-		const summary: ArtworkSummaryResponse = {
-			id: 'p0',
-			pages: [
-				{
-					id: 'p0',
-					page_index: 0,
-					original_filename: 'p0.png',
-					mime_type: 'image/png',
-					size_bytes: 500,
-					has_thumbnail: true,
-					has_preview: true,
-					tag_count: 1,
-					is_favorite: false,
-					created_at: '2026-12-20T00:00:00Z',
-				},
-				{
-					id: 'p1',
-					page_index: 1,
-					original_filename: 'p1.png',
-					mime_type: 'image/png',
-					size_bytes: 600,
-					has_thumbnail: true,
-					has_preview: true,
-					tag_count: 2,
-					is_favorite: true,
-					favorited_at: '2026-12-25T10:00:00Z',
-					created_at: '2026-12-20T00:00:00Z',
-				},
-			],
-			posts: [],
-		};
-
-		const cardItem = artworkSummaryToImageSummary(summary);
-		expect(cardItem.id).toBe('p0');
-		expect(cardItem.post_image_count).toBe(2);
-		expect(cardItem.is_favorite).toBe(true);
-		expect(cardItem.favorited_at).toBe('2026-12-25T10:00:00Z');
-
+	it('updates favorite status and tags on artwork detail pages', () => {
 		const detail: ArtworkDetailResponse = {
 			id: 'p0',
 			pages: [makePageDetail('p0', 0), makePageDetail('p1', 1)],
@@ -134,5 +95,35 @@ describe('artwork-detail helpers', () => {
 		]);
 		expect(tagUpdated.pages[0].tag_count).toBe(1);
 		expect(tagUpdated.pages[0].rating).toBe('rating:g');
+	});
+
+	it('previews multi-page neighbors from the top page unless a saved scroll offset exists', () => {
+		const pages = [
+			{ id: 'p0', width: 1000, height: 1000 },
+			{ id: 'p1', width: 1000, height: 1000 },
+			{ id: 'p2', width: 1000, height: 1000 },
+		];
+
+		const topPreview = computeMultiPageSwipePreview(
+			pages,
+			800,
+			800,
+			false,
+			0,
+			undefined,
+		);
+		expect(topPreview.pages.map((p) => p.id)).toEqual(['p0']);
+		expect(topPreview.offsetY).toBe(0);
+
+		const restoredPreview = computeMultiPageSwipePreview(
+			pages,
+			800,
+			800,
+			false,
+			0,
+			1608,
+		);
+		expect(restoredPreview.pages.map((p) => p.id)).toEqual(['p2']);
+		expect(restoredPreview.offsetY).toBe(0);
 	});
 });

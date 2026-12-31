@@ -30,9 +30,6 @@ const (
 	LibraryTaggedOnly     = "tagged"
 	LibraryTaggedUntagged = "untagged"
 
-	LibraryGroupNone = "none"
-	LibraryGroupPost = "post"
-
 	TrashReasonFilterAll    = "all"
 	TrashReasonFilterManual = "manual"
 	TrashReasonFilterAuto   = "auto"
@@ -77,16 +74,6 @@ func IsValidLibrarySort(sort string) bool {
 func IsValidLibraryTagged(tagged string) bool {
 	switch tagged {
 	case LibraryTaggedAll, LibraryTaggedOnly, LibraryTaggedUntagged:
-		return true
-	default:
-		return false
-	}
-}
-
-// IsValidLibraryGroupBy reports whether groupBy is a supported library grouping mode.
-func IsValidLibraryGroupBy(groupBy string) bool {
-	switch groupBy {
-	case LibraryGroupNone, LibraryGroupPost:
 		return true
 	default:
 		return false
@@ -202,14 +189,13 @@ type TrashPage struct {
 	NextCursor *TrashCursor
 }
 
-// LibraryFilter describes search, tag filtering, sorting, grouping, and cursor pagination parameters.
+// LibraryFilter describes search, tag filtering, sorting, and cursor pagination parameters.
 type LibraryFilter struct {
 	Tags          []string
 	ExcludeTags   []string
 	Query         string
 	Tagged        string
 	FavoritesOnly bool
-	GroupBy       string
 	SafeMode      bool
 	Sort          string
 	Seed          string
@@ -320,59 +306,9 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	}
 
 	conn := r.conn(ctx)
-	var pageQ *bun.SelectQuery
-	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
-		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll ||
-		filter.SafeMode || filter.FavoritesOnly || sortMode == LibrarySortFavoritedNewest
-
-	if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
-		// Fast path: scan images in index/cursor order and skip non-cover pages via index-assisted NOT EXISTS.
-		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil))).
-			Where("i.deleted_at IS NULL").
-			Where(`NOT EXISTS (
-				SELECT 1
-				FROM image_posts AS ip_self
-				JOIN image_posts AS ip_other ON ip_other.post_id = ip_self.post_id
-				JOIN images AS i_other ON i_other.id = ip_other.image_id AND i_other.deleted_at IS NULL
-				WHERE ip_self.image_id = i.id
-					AND (ip_other.page_index, ip_other.image_id) < (ip_self.page_index, ip_self.image_id)
-			)`)
-	} else if filter.GroupBy == LibraryGroupPost {
-		// Filtered stack path: narrow by filters first, then keep one representative page per primary post.
-		windowOrderExpr := `
-				ORDER BY
-					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
-					i.id ASC`
-		if sortMode == LibrarySortFavoritedNewest {
-			windowOrderExpr = `
-				ORDER BY
-					i.favorited_at DESC NULLS LAST,
-					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
-					i.id ASC`
-		}
-		filteredQ := conn.NewSelect().
-			Model((*Image)(nil)).
-			Column("i.id").
-			ColumnExpr(`ROW_NUMBER() OVER (
-				PARTITION BY COALESCE(
-					(SELECT ip.post_id FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1),
-					i.id
-				)` + windowOrderExpr + `
-			) AS rn`).
-			Where("i.deleted_at IS NULL")
-		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
-
-		pageQ = applyLibrarySummarySelect(
-			conn.NewSelect().
-				With("grouped", filteredQ).
-				Model((*Image)(nil)).
-				Join("INNER JOIN grouped AS g ON g.id = i.id AND g.rn = 1"),
-		)
-	} else {
-		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
-		pageQ = pageQ.Where("i.deleted_at IS NULL")
-		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
-	}
+	pageQ := applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
+	pageQ = pageQ.Where("i.deleted_at IS NULL")
+	pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
 		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.FavoritesOnly, filter.Cursor)
 	}
@@ -466,24 +402,6 @@ func (r *BunImageRepository) ListTrashedImages(ctx context.Context, filter Trash
 		TotalCount: int64(totalCount),
 		NextCursor: nextCursor,
 	}, nil
-}
-
-// ListLibraryItemsByIDs fetches summary library rows for the specified active image IDs in one query.
-func (r *BunImageRepository) ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]LibraryImageItem, error) {
-	result := make(map[uuid.UUID]LibraryImageItem, len(ids))
-	if len(ids) == 0 {
-		return result, nil
-	}
-	var items []LibraryImageItem
-	if err := applyLibrarySummarySelect(r.conn(ctx).NewSelect().Model((*Image)(nil))).
-		Where("i.id IN (?) AND i.deleted_at IS NULL", bun.In(ids)).
-		Scan(ctx, &items); err != nil {
-		return nil, fmt.Errorf("list library items by ids: %w", err)
-	}
-	for _, item := range items {
-		result[item.ID] = item
-	}
-	return result, nil
 }
 
 // GetImageDetail fetches image metadata and variants for an active (non-trashed) image.
@@ -1410,53 +1328,8 @@ func (r *BunImageRepository) PreviewLibraryFilter(ctx context.Context, filter Li
 	}
 
 	conn := r.conn(ctx)
-	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
-		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll ||
-		filter.SafeMode || filter.FavoritesOnly || sortMode == LibrarySortFavoritedNewest
 
 	buildScopedSelect := func() *bun.SelectQuery {
-		if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
-			return conn.NewSelect().
-				Model((*Image)(nil)).
-				Where("i.deleted_at IS NULL").
-				Where(`NOT EXISTS (
-					SELECT 1
-					FROM image_posts AS ip_self
-					JOIN image_posts AS ip_other ON ip_other.post_id = ip_self.post_id
-					JOIN images AS i_other ON i_other.id = ip_other.image_id AND i_other.deleted_at IS NULL
-					WHERE ip_self.image_id = i.id
-						AND (ip_other.page_index, ip_other.image_id) < (ip_self.page_index, ip_self.image_id)
-				)`)
-		}
-		if filter.GroupBy == LibraryGroupPost {
-			windowOrderExpr := `
-					ORDER BY
-						COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
-						i.id ASC`
-			if sortMode == LibrarySortFavoritedNewest {
-				windowOrderExpr = `
-					ORDER BY
-						i.favorited_at DESC NULLS LAST,
-						COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
-						i.id ASC`
-			}
-			filteredQ := conn.NewSelect().
-				Model((*Image)(nil)).
-				Column("i.id").
-				ColumnExpr(`ROW_NUMBER() OVER (
-					PARTITION BY COALESCE(
-						(SELECT ip.post_id FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1),
-						i.id
-					)` + windowOrderExpr + `
-				) AS rn`).
-				Where("i.deleted_at IS NULL")
-			filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
-
-			return conn.NewSelect().
-				With("grouped", filteredQ).
-				Model((*Image)(nil)).
-				Join("INNER JOIN grouped AS g ON g.id = i.id AND g.rn = 1")
-		}
 		q := conn.NewSelect().Model((*Image)(nil)).Where("i.deleted_at IS NULL")
 		return applyLibraryWhereClauses(q, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
 	}

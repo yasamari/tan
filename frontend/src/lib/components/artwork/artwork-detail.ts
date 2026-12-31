@@ -1,10 +1,7 @@
 import type {
 	ArtworkDetailResponse,
 	ArtworkPageDetailResponse,
-	ArtworkPageSummaryResponse,
 	ArtworkPostResponse,
-	ArtworkSummaryResponse,
-	ImageSummaryResponse,
 	ImageTagResponse,
 } from '#lib/api/generated/model/index.ts';
 import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
@@ -52,7 +49,7 @@ export function findArtworkPage(
 export function resolveNavBounds(
 	imageIds: readonly string[],
 	currentId: string,
-	pages: readonly Pick<ArtworkPageSummaryResponse, 'id'>[],
+	pages: readonly Pick<ArtworkPageDetailResponse, 'id'>[],
 ): ArtworkNavBounds {
 	const idx = imageIds.indexOf(currentId);
 	if (idx < 0) {
@@ -141,42 +138,6 @@ export function updateArtworkPageFavorite(
 					}
 				: p,
 		),
-	};
-}
-
-export function artworkSummaryToImageSummary(
-	artwork: ArtworkSummaryResponse,
-): ImageSummaryResponse {
-	const cover =
-		artwork.pages.find((p) => p.id === artwork.id) ?? artwork.pages[0];
-	const primaryPost = artwork.posts[0];
-	const anyFavorite =
-		cover.is_favorite || artwork.pages.some((p) => p.is_favorite);
-	const effectiveFavoritedAt =
-		cover.favorited_at ??
-		artwork.pages.find((p) => p.favorited_at)?.favorited_at;
-	return {
-		id: cover.id,
-		original_filename: cover.original_filename,
-		mime_type: cover.mime_type,
-		size_bytes: cover.size_bytes,
-		width: cover.width,
-		height: cover.height,
-		thumbhash: cover.thumbhash,
-		posted_at: cover.posted_at ?? primaryPost?.posted_at,
-		is_favorite: Boolean(anyFavorite),
-		favorited_at: effectiveFavoritedAt,
-		created_at: cover.created_at,
-		has_thumbnail: cover.has_thumbnail,
-		has_preview: cover.has_preview,
-		thumbnail_width: cover.thumbnail_width,
-		thumbnail_height: cover.thumbnail_height,
-		tag_count: cover.tag_count,
-		rating: cover.rating,
-		post_id: primaryPost?.id,
-		post_site: primaryPost?.site,
-		page_index: cover.page_index,
-		post_image_count: Math.max(1, artwork.pages.length),
 	};
 }
 

@@ -455,48 +455,6 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	}, nil
 }
 
-func (m *MemoryImageRepo) ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]db.LibraryImageItem, error) {
-	m.mu.Lock()
-	if m.Err != nil {
-		err := m.Err
-		m.mu.Unlock()
-		return nil, err
-	}
-	tagRepo := m.tagRepo
-	imgs := make([]*db.Image, 0, len(ids))
-	variantsCopy := make(map[uuid.UUID]map[string]db.ImageVariant, len(ids))
-	for _, id := range ids {
-		img, ok := m.images[id]
-		if !ok || img == nil || img.DeletedAt != nil {
-			continue
-		}
-		cp := *img
-		imgs = append(imgs, &cp)
-		if byKind := m.variants[id]; byKind != nil {
-			cpMap := make(map[string]db.ImageVariant, len(byKind))
-			for k, v := range byKind {
-				cpMap[k] = v
-			}
-			variantsCopy[id] = cpMap
-		}
-	}
-	m.mu.Unlock()
-
-	out := make(map[uuid.UUID]db.LibraryImageItem, len(imgs))
-	for _, img := range imgs {
-		var tags []db.ImageTagWithDetails
-		if tagRepo != nil {
-			var err error
-			tags, err = tagRepo.ListImageTags(ctx, img.ID)
-			if err != nil {
-				return nil, err
-			}
-		}
-		out[img.ID] = buildLibraryItem(img, variantsCopy[img.ID], tags)
-	}
-	return out, nil
-}
-
 func (m *MemoryImageRepo) ListTrashedImages(ctx context.Context, filter db.TrashFilter) (*db.TrashPage, error) {
 	m.mu.Lock()
 	if m.Err != nil {

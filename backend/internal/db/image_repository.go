@@ -25,7 +25,6 @@ type ImageRepository interface {
 	ListAllImageIDs(ctx context.Context, afterID *uuid.UUID, limit int) ([]uuid.UUID, error)
 	GetImageFilenamesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]string, error)
 	ListLibraryImages(ctx context.Context, filter LibraryFilter) (*LibraryPage, error)
-	ListLibraryItemsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]LibraryImageItem, error)
 	ListTrashedImages(ctx context.Context, filter TrashFilter) (*TrashPage, error)
 	GetImageDetail(ctx context.Context, id uuid.UUID) (*ImageDetailRecord, error)
 	TrashImage(ctx context.Context, id uuid.UUID) error

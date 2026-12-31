@@ -357,7 +357,6 @@ type SavedSearch struct {
 	Query         string    `bun:",notnull,default:''"`
 	Tagged        string    `bun:",notnull,default:'all'"`
 	FavoritesOnly bool      `bun:"favorites_only,notnull,default:false"`
-	GroupBy       string    `bun:"group_by,notnull,default:'none'"`
 	Sort          string    `bun:",notnull,default:'newest'"`
 	Position      int       `bun:",notnull,default:0"`
 	CreatedAt     time.Time `bun:",notnull,default:current_timestamp"`

@@ -47,9 +47,8 @@ type ImageService interface {
 	WriteImagesZip(ctx context.Context, w io.Writer, entries []media.ArchiveEntry) error
 }
 
-// LibraryService defines artwork/image listing, trash listing, saved searches, and similarity operations required by the HTTP API.
+// LibraryService defines image listing, trash listing, saved searches, and similarity operations required by the HTTP API.
 type LibraryService interface {
-	ListArtworks(ctx context.Context, params media.ListImagesParams) (*media.ArtworkPage, string, error)
 	ListImages(ctx context.Context, params media.ListImagesParams) (*media.LibraryPage, string, error)
 	ListTrashedImages(ctx context.Context, reason, cursor string, limit int) (*media.TrashPage, string, error)
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) (*media.SimilarImagesResult, error)

@@ -1,7 +1,7 @@
-import type { ArtworkPageSummaryResponse } from '#lib/api/generated/model/index.ts';
+import type { ArtworkPageDetailResponse } from '#lib/api/generated/model/index.ts';
 
 export type SwipePreviewPage = Pick<
-	ArtworkPageSummaryResponse,
+	ArtworkPageDetailResponse,
 	'id' | 'width' | 'height' | 'thumbhash' | 'rating'
 >;
 
@@ -14,18 +14,19 @@ export interface MultiPageSwipePreview<
 
 /**
  * Computes the exact slice of pages and vertical offset visible in the viewport
- * after scrolling to `targetId` in a vertical multi-page post viewer.
+ * when horizontally swiping into a vertical multi-page post viewer.
+ *
+ * Unless a saved scroll offset (`savedScrollY`) is present for the target post,
+ * previews always start from the top image (`scrollTop = 0`).
  *
  * When `clampToBottom` is true (mobile sheet mode where no content sits below
- * the post), this mirrors browser scroll clamping so landing on the last page
- * (or near the end of a post) shows the preceding page(s) above it with zero
- * layout jump after the swipe completes.
+ * the post), this mirrors browser scroll clamping so restored scroll offsets
+ * near the end of a post match the final layout with zero jump after swipe.
  */
 export function computeMultiPageSwipePreview<
 	TPage extends SwipePreviewPage = SwipePreviewPage,
 >(
 	neighborPages: readonly TPage[] | undefined,
-	targetId: string | undefined,
 	containerWidth: number,
 	viewportHeight: number,
 	clampToBottom: boolean,
@@ -37,12 +38,9 @@ export function computeMultiPageSwipePreview<
 		return { pages: [], offsetY: 0 };
 	}
 
-	const idx = targetId ? neighborPages.findIndex((p) => p.id === targetId) : 0;
-	const targetIdx = Math.max(idx, 0);
-
 	if (containerWidth <= 0 || viewportHeight <= 0) {
 		return {
-			pages: neighborPages.slice(targetIdx, targetIdx + 3),
+			pages: neighborPages.slice(0, 3),
 			offsetY: 0,
 		};
 	}
@@ -66,8 +64,7 @@ export function computeMultiPageSwipePreview<
 	}
 
 	const totalHeight = Math.max(viewportHeight, y + bottomPaddingPx);
-	const targetTop =
-		savedScrollY !== undefined ? savedScrollY : (tops[targetIdx] ?? 0);
+	const targetTop = savedScrollY !== undefined ? savedScrollY : 0;
 	const scrollTop = clampToBottom
 		? Math.max(0, Math.min(targetTop, totalHeight - viewportHeight))
 		: Math.max(0, targetTop);
@@ -89,7 +86,7 @@ export function computeMultiPageSwipePreview<
 
 	if (visible.length === 0) {
 		return {
-			pages: neighborPages.slice(targetIdx, targetIdx + 3),
+			pages: neighborPages.slice(0, 3),
 			offsetY: 0,
 		};
 	}

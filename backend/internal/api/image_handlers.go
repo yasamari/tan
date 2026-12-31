@@ -26,13 +26,6 @@ type ListImagesInput struct {
 	Limit         int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
 
-type ListArtworksOutput struct {
-	Body struct {
-		Items      []ArtworkSummaryResponse `json:"items" nullable:"false" doc:"Matching library artworks"`
-		NextCursor string                   `json:"next_cursor,omitempty" doc:"Opaque cursor for fetching the next page"`
-	}
-}
-
 type ListImagesOutput struct {
 	Body struct {
 		Items      []ImageSummaryResponse `json:"items" nullable:"false" doc:"Matching individual library images"`
@@ -107,49 +100,6 @@ func registerImageRoutes(
 	tagSvc TagService,
 	logger *slog.Logger,
 ) {
-	huma.Register(group, huma.Operation{
-		OperationID: "listArtworks",
-		Method:      http.MethodGet,
-		Path:        "/artworks",
-		Summary:     "List library artworks",
-		Description: "Lists post-grouped library artworks (ordered pages and linked source posts) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.",
-		Tags:        []string{"Artworks"},
-	}, func(ctx context.Context, input *ListImagesInput) (*ListArtworksOutput, error) {
-		page, nextCursor, err := librarySvc.ListArtworks(ctx, media.ListImagesParams{
-			Tags:          input.Tags,
-			ExcludeTags:   input.ExcludeTags,
-			Query:         input.Query,
-			Tagged:        input.Tagged,
-			FavoritesOnly: input.FavoritesOnly,
-			SafeMode:      input.SafeMode,
-			Sort:          input.Sort,
-			Seed:          input.Seed,
-			Cursor:        input.Cursor,
-			Limit:         input.Limit,
-		})
-		if err != nil {
-			return nil, mapMediaError(logger, err)
-		}
-
-		items := make([]ArtworkSummaryResponse, 0, len(page.Items))
-		for _, item := range page.Items {
-			pages := make([]ArtworkPageSummaryResponse, 0, len(item.Pages))
-			for _, p := range item.Pages {
-				pages = append(pages, toArtworkPageSummaryResponse(p))
-			}
-			items = append(items, ArtworkSummaryResponse{
-				ID:    item.ID.String(),
-				Pages: pages,
-				Posts: toArtworkPostResponses(item.Posts),
-			})
-		}
-
-		out := &ListArtworksOutput{}
-		out.Body.Items = items
-		out.Body.NextCursor = nextCursor
-		return out, nil
-	})
-
 	huma.Register(group, huma.Operation{
 		OperationID: "getArtwork",
 		Method:      http.MethodGet,

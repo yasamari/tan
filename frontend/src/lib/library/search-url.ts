@@ -6,8 +6,6 @@ import {
 	type SearchTagToken,
 } from '#lib/tags/tag-meta.ts';
 
-export type LibraryGroupBy = 'none' | 'post';
-
 export type LibrarySortKey =
 	| 'newest'
 	| 'oldest'
@@ -55,7 +53,6 @@ export interface ParsedLibraryUrlState {
 	sort: LibrarySortKey;
 	seed: string;
 	tagged: LibraryTaggedKey;
-	groupBy: LibraryGroupBy;
 }
 
 export interface SavedSearchLike {
@@ -65,7 +62,6 @@ export interface SavedSearchLike {
 	query: string;
 	tagged: string;
 	favorites_only: boolean;
-	group_by: string;
 	sort: string;
 }
 
@@ -121,10 +117,7 @@ export function parseLibraryUrlState(
 	const tagged: LibraryTaggedKey =
 		rawTagged && VALID_LIBRARY_TAGGED.has(rawTagged) ? rawTagged : 'all';
 
-	const rawGroupBy = searchParams.get('group_by');
-	const groupBy: LibraryGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
-
-	return { tokens, query, favoritesOnly, sort, seed, tagged, groupBy };
+	return { tokens, query, favoritesOnly, sort, seed, tagged };
 }
 
 export function buildSavedSearchHref(search: SavedSearchLike): string {
@@ -134,7 +127,6 @@ export function buildSavedSearchHref(search: SavedSearchLike): string {
 		q: search.query,
 		favoritesOnly: search.favorites_only,
 		tagged: search.tagged,
-		groupBy: search.group_by,
 		sort: search.sort,
 		seed: search.sort === 'shuffle' ? generateShuffleSeed() : undefined,
 	});
@@ -144,7 +136,6 @@ export function suggestSavedSearchName(criteria: {
 	tokens: readonly SearchTagToken[];
 	query: string;
 	favoritesOnly: boolean;
-	groupBy?: LibraryGroupBy;
 }): string {
 	const parts: string[] = [];
 	const includes = criteria.tokens.filter((t) => t.mode === 'include');
@@ -164,9 +155,6 @@ export function suggestSavedSearchName(criteria: {
 	}
 	for (const token of excludes.slice(0, 1)) {
 		parts.push(`-${getTagDisplay(token.name).label}`);
-	}
-	if (parts.length === 0 && criteria.groupBy === 'post') {
-		parts.push('投稿まとめ一覧');
 	}
 	const joined = parts.join(' ・ ').trim();
 	return (joined || '保存した検索').slice(0, 120);
@@ -200,9 +188,6 @@ export function summarizeSavedSearch(search: SavedSearchLike): string {
 		segments.push('タグ済み');
 	} else if (search.tagged === 'untagged') {
 		segments.push('未タグ');
-	}
-	if (search.group_by === 'post') {
-		segments.push('投稿まとめ');
 	}
 	const sortKey = VALID_LIBRARY_SORTS.has(search.sort as LibrarySortKey)
 		? (search.sort as LibrarySortKey)

@@ -140,17 +140,6 @@ func TestPostgresIntegration_AuthorsPostsTrashOutboxAndArchive(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, linkedPosts, 2)
 
-	// Fast-path group_by=post returns only the cover page (img1) with post_image_count = 2.
-	stacked, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
-		GroupBy: LibraryGroupPost,
-		Sort:    LibrarySortNewest,
-		Limit:   10,
-	})
-	require.NoError(t, err)
-	require.Len(t, stacked.Items, 1)
-	assert.Equal(t, img1.ID, stacked.Items[0].ID)
-	assert.Equal(t, 2, stacked.Items[0].PostImageCount)
-
 	// LinkImagePost syncs images.posted_at to LEAST(posted_at) across linked posts:
 	// img1 has both twPostedAt (2025-01-10) and pxPostedAt (2024-06-01) -> 2024-06-01; img2 has 2025-01-10.
 	postedPage1, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{

@@ -14,7 +14,6 @@
 	import BatchTagDialog from '#lib/components/batch/BatchTagDialog.svelte';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import {
-		expandSelectedImageIds,
 		type GridSelectionController,
 		runChunkedBatch,
 	} from '#lib/library/selection.svelte.ts';
@@ -25,19 +24,14 @@
 	let {
 		selection,
 		items,
-		groupByPost = false,
 		onItemsFavorited,
 		onItemsTrashed,
 		onTagsUpdated,
 	}: {
 		selection: GridSelectionController;
 		items: readonly ImageSummaryResponse[];
-		groupByPost?: boolean;
 		onItemsFavorited?: (ids: string[], favorite: boolean) => void;
-		onItemsTrashed?: (
-			trashedSelectedIds: string[],
-			expandedIds: string[],
-		) => void;
+		onItemsTrashed?: (trashedIds: string[]) => void;
 		onTagsUpdated?: () => void;
 	} = $props();
 
@@ -60,11 +54,7 @@
 	let shouldFavorite = $derived(
 		selectedItems.some((item) => !item.is_favorite),
 	);
-	let targetImageIds = $derived(
-		expandSelectedImageIds(selection.selectedIds, groupByPost, (id) =>
-			libraryEvents.getArtworkPages(id),
-		),
-	);
+	let targetImageIds = $derived(selection.selectedIds);
 
 	// Hide mobile Upload FAB when selection mode owns the bottom edge.
 	$effect(() => {
@@ -99,11 +89,10 @@
 	async function handleBatchFavorite() {
 		if (busyAction || targetImageIds.length === 0) return;
 		const nextFavorite = shouldFavorite;
-		const selectedSnapshot = [...selection.selectedIds];
-		const expandedSnapshot = [...targetImageIds];
+		const targetSnapshot = [...targetImageIds];
 		busyAction = 'favorite';
 		try {
-			const results = await runChunkedBatch(expandedSnapshot, (chunk) =>
+			const results = await runChunkedBatch(targetSnapshot, (chunk) =>
 				batchFavoriteImages({
 					image_ids: chunk,
 					favorite: nextFavorite,
@@ -111,10 +100,10 @@
 			);
 			const updated = results.reduce((sum, r) => sum + r.updated_count, 0);
 			const nowIso = nextFavorite ? new Date().toISOString() : undefined;
-			for (const id of expandedSnapshot) {
+			for (const id of targetSnapshot) {
 				libraryEvents.updateImageFavorite(id, nextFavorite, nowIso);
 			}
-			onItemsFavorited?.(selectedSnapshot, nextFavorite);
+			onItemsFavorited?.(targetSnapshot, nextFavorite);
 			toast.show(
 				nextFavorite
 					? `${updated} 枚をお気に入りに追加しました`
@@ -165,20 +154,19 @@
 
 	async function confirmBatchTrash() {
 		if (busyAction || targetImageIds.length === 0) return;
-		const selectedSnapshot = [...selection.selectedIds];
-		const expandedSnapshot = [...targetImageIds];
+		const targetSnapshot = [...targetImageIds];
 		busyAction = 'trash';
 		try {
-			const results = await runChunkedBatch(expandedSnapshot, (chunk) =>
+			const results = await runChunkedBatch(targetSnapshot, (chunk) =>
 				batchTrashImages({ image_ids: chunk }),
 			);
 			const trashedCount = results.reduce((sum, r) => sum + r.trashed_count, 0);
 			trashDialogOpen = false;
-			for (const id of expandedSnapshot) {
+			for (const id of targetSnapshot) {
 				libraryEvents.removeImageId(id);
 			}
 			selection.clear();
-			onItemsTrashed?.(selectedSnapshot, expandedSnapshot);
+			onItemsTrashed?.(targetSnapshot);
 			toast.show(`${trashedCount} 枚をゴミ箱に移動しました`);
 		} catch (err: unknown) {
 			await handleError(err, '一括ゴミ箱移動に失敗しました');
@@ -322,9 +310,7 @@
 <Dialog
 	bind:open={trashDialogOpen}
 	headline={`${selection.count}件の作品をゴミ箱に移動しますか？`}
-	supportingText={targetImageIds.length !== selection.count
-		? `選択中の投稿に含まれる合計 ${targetImageIds.length} 枚の画像をゴミ箱に移動します。ゴミ箱から復元できます。`
-		: '選択した作品をゴミ箱に移動します。ゴミ箱からいつでも復元できます。'}
+	supportingText="選択した作品をゴミ箱に移動します。ゴミ箱からいつでも復元できます。"
 	closedby={busyAction === 'trash' ? 'none' : 'any'}
 >
 	{#snippet actions()}

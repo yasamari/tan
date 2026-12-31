@@ -19,7 +19,6 @@
 		similarity,
 		fillHeight = false,
 		navContext,
-		showStackBadge = false,
 		selectable = false,
 		selected = false,
 		onToggleSelect,
@@ -29,7 +28,6 @@
 		similarity?: number;
 		fillHeight?: boolean;
 		navContext?: LibraryNavContext;
-		showStackBadge?: boolean;
 		selectable?: boolean;
 		selected?: boolean;
 		onToggleSelect?: (
@@ -205,13 +203,6 @@
 		<div class="card-fallback" aria-hidden="true">
 			<Icon>broken_image</Icon>
 		</div>
-	{/if}
-
-	{#if showStackBadge && item.post_image_count > 1}
-		<span class="stack-badge" title={`${item.post_image_count} 枚の投稿`}>
-			<Icon>layers</Icon>
-			<span>{item.post_image_count}</span>
-		</span>
 	{/if}
 
 	{#if onToggleSelect}
@@ -470,24 +461,6 @@
 		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 		pointer-events: none;
 		--np-icon-size: 1.5rem;
-	}
-
-	.stack-badge {
-		position: absolute;
-		inset-block-start: 0.5rem;
-		inset-inline-start: 0.5rem;
-		z-index: 2;
-		display: inline-flex;
-		align-items: center;
-		gap: 0.2rem;
-		padding: 0.15rem 0.45rem;
-		border-radius: var(--np-shape-corner-full);
-		background-color: rgba(11, 15, 18, 0.72);
-		color: #f7fafe;
-		font-size: 0.75rem;
-		font-weight: 600;
-		backdrop-filter: blur(4px);
-		--np-icon-size: 0.875rem;
 	}
 
 	.similarity-badge {

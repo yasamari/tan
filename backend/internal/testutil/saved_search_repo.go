@@ -68,12 +68,6 @@ func normalizeSavedSearchForMemory(s *db.SavedSearch) error {
 	if !db.IsValidLibraryTagged(s.Tagged) {
 		return fmt.Errorf("invalid tagged filter %q", s.Tagged)
 	}
-	if s.GroupBy == "" {
-		s.GroupBy = db.LibraryGroupNone
-	}
-	if !db.IsValidLibraryGroupBy(s.GroupBy) {
-		return fmt.Errorf("invalid group_by %q", s.GroupBy)
-	}
 	if s.Sort == "" {
 		s.Sort = db.LibrarySortNewest
 	}

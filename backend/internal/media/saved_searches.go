@@ -31,13 +31,6 @@ func validateAndBuildSavedSearchModel(id uuid.UUID, in SavedSearchInput) (*db.Sa
 	if !db.IsValidLibraryTagged(tagged) {
 		return nil, fmt.Errorf("%w: unsupported tagged filter %q", ErrInvalidSavedSearch, tagged)
 	}
-	groupBy := strings.TrimSpace(in.GroupBy)
-	if groupBy == "" {
-		groupBy = db.LibraryGroupNone
-	}
-	if !db.IsValidLibraryGroupBy(groupBy) {
-		return nil, fmt.Errorf("%w: unsupported group_by %q", ErrInvalidSavedSearch, groupBy)
-	}
 	sortMode := strings.TrimSpace(in.Sort)
 	if sortMode == "" {
 		sortMode = db.LibrarySortNewest
@@ -63,7 +56,6 @@ func validateAndBuildSavedSearchModel(id uuid.UUID, in SavedSearchInput) (*db.Sa
 		Query:         strings.TrimSpace(in.Query),
 		Tagged:        tagged,
 		FavoritesOnly: in.FavoritesOnly,
-		GroupBy:       groupBy,
 		Sort:          sortMode,
 	}, nil
 }
@@ -85,7 +77,6 @@ func toSavedSearch(row db.SavedSearch, preview *db.SavedSearchPreview) SavedSear
 		Query:         row.Query,
 		Tagged:        row.Tagged,
 		FavoritesOnly: row.FavoritesOnly,
-		GroupBy:       row.GroupBy,
 		Sort:          row.Sort,
 		Position:      row.Position,
 		CreatedAt:     row.CreatedAt,
@@ -134,7 +125,6 @@ func (s *LibraryService) ListSavedSearches(ctx context.Context, includePreview, 
 				Query:         row.Query,
 				Tagged:        row.Tagged,
 				FavoritesOnly: row.FavoritesOnly,
-				GroupBy:       row.GroupBy,
 				SafeMode:      safeMode,
 				Sort:          row.Sort,
 			}, savedSearchPreviewSampleLimit)

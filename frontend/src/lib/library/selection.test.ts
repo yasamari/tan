@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
 	computeNextSelection,
-	expandSelectedImageIds,
 	GridSelectionController,
 	runChunkedBatch,
 } from '#lib/library/selection.svelte.ts';
@@ -61,31 +60,6 @@ describe('computeNextSelection', () => {
 			shiftKey: true,
 		});
 		expect(res).toEqual({ selectedIds: ['x', 'c'], anchorId: 'c' });
-	});
-});
-
-describe('expandSelectedImageIds', () => {
-	it('returns deduplicated IDs unchanged when post grouping is disabled', () => {
-		expect(
-			expandSelectedImageIds(['p1', 'p2', 'p1'], false, () => [
-				{ id: 'p1' },
-				{ id: 'p1_b' },
-			]),
-		).toEqual(['p1', 'p2']);
-	});
-
-	it('expands multi-page artwork covers into all ordered page IDs when groupByPost is enabled', () => {
-		const pagesMap: Record<string, { id: string }[]> = {
-			cover1: [{ id: 'cover1' }, { id: 'page2' }, { id: 'page3' }],
-			solo: [{ id: 'solo' }],
-		};
-		expect(
-			expandSelectedImageIds(
-				['cover1', 'solo', 'unknown'],
-				true,
-				(id) => pagesMap[id],
-			),
-		).toEqual(['cover1', 'page2', 'page3', 'solo', 'unknown']);
 	});
 });
 

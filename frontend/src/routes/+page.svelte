@@ -13,9 +13,7 @@
 	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
-		batchFavoriteImages,
 		favoriteImage,
-		listArtworks,
 		listImages,
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
@@ -25,7 +23,6 @@
 		ListImagesTagged,
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
-	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 	import LibraryBatchToolbar from '#lib/components/batch/LibraryBatchToolbar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
@@ -42,7 +39,6 @@
 	import {
 		generateShuffleSeed,
 		LIBRARY_SORT_LABELS,
-		type LibraryGroupBy,
 		type LibrarySortKey,
 		type LibraryTaggedKey,
 		parseLibraryUrlState,
@@ -71,7 +67,6 @@
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
 	let seed = $state(initialUrlState.seed);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
-	let groupBy = $state<LibraryGroupBy>(initialUrlState.groupBy);
 	let density = $state<MasonryDensity>(
 		initialCachedView ? initialCachedView.density : 'comfortable',
 	);
@@ -119,7 +114,6 @@
 			sort,
 			seed: sort === 'shuffle' ? seed : undefined,
 			tagged,
-			groupBy,
 		}),
 	);
 
@@ -127,9 +121,7 @@
 		tokens.length > 0 || query.length > 0 || tagged !== 'all' || favoritesOnly,
 	);
 
-	let canSaveCurrentSearch = $derived(
-		hasActiveFilters || groupBy !== 'none' || sort !== 'newest',
-	);
+	let canSaveCurrentSearch = $derived(hasActiveFilters || sort !== 'newest');
 
 	let visibleItemIds = $derived(items.map((item) => item.id));
 
@@ -182,7 +174,6 @@
 			if (shouldRestore) {
 				libraryEvents.setNavPagination(
 					page.url.search,
-					groupBy === 'post' ? 'artworks' : 'images',
 					buildApiParams(),
 					nextCursor,
 				);
@@ -204,7 +195,6 @@
 			if (cached) {
 				libraryEvents.setNavPagination(
 					page.url.search,
-					groupBy === 'post' ? 'artworks' : 'images',
 					buildApiParams(),
 					cached.nextCursor,
 				);
@@ -232,7 +222,6 @@
 		sort = parsed.sort;
 		seed = parsed.seed;
 		tagged = parsed.tagged;
-		groupBy = parsed.groupBy;
 		selection.clear();
 
 		const cached = libraryEvents.getLibraryView(search);
@@ -383,17 +372,8 @@
 	}
 
 	async function fetchLibraryPage(
-		mode: 'artworks' | 'images',
 		params: ReturnType<typeof buildApiParams>,
 	): Promise<{ items: ImageSummaryResponse[]; nextCursor?: string }> {
-		if (mode === 'artworks') {
-			const res = await listArtworks(params);
-			libraryEvents.rememberArtworkPages(res.items);
-			return {
-				items: res.items.map(artworkSummaryToImageSummary),
-				nextCursor: res.next_cursor,
-			};
-		}
 		const res = await listImages(params);
 		return {
 			items: res.items,
@@ -411,9 +391,8 @@
 		}
 
 		try {
-			const mode = groupBy === 'post' ? 'artworks' : 'images';
 			const params = buildApiParams();
-			const res = await fetchLibraryPage(mode, params);
+			const res = await fetchLibraryPage(params);
 			if (seq !== activeFetchSeq) return;
 			items = res.items;
 			nextCursor = res.nextCursor;
@@ -425,7 +404,7 @@
 				res.items.map((item) => item.id),
 				target,
 			);
-			libraryEvents.setNavPagination(searchKey, mode, params, res.nextCursor);
+			libraryEvents.setNavPagination(searchKey, params, res.nextCursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {
@@ -450,9 +429,8 @@
 		loadingMore = true;
 
 		try {
-			const mode = groupBy === 'post' ? 'artworks' : 'images';
 			const params = buildApiParams();
-			const res = await fetchLibraryPage(mode, {
+			const res = await fetchLibraryPage({
 				...params,
 				cursor: nextCursor,
 			});
@@ -469,7 +447,7 @@
 				items.map((item) => item.id),
 				target,
 			);
-			libraryEvents.setNavPagination(searchKey, mode, params, res.nextCursor);
+			libraryEvents.setNavPagination(searchKey, params, res.nextCursor);
 		} catch (err: unknown) {
 			if (seq !== activeFetchSeq) return;
 			if (err instanceof ApiError && err.status === 401) {
@@ -500,11 +478,6 @@
 			window.scrollTo({ top: 0, behavior: 'auto' });
 		}
 		void loadInitial(false);
-	}
-
-	function toggleGroupByPost() {
-		groupBy = groupBy === 'post' ? 'none' : 'post';
-		syncUrlAndReload(true);
 	}
 
 	function handleShuffle() {
@@ -559,23 +532,8 @@
 						: entry,
 				);
 			} else {
-				const pages =
-					groupBy === 'post'
-						? libraryEvents.getArtworkPages(item.id)
-						: undefined;
-				const favPageIds =
-					pages && pages.length > 1
-						? pages.filter((p) => p.is_favorite).map((p) => p.id)
-						: [];
-				const targetIds = favPageIds.length > 0 ? favPageIds : [item.id];
-				if (targetIds.length > 1) {
-					await batchFavoriteImages({ image_ids: targetIds, favorite: false });
-				} else {
-					await unfavoriteImage(targetIds[0]);
-				}
-				for (const targetId of targetIds) {
-					libraryEvents.updateImageFavorite(targetId, false);
-				}
+				await unfavoriteImage(item.id);
+				libraryEvents.updateImageFavorite(item.id, false);
 				if (favoritesOnly) {
 					items = items.filter((entry) => entry.id !== item.id);
 					selection.removeIds([item.id]);
@@ -745,19 +703,6 @@
 					<Icon>shield</Icon>
 				</IconButton>
 
-				<Button
-					variant={groupBy === 'post' ? 'filled' : 'tonal'}
-					size="xs"
-					type="button"
-					title="同一投稿の複数画像をまとめて表示"
-					onclick={toggleGroupByPost}
-				>
-					{#snippet start()}
-						<Icon>layers</Icon>
-					{/snippet}
-					投稿まとめ
-				</Button>
-
 				<div class="sort-menu-wrap">
 					<Button
 						bind:element={sortMenuAnchor}
@@ -914,7 +859,6 @@
 					lastGridWidth = width;
 					lastGridMargin = margin;
 				}}
-				showStackBadge={groupBy === 'post'}
 				selectable={selection.active}
 				selectedSet={selection.selectedSet}
 				onToggleSelect={(item, opts) =>
@@ -940,7 +884,6 @@
 <LibraryBatchToolbar
 	{selection}
 	{items}
-	groupByPost={groupBy === 'post'}
 	onItemsFavorited={(ids, favorite) => {
 		const idSet = new Set(ids);
 		if (!favorite && favoritesOnly) {
@@ -959,8 +902,8 @@
 				: item,
 		);
 	}}
-	onItemsTrashed={(selectedIds, expandedIds) => {
-		const dropSet = new Set([...selectedIds, ...expandedIds]);
+	onItemsTrashed={(trashedIds) => {
+		const dropSet = new Set(trashedIds);
 		items = items.filter((item) => !dropSet.has(item.id));
 	}}
 />
@@ -972,7 +915,6 @@
 		query,
 		favoritesOnly,
 		tagged: tagged as LibraryTaggedKey,
-		groupBy,
 		sort: sort as LibrarySortKey,
 	}}
 />

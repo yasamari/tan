@@ -114,7 +114,6 @@
 	let prevPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayPrevPages,
-			displayPrevId,
 			stageWidth,
 			stageHeight,
 			sheetMode,
@@ -127,7 +126,6 @@
 	let nextPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayNextPages,
-			displayNextId,
 			stageWidth,
 			stageHeight,
 			sheetMode,

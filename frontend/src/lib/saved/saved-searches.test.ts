@@ -53,7 +53,6 @@ describe('savedSearchesStore', () => {
 			query: '',
 			tagged: 'all',
 			favorites_only: false,
-			group_by: 'none',
 			sort: 'newest',
 			position: 0,
 			created_at: '2026-12-29T00:00:00Z',

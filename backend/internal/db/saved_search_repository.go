@@ -63,12 +63,6 @@ func sanitizeSavedSearchFields(search *SavedSearch) error {
 	if !IsValidLibraryTagged(search.Tagged) {
 		return fmt.Errorf("invalid saved search tagged filter %q", search.Tagged)
 	}
-	if search.GroupBy == "" {
-		search.GroupBy = LibraryGroupNone
-	}
-	if !IsValidLibraryGroupBy(search.GroupBy) {
-		return fmt.Errorf("invalid saved search group_by %q", search.GroupBy)
-	}
 	if search.Sort == "" {
 		search.Sort = LibrarySortNewest
 	}
@@ -206,7 +200,7 @@ func (r *BunSavedSearchRepository) UpdateSavedSearch(ctx context.Context, search
 	var updated SavedSearch
 	err := r.conn(ctx).NewUpdate().
 		Model(&cp).
-		Column("name", "tags", "exclude_tags", "query", "tagged", "favorites_only", "group_by", "sort").
+		Column("name", "tags", "exclude_tags", "query", "tagged", "favorites_only", "sort").
 		Set("updated_at = ?", now).
 		Where("id = ?", cp.ID).
 		Returning("*").
