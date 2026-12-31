@@ -3,12 +3,16 @@ import type { ArtworkPageSummaryResponse } from '#lib/api/generated/model/index.
 export type SwipePreviewPage = Pick<
 	ArtworkPageSummaryResponse,
 	'id' | 'width' | 'height' | 'thumbhash' | 'rating'
->;
+> & {
+	is_favorite?: boolean;
+};
 
 export interface MultiPageSwipePreview<
 	TPage extends SwipePreviewPage = SwipePreviewPage,
 > {
 	pages: TPage[];
+	startIndex: number;
+	totalPages: number;
 	offsetY: number;
 }
 
@@ -36,12 +40,16 @@ export function computeMultiPageSwipePreview<
 	topPaddingPx = 0,
 ): MultiPageSwipePreview<TPage> {
 	if (!neighborPages || neighborPages.length <= 1) {
-		return { pages: [], offsetY: 0 };
+		return { pages: [], startIndex: 0, totalPages: 0, offsetY: 0 };
 	}
+
+	const totalPages = neighborPages.length;
 
 	if (containerWidth <= 0 || viewportHeight <= 0) {
 		return {
 			pages: neighborPages.slice(0, 3),
+			startIndex: 0,
+			totalPages,
 			offsetY: topPaddingPx,
 		};
 	}
@@ -87,6 +95,7 @@ export function computeMultiPageSwipePreview<
 
 	const visible: TPage[] = [];
 	let firstTop = scrollTop;
+	let startIndex = 0;
 
 	for (let i = 0; i < neighborPages.length; i += 1) {
 		const top = startY + rawTops[i];
@@ -94,6 +103,7 @@ export function computeMultiPageSwipePreview<
 		if (bottom > scrollTop - 2 && top < viewBottom + 2) {
 			if (visible.length === 0) {
 				firstTop = top;
+				startIndex = i;
 			}
 			visible.push(neighborPages[i]);
 		}
@@ -102,12 +112,16 @@ export function computeMultiPageSwipePreview<
 	if (visible.length === 0) {
 		return {
 			pages: neighborPages.slice(0, 3),
+			startIndex: 0,
+			totalPages,
 			offsetY: Math.round(startY),
 		};
 	}
 
 	return {
 		pages: visible,
+		startIndex,
+		totalPages,
 		offsetY: Math.round(firstTop - scrollTop),
 	};
 }

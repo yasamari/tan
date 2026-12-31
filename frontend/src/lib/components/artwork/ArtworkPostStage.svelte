@@ -567,7 +567,12 @@
 						mode="post-stage"
 						imageSrc={prevSrc}
 						preview={prevPreview}
+						singlePage={displayPrevPages?.length === 1
+							? displayPrevPages[0]
+							: undefined}
 						{variant}
+						{sheetMode}
+						{immersive}
 						onImageLoad={markImageLoaded}
 					/>
 				{/if}
@@ -577,7 +582,12 @@
 						mode="post-stage"
 						imageSrc={nextSrc}
 						preview={nextPreview}
+						singlePage={displayNextPages?.length === 1
+							? displayNextPages[0]
+							: undefined}
 						{variant}
+						{sheetMode}
+						{immersive}
 						onImageLoad={markImageLoaded}
 					/>
 				{/if}

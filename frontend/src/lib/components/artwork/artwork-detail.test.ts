@@ -153,6 +153,8 @@ describe('artwork-detail helpers', () => {
 			undefined,
 		);
 		expect(topPreview.pages.map((p) => p.id)).toEqual(['p0']);
+		expect(topPreview.startIndex).toBe(0);
+		expect(topPreview.totalPages).toBe(3);
 		expect(topPreview.offsetY).toBe(0);
 
 		const restoredPreview = computeMultiPageSwipePreview(
@@ -164,6 +166,8 @@ describe('artwork-detail helpers', () => {
 			1608,
 		);
 		expect(restoredPreview.pages.map((p) => p.id)).toEqual(['p2']);
+		expect(restoredPreview.startIndex).toBe(2);
+		expect(restoredPreview.totalPages).toBe(3);
 		expect(restoredPreview.offsetY).toBe(0);
 	});
 

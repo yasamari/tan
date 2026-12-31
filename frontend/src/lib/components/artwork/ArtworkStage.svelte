@@ -341,7 +341,12 @@
 						mode="stage"
 						imageSrc={prevSrc}
 						preview={prevPreview}
+						singlePage={displayPrevPages?.length === 1
+							? displayPrevPages[0]
+							: undefined}
 						variant={activeVariant}
+						{sheetMode}
+						{immersive}
 						onImageLoad={markImageLoaded}
 					/>
 				{/if}
@@ -465,7 +470,12 @@
 						mode="stage"
 						imageSrc={nextSrc}
 						preview={nextPreview}
+						singlePage={displayNextPages?.length === 1
+							? displayNextPages[0]
+							: undefined}
 						variant={activeVariant}
+						{sheetMode}
+						{immersive}
 						onImageLoad={markImageLoaded}
 					/>
 				{/if}

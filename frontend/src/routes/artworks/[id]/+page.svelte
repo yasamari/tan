@@ -409,6 +409,36 @@
 		loader.applyTagsUpdate(target.id, nextTags);
 	}
 
+	function syncNeighborPagesFavorite(
+		targetId: string,
+		isFavorite: boolean,
+		favoritedAt?: string,
+	) {
+		let changed = false;
+		const next: Record<string, ArtworkPageSummaryResponse[]> = {};
+		for (const [key, list] of Object.entries(neighborPagesById)) {
+			if (list.some((p) => p.id === targetId)) {
+				changed = true;
+				next[key] = list.map((p) =>
+					p.id === targetId
+						? {
+								...p,
+								is_favorite: isFavorite,
+								favorited_at: isFavorite
+									? (favoritedAt ?? p.favorited_at)
+									: undefined,
+							}
+						: p,
+				);
+			} else {
+				next[key] = list;
+			}
+		}
+		if (changed) {
+			neighborPagesById = next;
+		}
+	}
+
 	async function toggleFavorite(explicitPageId?: string) {
 		const target = explicitPageId
 			? findArtworkPage(detail, explicitPageId)
@@ -418,16 +448,20 @@
 		const nextFavorite = !target.is_favorite;
 		favoriteBusyIds.add(targetId);
 		loader.applyFavoriteUpdate(targetId, nextFavorite);
+		syncNeighborPagesFavorite(targetId, nextFavorite);
 		try {
 			if (nextFavorite) {
 				const res = await favoriteImage(targetId);
 				loader.applyFavoriteUpdate(targetId, res.is_favorite, res.favorited_at);
+				syncNeighborPagesFavorite(targetId, res.is_favorite, res.favorited_at);
 			} else {
 				const res = await unfavoriteImage(targetId);
 				loader.applyFavoriteUpdate(targetId, res.is_favorite);
+				syncNeighborPagesFavorite(targetId, res.is_favorite);
 			}
 		} catch (err: unknown) {
 			loader.applyFavoriteUpdate(targetId, !nextFavorite, target.favorited_at);
+			syncNeighborPagesFavorite(targetId, !nextFavorite, target.favorited_at);
 			if (err instanceof ApiError && err.status === 401) {
 				auth.clearSession();
 				await goto('/login', { replaceState: true });
