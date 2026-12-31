@@ -37,8 +37,10 @@
 		sheetMode = false,
 		immersive = false,
 		showNavButtons = true,
+		favoriteBusy = false,
 		onTapStage,
 		onNavigate,
+		onToggleFavorite,
 		showOriginal = $bindable(false),
 		zoomActual = $bindable(false),
 		lightboxOpen = $bindable(false),
@@ -53,8 +55,10 @@
 		sheetMode?: boolean;
 		immersive?: boolean;
 		showNavButtons?: boolean;
+		favoriteBusy?: boolean;
 		onTapStage?: () => void;
 		onNavigate?: (href: string) => void;
+		onToggleFavorite?: () => void;
 		showOriginal?: boolean;
 		zoomActual?: boolean;
 		lightboxOpen?: boolean;
@@ -91,7 +95,13 @@
 			nextPages,
 		}),
 		onNavigate: navigateNeighbor,
-		onTap: () => onTapStage?.(),
+		onTap: () => {
+			if (sheetMode) {
+				lightboxOpen = true;
+				return;
+			}
+			onTapStage?.();
+		},
 		ignoreSelector: 'button, a, .stage-nav-slot',
 		edgeResistance: 0.28,
 	});
@@ -234,11 +244,7 @@
 
 		if (event.key === 'f' || event.key === 'F') {
 			event.preventDefault();
-			if (sheetMode) {
-				onTapStage?.();
-			} else {
-				lightboxOpen = !lightboxOpen;
-			}
+			lightboxOpen = !lightboxOpen;
 			return;
 		}
 		if (event.key === 'ArrowLeft' && prevHref) {
@@ -428,6 +434,8 @@
 	{activeDims}
 	{hiddenBySafeMode}
 	{currentImgLoaded}
+	isFavorite={page.is_favorite}
+	{favoriteBusy}
 	{prevId}
 	{nextId}
 	{prevHref}
@@ -436,6 +444,7 @@
 	enableSwipe
 	onNavigate={navigateNeighbor}
 	onImageLoad={markImageLoaded}
+	{onToggleFavorite}
 />
 
 <style>

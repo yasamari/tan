@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { Button, Dialog, Divider, LoadingIndicator } from 'noph-ui';
 	import { tick, untrack } from 'svelte';
+	import { SvelteSet } from 'svelte/reactivity';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
 		deleteImage,
@@ -73,7 +74,7 @@
 	let lightboxOpen = $state(false);
 	let deleteDialogOpen = $state(false);
 	let deleting = $state(false);
-	let favoriteBusy = $state(false);
+	const favoriteBusyIds = new SvelteSet<string>();
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
 	let keepPreviousForId: string | null = null;
@@ -94,6 +95,9 @@
 	let pages = $derived(detail?.pages ?? []);
 	let isMultiPage = $derived(pages.length > 1);
 	let activePage = $derived(findArtworkPage(detail, activePageId || imageId));
+	let activeFavoriteBusy = $derived(
+		Boolean(activePage && favoriteBusyIds.has(activePage.id)),
+	);
 	let effectiveImageId = $derived(activePage?.id ?? imageId);
 	let activePageIndex = $derived(
 		isMultiPage
@@ -246,9 +250,7 @@
 	});
 
 	$effect(() => {
-		return viewport.observe(() => {
-			lightboxOpen = false;
-		});
+		return viewport.observe();
 	});
 
 	$effect.pre(() => {
@@ -407,12 +409,14 @@
 		loader.applyTagsUpdate(target.id, nextTags);
 	}
 
-	async function toggleFavorite() {
-		const target = activePage;
-		if (!target || favoriteBusy) return;
+	async function toggleFavorite(explicitPageId?: string) {
+		const target = explicitPageId
+			? findArtworkPage(detail, explicitPageId)
+			: activePage;
+		if (!target || favoriteBusyIds.has(target.id)) return;
 		const targetId = target.id;
 		const nextFavorite = !target.is_favorite;
-		favoriteBusy = true;
+		favoriteBusyIds.add(targetId);
 		loader.applyFavoriteUpdate(targetId, nextFavorite);
 		try {
 			if (nextFavorite) {
@@ -433,7 +437,7 @@
 				err instanceof ApiError ? err.detail : 'お気に入りの更新に失敗しました',
 			);
 		} finally {
-			favoriteBusy = false;
+			favoriteBusyIds.delete(targetId);
 		}
 	}
 
@@ -505,7 +509,7 @@
 		{isSimilarContext}
 		hasDetail={Boolean(detail)}
 		isFavorite={Boolean(activePage?.is_favorite)}
-		{favoriteBusy}
+		favoriteBusy={activeFavoriteBusy}
 		downloadImageId={effectiveImageId}
 		downloadFilename={activePage?.original_filename ?? 'artwork'}
 		{sourceUrl}
@@ -578,13 +582,12 @@
 							restoreScrollY={pendingScrollRestore?.imageId === loadedPageId
 								? pendingScrollRestore.scrollY
 								: undefined}
-							onTapStage={viewport.useBottomSheet
-								? () => viewport.toggleImmersive()
-								: undefined}
+							{favoriteBusyIds}
 							onNavigate={navigateNeighbor}
 							onActivePageChange={(id) => {
 								activePageId = id;
 							}}
+							onTogglePageFavorite={(id) => void toggleFavorite(id)}
 							bind:showOriginal
 							bind:zoomActual
 							bind:lightboxOpen
@@ -601,10 +604,9 @@
 							sheetMode={viewport.useBottomSheet}
 							immersive={viewport.useBottomSheet && viewport.immersiveMode}
 							showNavButtons={!viewport.isTouchDevice}
-							onTapStage={viewport.useBottomSheet
-								? () => viewport.toggleImmersive()
-								: undefined}
+							favoriteBusy={activeFavoriteBusy}
 							onNavigate={navigateNeighbor}
+							onToggleFavorite={() => void toggleFavorite()}
 							bind:showOriginal
 							bind:zoomActual
 							bind:lightboxOpen
@@ -678,7 +680,8 @@
 		currentId={effectiveImageId}
 		{sourceUrl}
 		isFavorite={Boolean(activePage?.is_favorite)}
-		{favoriteBusy}
+		favoriteBusy={activeFavoriteBusy}
+		showFavoriteFab={!isMultiPage}
 		hidden={viewport.immersiveMode}
 		onToggleFavorite={() => void toggleFavorite()}
 	/>

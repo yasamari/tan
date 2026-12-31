@@ -10,6 +10,7 @@
 		sourceUrl,
 		isFavorite = false,
 		favoriteBusy = false,
+		showFavoriteFab = true,
 		hidden = false,
 		onToggleFavorite,
 	}: {
@@ -17,6 +18,7 @@
 		sourceUrl?: string;
 		isFavorite?: boolean;
 		favoriteBusy?: boolean;
+		showFavoriteFab?: boolean;
 		hidden?: boolean;
 		onToggleFavorite?: () => void;
 	} = $props();
@@ -87,26 +89,28 @@
 		</IconButton>
 	</Toolbar>
 
-	<Fab
-		type="button"
-		size="s"
-		variant="secondary-container"
-		class={[
-			'artwork-fav-fab',
-			isFavorite && 'artwork-fav-fab-active',
-			favoriteBusy && 'artwork-fav-fab-busy',
-		]}
-		label={favoriteLabel}
-		aria-pressed={isFavorite}
-		aria-disabled={favoriteBusy ? 'true' : undefined}
-		onclick={() => {
-			if (!favoriteBusy) onToggleFavorite?.();
-		}}
-	>
-		{#snippet icon()}
-			<Icon>favorite</Icon>
-		{/snippet}
-	</Fab>
+	{#if showFavoriteFab}
+		<Fab
+			type="button"
+			size="s"
+			variant="secondary-container"
+			class={[
+				'artwork-fav-fab',
+				isFavorite && 'artwork-fav-fab-active',
+				favoriteBusy && 'artwork-fav-fab-busy',
+			]}
+			label={favoriteLabel}
+			aria-pressed={isFavorite}
+			aria-disabled={favoriteBusy ? 'true' : undefined}
+			onclick={() => {
+				if (!favoriteBusy) onToggleFavorite?.();
+			}}
+		>
+			{#snippet icon()}
+				<Icon>favorite</Icon>
+			{/snippet}
+		</Fab>
+	{/if}
 </div>
 
 <style>

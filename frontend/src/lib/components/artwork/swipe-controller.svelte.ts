@@ -15,7 +15,7 @@ export interface HorizontalSwipeCallbacks<TSnapshot extends SwipeSnapshotBase> {
 	getViewportWidth: () => number;
 	createSnapshot: () => TSnapshot;
 	onNavigate: (href: string) => void;
-	onTap?: () => void;
+	onTap?: (event: PointerEvent) => void;
 	onCommittedFinished?: () => void;
 	ignoreSelector?: string;
 	edgeResistance?: number;
@@ -348,7 +348,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 				this.axis === 'pending' &&
 				!this.dragging
 			) {
-				this.cb.onTap?.();
+				this.cb.onTap?.(event);
 			}
 			return;
 		}
@@ -366,7 +366,7 @@ export class HorizontalSwipeController<TSnapshot extends SwipeSnapshotBase> {
 		if (this.axis !== 'horizontal') {
 			this.axis = 'pending';
 			if (wasTapCandidate && event.type === 'pointerup') {
-				this.cb.onTap?.();
+				this.cb.onTap?.(event);
 			}
 			return;
 		}

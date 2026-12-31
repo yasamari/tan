@@ -4,7 +4,6 @@
 	import { untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import { imageFileUrl } from '#lib/api/media-url.ts';
-	import { navigateNeighborLink } from '#lib/components/artwork/artwork-detail.ts';
 	import StageNavButtons from '#lib/components/artwork/StageNavButtons.svelte';
 	import { HorizontalSwipeController } from '#lib/components/artwork/swipe-controller.svelte.ts';
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
@@ -21,35 +20,47 @@
 		showOriginal = $bindable(false),
 		imageId,
 		title,
+		pageCounter,
 		placeholderUrl,
 		activeDims,
 		hiddenBySafeMode = false,
 		currentImgLoaded = false,
+		isFavorite = false,
+		favoriteBusy = false,
 		prevId,
 		nextId,
 		prevHref,
 		nextHref,
+		prevHiddenBySafeMode = false,
+		nextHiddenBySafeMode = false,
 		showNavButtons = true,
 		enableSwipe = false,
 		onNavigate,
 		onImageLoad,
+		onToggleFavorite,
 	}: {
 		open?: boolean;
 		showOriginal?: boolean;
 		imageId: string;
 		title: string;
+		pageCounter?: string;
 		placeholderUrl?: string | null;
 		activeDims?: { width: number; height: number };
 		hiddenBySafeMode?: boolean;
 		currentImgLoaded?: boolean;
+		isFavorite?: boolean;
+		favoriteBusy?: boolean;
 		prevId?: string;
 		nextId?: string;
 		prevHref?: string;
 		nextHref?: string;
+		prevHiddenBySafeMode?: boolean;
+		nextHiddenBySafeMode?: boolean;
 		showNavButtons?: boolean;
 		enableSwipe?: boolean;
 		onNavigate?: (href: string) => void;
 		onImageLoad?: (url: string) => void;
+		onToggleFavorite?: () => void;
 	} = $props();
 
 	const loadedUrls = new SvelteSet<string>();
@@ -59,6 +70,7 @@
 	let trackElement = $state<HTMLDivElement | undefined>(undefined);
 	let currentSlideElement = $state<HTMLDivElement | undefined>(undefined);
 	let lightboxImgElement = $state<HTMLImageElement | undefined>(undefined);
+	let chromeHidden = $state(false);
 	let prevOpen = untrack(() => open);
 
 	function navigateTo(href: string) {
@@ -82,6 +94,16 @@
 			nextId,
 		}),
 		onNavigate: navigateTo,
+		onTap: (event) => {
+			if (event.pointerType === 'touch') {
+				chromeHidden = !chromeHidden;
+				return;
+			}
+			const target = event.target as Element | null;
+			if (target?.closest('.lightbox-image')) {
+				chromeHidden = !chromeHidden;
+			}
+		},
 		ignoreSelector: 'button, a, .lightbox-header, .lightbox-nav-slot',
 	});
 
@@ -95,7 +117,7 @@
 	let displayNextId = $derived(swipe.frozen ? swipe.frozen.nextId : nextId);
 
 	let prevSrc = $derived(
-		enableSwipe && displayPrevId
+		enableSwipe && displayPrevId && !prevHiddenBySafeMode
 			? imageFileUrl(displayPrevId, activeVariant)
 			: undefined,
 	);
@@ -123,7 +145,7 @@
 		return undefined;
 	});
 	let nextSrc = $derived(
-		enableSwipe && displayNextId
+		enableSwipe && displayNextId && !nextHiddenBySafeMode
 			? imageFileUrl(displayNextId, activeVariant)
 			: undefined,
 	);
@@ -159,6 +181,7 @@
 		untrack(() => {
 			if (nextOpen === prevOpen) return;
 			prevOpen = nextOpen;
+			chromeHidden = false;
 			swipe.reset();
 		});
 	});
@@ -194,41 +217,70 @@
 			event.target === trackElement ||
 			event.target === currentSlideElement
 		) {
+			if (
+				typeof window !== 'undefined' &&
+				window.matchMedia('(hover: none) and (pointer: coarse)').matches
+			) {
+				return;
+			}
 			open = false;
 		}
 	}}
 	onkeydown={(event) => {
 		if (event.key === 'Escape') {
 			open = false;
+			return;
+		}
+		if (event.metaKey || event.ctrlKey || event.altKey) return;
+		if (event.key === 'ArrowLeft' && prevHref) {
+			event.preventDefault();
+			event.stopPropagation();
+			navigateTo(prevHref);
+			return;
+		}
+		if (event.key === 'ArrowRight' && nextHref) {
+			event.preventDefault();
+			event.stopPropagation();
+			navigateTo(nextHref);
 		}
 	}}
 >
-	<div class="lightbox-header">
-		<span class="lightbox-title">{title}</span>
+	<div
+		class={['lightbox-header', chromeHidden && 'lightbox-chrome-hidden']}
+		inert={chromeHidden}
+		aria-hidden={chromeHidden ? 'true' : undefined}
+	>
+		<div class="lightbox-leading">
+			<IconButton
+				type="button"
+				aria-label="プレビューに戻る"
+				title="戻る (Esc)"
+				onclick={() => {
+					open = false;
+				}}
+			>
+				<Icon>arrow_back</Icon>
+			</IconButton>
+			<div class="lightbox-heading">
+				{#if pageCounter}
+					<span class="lightbox-counter">{pageCounter}</span>
+				{/if}
+				<span class="lightbox-title">{title}</span>
+			</div>
+		</div>
 		<div class="lightbox-actions">
-			{#if showNavButtons && (prevHref || nextHref)}
-				<div class="lightbox-header-nav">
-					<IconButton
-						href={prevHref}
-						disabled={!prevHref}
-						aria-label="前の作品"
-						title="前の作品 (←)"
-						onclick={(event) =>
-							navigateNeighborLink(event, prevHref, onNavigate)}
-					>
-						<Icon>arrow_back</Icon>
-					</IconButton>
-					<IconButton
-						href={nextHref}
-						disabled={!nextHref}
-						aria-label="次の作品"
-						title="次の作品 (→)"
-						onclick={(event) =>
-							navigateNeighborLink(event, nextHref, onNavigate)}
-					>
-						<Icon>arrow_forward</Icon>
-					</IconButton>
-				</div>
+			{#if onToggleFavorite}
+				<IconButton
+					type="button"
+					class={isFavorite ? 'lightbox-fav-active' : undefined}
+					disabled={favoriteBusy}
+					aria-pressed={isFavorite}
+					aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+					title={isFavorite ? 'お気に入りを解除 (L)' : 'お気に入りに追加 (L)'}
+					onclick={() => onToggleFavorite?.()}
+				>
+					<Icon>favorite</Icon>
+				</IconButton>
 			{/if}
 			<IconButton
 				type="button"
@@ -252,7 +304,7 @@
 		</div>
 	</div>
 
-	{#if showNavButtons}
+	{#if showNavButtons && !chromeHidden}
 		<StageNavButtons {prevHref} {nextHref} variant="lightbox" {onNavigate} />
 	{/if}
 
@@ -420,11 +472,57 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 1rem;
-		padding: max(0.5rem, env(safe-area-inset-top)) 1rem 0.5rem;
-		background-color: transparent;
+		gap: 0.75rem;
+		padding: max(0.5rem, env(safe-area-inset-top)) 0.75rem 0.5rem;
+		background: linear-gradient(
+			to bottom,
+			rgba(0, 0, 0, 0.58) 0%,
+			rgba(0, 0, 0, 0) 100%
+		);
 		pointer-events: none;
+		transform: translateY(0);
+		opacity: 1;
 		--np-icon-button-icon-color: #f7fafe;
+	}
+
+	.lightbox-chrome-hidden {
+		transform: translateY(-100%);
+		opacity: 0;
+		pointer-events: none;
+	}
+
+	@media (prefers-reduced-motion: no-preference) {
+		.lightbox-header {
+			transition:
+				transform var(--np-motion-expressive-default-effects),
+				opacity var(--np-motion-expressive-default-effects);
+		}
+	}
+
+	.lightbox-leading {
+		display: flex;
+		align-items: center;
+		gap: 0.25rem;
+		min-width: 0;
+		pointer-events: auto;
+	}
+
+	.lightbox-heading {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+		min-width: 0;
+	}
+
+	.lightbox-counter {
+		flex: none;
+		padding: 0.125rem 0.5rem;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(255, 255, 255, 0.16);
+		font-size: 0.75rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		color: #f7fafe;
 	}
 
 	.lightbox-title {
@@ -446,16 +544,13 @@
 		filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
 	}
 
-	.lightbox-header-nav {
-		display: flex;
-		align-items: center;
-		gap: 0.25rem;
+	.lightbox-actions :global(.lightbox-fav-active) {
+		--np-icon-button-icon-color: #ff859d;
+		color: #ff859d;
 	}
 
-	@media (width >= 600px) {
-		.lightbox-header-nav {
-			display: none;
-		}
+	.lightbox-actions :global(.lightbox-fav-active .np-icon) {
+		font-variation-settings: "FILL" 1;
 	}
 
 	.lightbox-body {

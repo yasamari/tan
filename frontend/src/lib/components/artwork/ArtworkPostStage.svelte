@@ -44,9 +44,11 @@
 		startAtTop = false,
 		skipInitialScroll = false,
 		restoreScrollY,
+		favoriteBusyIds,
 		onTapStage,
 		onNavigate,
 		onActivePageChange,
+		onTogglePageFavorite,
 		showOriginal = $bindable(false),
 		zoomActual = $bindable(false),
 		lightboxOpen = $bindable(false),
@@ -67,9 +69,11 @@
 		startAtTop?: boolean;
 		skipInitialScroll?: boolean;
 		restoreScrollY?: number;
+		favoriteBusyIds?: ReadonlySet<string>;
 		onTapStage?: () => void;
 		onNavigate?: (href: string) => void;
 		onActivePageChange?: (pageId: string) => void;
+		onTogglePageFavorite?: (pageId: string) => void;
 		showOriginal?: boolean;
 		zoomActual?: boolean;
 		lightboxOpen?: boolean;
@@ -85,6 +89,8 @@
 	let viewportHeight = $state(
 		typeof window !== 'undefined' ? window.innerHeight : 0,
 	);
+	let prevLightboxOpen = untrack(() => lightboxOpen);
+	let lightboxOpenedPageId: string | null = null;
 
 	function navigateNeighbor(href: string) {
 		if (onNavigate) {
@@ -94,8 +100,29 @@
 		void goto(href, { replace: true });
 	}
 
+	function handleStageTap(event: PointerEvent) {
+		const target = event.target as Element | null;
+		const tappedPageId = target?.closest<HTMLElement>('[data-post-page-id]')
+			?.dataset.postPageId;
+		if (tappedPageId) {
+			onActivePageChange?.(tappedPageId);
+			if (sheetMode) {
+				lightboxOpen = true;
+				return;
+			}
+		}
+		onTapStage?.();
+	}
+
+	function handleLightboxNavigate(href: string) {
+		const targetId = href.replace(/^#post-page-/, '');
+		if (targetId && pages.some((p) => p.id === targetId)) {
+			onActivePageChange?.(targetId);
+		}
+	}
+
 	const swipe = new HorizontalSwipeController<PostSwipeSnapshot>({
-		canSwipe: () => !zoomActual,
+		canSwipe: () => !zoomActual && !lightboxOpen,
 		getPrev: () => ({ id: prevId, href: prevHref }),
 		getNext: () => ({ id: nextId, href: nextHref }),
 		getViewportWidth: () =>
@@ -110,7 +137,7 @@
 			nextPages,
 		}),
 		onNavigate: navigateNeighbor,
-		onTap: () => onTapStage?.(),
+		onTap: handleStageTap,
 		onCommittedFinished: () => {
 			if (typeof window === 'undefined') return;
 			const targetScrollY = restoreScrollY ?? (startAtTop ? 0 : undefined);
@@ -126,7 +153,7 @@
 				});
 			});
 		},
-		ignoreSelector: 'button, a, .stage-nav-slot',
+		ignoreSelector: 'button, a, .stage-nav-slot, .post-page-overlay',
 		edgeResistance: 0.25,
 	});
 
@@ -198,8 +225,19 @@
 			swipe.offset !== 0 ||
 			Boolean(swipe.frozen),
 	);
-	let activePage = $derived(
-		pages.find((p) => p.id === activePageId) ?? pages[0],
+	let activePageIndex = $derived.by(() => {
+		const idx = pages.findIndex((p) => p.id === activePageId);
+		return Math.max(idx, 0);
+	});
+	let activePage = $derived(pages[activePageIndex] ?? pages[0]);
+	let lightboxPrevPage = $derived(
+		activePageIndex > 0 ? pages[activePageIndex - 1] : undefined,
+	);
+	let lightboxNextPage = $derived(
+		activePageIndex < pages.length - 1 ? pages[activePageIndex + 1] : undefined,
+	);
+	let lightboxPageCounter = $derived(
+		pages.length > 1 ? `${activePageIndex + 1} / ${pages.length}` : undefined,
 	);
 	let activePageHiddenBySafeMode = $derived(
 		safeMode.enabled && !isSafeRating(activePage?.rating),
@@ -263,6 +301,28 @@
 	});
 
 	$effect(() => {
+		const nextOpen = lightboxOpen;
+		untrack(() => {
+			if (nextOpen === prevLightboxOpen) return;
+			prevLightboxOpen = nextOpen;
+			if (nextOpen) {
+				swipe.reset();
+				lightboxOpenedPageId = activePage?.id ?? null;
+			} else if (
+				lightboxOpenedPageId &&
+				activePage?.id &&
+				activePage.id !== lightboxOpenedPageId &&
+				typeof document !== 'undefined'
+			) {
+				document
+					.getElementById(`post-page-${activePage.id}`)
+					?.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+				lightboxOpenedPageId = null;
+			}
+		});
+	});
+
+	$effect(() => {
 		if (!zoomActual) return;
 		untrack(() => {
 			swipe.reset();
@@ -313,7 +373,7 @@
 		}
 	});
 
-	// Track which page currently occupies the most viewport height.
+	// Track which page currently occupies the most viewport fraction (respecting top/bottom extremes).
 	$effect(() => {
 		const currentPages = pages;
 		const root = streamElement;
@@ -325,15 +385,41 @@
 
 		const evaluateActivePage = () => {
 			rafId = null;
+			if (untrack(() => lightboxOpen)) return;
 			const nodes = root.querySelectorAll<HTMLElement>('[data-post-page-id]');
 			if (nodes.length === 0) return;
 
 			const topInset = sheetMode ? 0 : 64;
 			const viewportH = window.innerHeight;
 			const viewportMid = topInset + (viewportH - topInset) / 2;
+			const maxScroll = Math.max(
+				0,
+				document.documentElement.scrollHeight - viewportH,
+			);
+
+			if (maxScroll <= 4) {
+				// All pages fit inside a single viewport; do not override explicit tap selection.
+				return;
+			}
+
+			if (window.scrollY <= 4) {
+				const firstId = nodes[0]?.dataset.postPageId;
+				if (firstId && firstId !== untrack(() => activePageId)) {
+					onActivePageChange?.(firstId);
+				}
+				return;
+			}
+
+			if (window.scrollY >= maxScroll - 4) {
+				const lastId = nodes[nodes.length - 1]?.dataset.postPageId;
+				if (lastId && lastId !== untrack(() => activePageId)) {
+					onActivePageChange?.(lastId);
+				}
+				return;
+			}
 
 			let bestId = '';
-			let bestVisible = -1;
+			let bestScore = -1;
 			let bestDist = Number.POSITIVE_INFINITY;
 
 			for (const node of nodes) {
@@ -343,13 +429,15 @@
 				const visTop = Math.max(rect.top, topInset);
 				const visBottom = Math.min(rect.bottom, viewportH);
 				const visHeight = Math.max(0, visBottom - visTop);
+				const ratio =
+					visHeight / Math.max(1, Math.min(rect.height, viewportH - topInset));
 				const centerDist = Math.abs((rect.top + rect.bottom) / 2 - viewportMid);
 
 				if (
-					visHeight > bestVisible + 1 ||
-					(Math.abs(visHeight - bestVisible) <= 1 && centerDist < bestDist)
+					ratio > bestScore + 0.02 ||
+					(Math.abs(ratio - bestScore) <= 0.02 && centerDist < bestDist)
 				) {
-					bestVisible = visHeight;
+					bestScore = ratio;
 					bestDist = centerDist;
 					bestId = id;
 				}
@@ -387,10 +475,18 @@
 
 		if (event.key === 'f' || event.key === 'F') {
 			event.preventDefault();
-			if (sheetMode) {
-				onTapStage?.();
-			} else {
-				lightboxOpen = !lightboxOpen;
+			lightboxOpen = !lightboxOpen;
+			return;
+		}
+		if (lightboxOpen) {
+			if (event.key === 'ArrowLeft' && lightboxPrevPage) {
+				event.preventDefault();
+				onActivePageChange?.(lightboxPrevPage.id);
+				return;
+			}
+			if (event.key === 'ArrowRight' && lightboxNextPage) {
+				event.preventDefault();
+				onActivePageChange?.(lightboxNextPage.id);
 			}
 			return;
 		}
@@ -581,6 +677,37 @@
 							<Icon>broken_image</Icon>
 						</div>
 					{/if}
+
+					{#if displayPages.length > 1 && !immersive}
+						<div class="post-page-overlay">
+							<span class="post-page-index-pill">
+								{idx + 1} / {displayPages.length}
+							</span>
+							{#if onTogglePageFavorite}
+								<button
+									type="button"
+									class={[
+										'post-page-fav-btn',
+										page.is_favorite && 'post-page-fav-btn-active',
+									]}
+									disabled={favoriteBusyIds?.has(page.id) ?? false}
+									aria-pressed={page.is_favorite}
+									aria-label={page.is_favorite
+										? `${idx + 1} ページ目のお気に入りを解除`
+										: `${idx + 1} ページ目をお気に入りに追加`}
+									title={page.is_favorite
+										? 'お気に入りを解除'
+										: 'お気に入りに追加'}
+									onclick={(event) => {
+										event.stopPropagation();
+										onTogglePageFavorite?.(page.id);
+									}}
+								>
+									<Icon>favorite</Icon>
+								</button>
+							{/if}
+						</div>
+					{/if}
 				</div>
 			</figure>
 		{/each}
@@ -597,13 +724,38 @@
 		bind:showOriginal
 		imageId={activePage.id}
 		title={activeTitle}
+		pageCounter={lightboxPageCounter}
 		placeholderUrl={activePagePlaceholderUrl}
 		activeDims={activePageDims}
 		hiddenBySafeMode={activePageHiddenBySafeMode}
 		currentImgLoaded={activePageImgLoaded}
-		showNavButtons={false}
-		enableSwipe={false}
+		isFavorite={activePage.is_favorite}
+		favoriteBusy={favoriteBusyIds?.has(activePage.id) ?? false}
+		prevId={lightboxPrevPage?.id}
+		nextId={lightboxNextPage?.id}
+		prevHref={lightboxPrevPage
+			? `#post-page-${lightboxPrevPage.id}`
+			: undefined}
+		nextHref={lightboxNextPage
+			? `#post-page-${lightboxNextPage.id}`
+			: undefined}
+		prevHiddenBySafeMode={Boolean(
+			lightboxPrevPage &&
+				safeMode.enabled &&
+				!isSafeRating(lightboxPrevPage.rating),
+		)}
+		nextHiddenBySafeMode={Boolean(
+			lightboxNextPage &&
+				safeMode.enabled &&
+				!isSafeRating(lightboxNextPage.rating),
+		)}
+		{showNavButtons}
+		enableSwipe
+		onNavigate={handleLightboxNavigate}
 		onImageLoad={markImageLoaded}
+		onToggleFavorite={onTogglePageFavorite
+			? () => onTogglePageFavorite?.(activePage.id)
+			: undefined}
 	/>
 {/if}
 
@@ -767,6 +919,68 @@
 		text-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
 		pointer-events: none;
 		--np-icon-size: 1.25rem;
+	}
+
+	.post-page-overlay {
+		position: absolute;
+		inset-inline: 0.625rem;
+		inset-block-end: 0.625rem;
+		z-index: 3;
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+		pointer-events: none;
+	}
+
+	.post-page-index-pill {
+		padding: 0.1875rem 0.5rem;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.56);
+		color: #f7fafe;
+		font-size: 0.75rem;
+		font-weight: 600;
+		font-variant-numeric: tabular-nums;
+		backdrop-filter: blur(6px);
+	}
+
+	.post-page-fav-btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		border: none;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.58);
+		color: #f7fafe;
+		cursor: pointer;
+		pointer-events: auto;
+		backdrop-filter: blur(6px);
+		transition:
+			transform var(--np-motion-expressive-fast-spatial),
+			background-color var(--np-motion-expressive-fast-effects),
+			color var(--np-motion-expressive-fast-effects);
+		--np-icon-size: 1.25rem;
+	}
+
+	.post-page-fav-btn:active {
+		transform: scale(0.92);
+	}
+
+	.post-page-fav-btn:disabled {
+		opacity: 0.55;
+		cursor: default;
+	}
+
+	.post-page-fav-btn-active {
+		background-color: rgba(111, 29, 53, 0.86);
+		color: #ffb2c3;
+	}
+
+	.post-page-fav-btn-active :global(.np-icon) {
+		font-variation-settings: "FILL" 1;
 	}
 
 	.variant-pill {
