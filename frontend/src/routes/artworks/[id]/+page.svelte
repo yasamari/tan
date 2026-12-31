@@ -679,11 +679,7 @@
 	<ArtworkMobileToolbar
 		currentId={effectiveImageId}
 		{sourceUrl}
-		isFavorite={Boolean(activePage?.is_favorite)}
-		favoriteBusy={activeFavoriteBusy}
-		showFavoriteFab={!isMultiPage}
 		hidden={viewport.immersiveMode}
-		onToggleFavorite={() => void toggleFavorite()}
 	/>
 {/if}
 

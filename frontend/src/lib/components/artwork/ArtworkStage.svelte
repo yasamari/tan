@@ -432,6 +432,30 @@
 								>
 							{/key}
 						{/if}
+
+						{#if sheetMode && !immersive && onToggleFavorite}
+							<button
+								type="button"
+								class={[
+									'stage-fav-btn',
+									page.is_favorite && 'stage-fav-btn-active',
+								]}
+								disabled={favoriteBusy}
+								aria-pressed={page.is_favorite}
+								aria-label={page.is_favorite
+									? 'お気に入りを解除'
+									: 'お気に入りに追加'}
+								title={page.is_favorite
+									? 'お気に入りを解除'
+									: 'お気に入りに追加'}
+								onclick={(event) => {
+									event.stopPropagation();
+									onToggleFavorite?.();
+								}}
+							>
+								<Icon>favorite</Icon>
+							</button>
+						{/if}
 					</div>
 				</div>
 
@@ -654,6 +678,49 @@
 		max-height: none;
 		width: auto;
 		height: auto;
+	}
+
+	.stage-fav-btn {
+		position: absolute;
+		inset-inline-end: 0.625rem;
+		inset-block-end: 0.625rem;
+		z-index: 3;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2.25rem;
+		height: 2.25rem;
+		padding: 0;
+		border: none;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.58);
+		color: #f7fafe;
+		cursor: pointer;
+		pointer-events: auto;
+		backdrop-filter: blur(6px);
+		transition:
+			transform var(--np-motion-expressive-fast-spatial),
+			background-color var(--np-motion-expressive-fast-effects),
+			color var(--np-motion-expressive-fast-effects);
+		--np-icon-size: 1.25rem;
+	}
+
+	.stage-fav-btn:active {
+		transform: scale(0.92);
+	}
+
+	.stage-fav-btn:disabled {
+		opacity: 0.55;
+		cursor: default;
+	}
+
+	.stage-fav-btn-active {
+		background-color: rgba(111, 29, 53, 0.86);
+		color: #ffb2c3;
+	}
+
+	.stage-fav-btn-active :global(.np-icon) {
+		font-variation-settings: "FILL" 1;
 	}
 
 	.variant-pill {

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { Fab, IconButton, Toolbar } from 'noph-ui';
+	import { IconButton, Toolbar } from 'noph-ui';
 	import { Icon } from 'noph-ui/icons';
 	import { artworkSubPageHref } from '#lib/components/artwork/artwork-detail.ts';
 	import { isPlainLeftClick } from '#lib/library/events.svelte.ts';
@@ -8,19 +8,11 @@
 	let {
 		currentId,
 		sourceUrl,
-		isFavorite = false,
-		favoriteBusy = false,
-		showFavoriteFab = true,
 		hidden = false,
-		onToggleFavorite,
 	}: {
 		currentId: string;
 		sourceUrl?: string;
-		isFavorite?: boolean;
-		favoriteBusy?: boolean;
-		showFavoriteFab?: boolean;
 		hidden?: boolean;
-		onToggleFavorite?: () => void;
 	} = $props();
 
 	function handleSubPageClick(event: MouseEvent, href: string) {
@@ -34,9 +26,6 @@
 	let detailsHref = $derived(artworkSubPageHref(currentId, 'details'));
 	let tagsHref = $derived(artworkSubPageHref(currentId, 'tags'));
 	let similarHref = $derived(artworkSubPageHref(currentId, 'similar'));
-	let favoriteLabel = $derived(
-		isFavorite ? 'お気に入りを解除' : 'お気に入りに追加',
-	);
 </script>
 
 <div
@@ -88,29 +77,6 @@
 			<Icon>auto_awesome</Icon>
 		</IconButton>
 	</Toolbar>
-
-	{#if showFavoriteFab}
-		<Fab
-			type="button"
-			size="s"
-			variant={isFavorite ? 'primary' : 'secondary-container'}
-			class={[
-				'artwork-fav-fab',
-				isFavorite && 'artwork-fav-fab-active',
-				favoriteBusy && 'artwork-fav-fab-busy',
-			]}
-			label={favoriteLabel}
-			aria-pressed={isFavorite}
-			aria-disabled={favoriteBusy ? 'true' : undefined}
-			onclick={() => {
-				if (!favoriteBusy) onToggleFavorite?.();
-			}}
-		>
-			{#snippet icon()}
-				<Icon>favorite</Icon>
-			{/snippet}
-		</Fab>
-	{/if}
 </div>
 
 <style>
@@ -122,7 +88,6 @@
 		display: flex;
 		align-items: center;
 		justify-content: center;
-		gap: 0.5rem;
 		padding-inline: 1rem;
 		pointer-events: none;
 		transform: translateY(0);
@@ -133,20 +98,6 @@
 		position: static;
 		margin-inline: 0;
 		pointer-events: auto;
-	}
-
-	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab) {
-		flex: none;
-		pointer-events: auto;
-	}
-
-	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-active .np-icon) {
-		font-variation-settings: "FILL" 1;
-	}
-
-	.artwork-mobile-toolbar-wrap :global(.artwork-fav-fab-busy) {
-		opacity: 0.6;
-		pointer-events: none;
 	}
 
 	.artwork-mobile-toolbar-hidden {
