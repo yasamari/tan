@@ -284,12 +284,13 @@ func (r *BunPostRepository) listPostPagesByPostIDs(ctx context.Context, postIDs 
 	}
 
 	var rows []struct {
-		PostID    uuid.UUID `bun:"post_id"`
-		ID        uuid.UUID `bun:"id"`
-		PageIndex int       `bun:"page_index"`
-		ThumbHash *string   `bun:"thumbhash"`
-		Width     *int      `bun:"width"`
-		Height    *int      `bun:"height"`
+		PostID      uuid.UUID  `bun:"post_id"`
+		ID          uuid.UUID  `bun:"id"`
+		PageIndex   int        `bun:"page_index"`
+		ThumbHash   *string    `bun:"thumbhash"`
+		Width       *int       `bun:"width"`
+		Height      *int       `bun:"height"`
+		FavoritedAt *time.Time `bun:"favorited_at"`
 	}
 	if err := r.conn(ctx).NewSelect().
 		TableExpr("image_posts AS ip").
@@ -299,6 +300,7 @@ func (r *BunPostRepository) listPostPagesByPostIDs(ctx context.Context, postIDs 
 		ColumnExpr("i.thumbhash").
 		ColumnExpr("i.width").
 		ColumnExpr("i.height").
+		ColumnExpr("i.favorited_at").
 		Join("JOIN images AS i ON i.id = ip.image_id").
 		Where("ip.post_id IN (?) AND i.deleted_at IS NULL", bun.In(postIDs)).
 		OrderExpr("ip.post_id ASC, ip.page_index ASC, i.id ASC").
@@ -307,11 +309,12 @@ func (r *BunPostRepository) listPostPagesByPostIDs(ctx context.Context, postIDs 
 	}
 	for _, row := range rows {
 		result[row.PostID] = append(result[row.PostID], PostPageSummary{
-			ID:        row.ID,
-			PageIndex: row.PageIndex,
-			ThumbHash: row.ThumbHash,
-			Width:     row.Width,
-			Height:    row.Height,
+			ID:          row.ID,
+			PageIndex:   row.PageIndex,
+			ThumbHash:   row.ThumbHash,
+			Width:       row.Width,
+			Height:      row.Height,
+			FavoritedAt: row.FavoritedAt,
 		})
 	}
 	return result, nil

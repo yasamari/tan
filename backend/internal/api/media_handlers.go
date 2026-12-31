@@ -35,6 +35,8 @@ type ImageSummaryResponse struct {
 	Height           *int      `json:"height,omitempty" doc:"Image height in pixels if known"`
 	ThumbHash        *string    `json:"thumbhash,omitempty" doc:"Base64-encoded ThumbHash placeholder if generated"`
 	PostedAt         *time.Time `json:"posted_at,omitempty" doc:"Original publication timestamp from source post if available"`
+	IsFavorite       bool       `json:"is_favorite" doc:"Whether this image is marked as favorite"`
+	FavoritedAt      *time.Time `json:"favorited_at,omitempty" doc:"Timestamp when the image was marked as favorite"`
 	CreatedAt        time.Time  `json:"created_at" doc:"Upload timestamp"`
 	HasThumbnail     bool      `json:"has_thumbnail" doc:"Whether a WebP thumbnail variant is available"`
 	HasPreview       bool      `json:"has_preview" doc:"Whether a WebP preview variant is available"`
@@ -121,6 +123,8 @@ type ArtworkPageSummaryResponse struct {
 	TagCount         int        `json:"tag_count" doc:"Count of active tags attached to this page"`
 	Rating           *string    `json:"rating,omitempty" doc:"Primary rating tag if assigned"`
 	PostedAt         *time.Time `json:"posted_at,omitempty" doc:"Original publication timestamp from source post if available"`
+	IsFavorite       bool       `json:"is_favorite" doc:"Whether this page is marked as favorite"`
+	FavoritedAt      *time.Time `json:"favorited_at,omitempty" doc:"Timestamp when this page was marked as favorite"`
 	CreatedAt        time.Time  `json:"created_at" doc:"Upload timestamp"`
 }
 
@@ -232,6 +236,8 @@ func toImageSummaryResponse(item media.ImageSummary) ImageSummaryResponse {
 		Height:           item.Height,
 		ThumbHash:        item.ThumbHash,
 		PostedAt:         item.PostedAt,
+		IsFavorite:       item.IsFavorite,
+		FavoritedAt:      item.FavoritedAt,
 		CreatedAt:        item.CreatedAt,
 		HasThumbnail:     item.HasThumbnail,
 		HasPreview:       item.HasPreview,
@@ -308,6 +314,8 @@ func toArtworkPageSummaryResponse(p media.ArtworkPageSummary) ArtworkPageSummary
 		TagCount:         p.TagCount,
 		Rating:           p.Rating,
 		PostedAt:         p.PostedAt,
+		IsFavorite:       p.IsFavorite,
+		FavoritedAt:      p.FavoritedAt,
 		CreatedAt:        p.CreatedAt,
 	}
 }
@@ -390,6 +398,21 @@ func mapMediaError(logger *slog.Logger, err error) error {
 		return huma.Error422UnprocessableEntity(
 			"Invalid image variant",
 			&huma.ErrorDetail{Location: "query.variant", Message: "Variant must be thumbnail, preview, or original"},
+		)
+	case errors.Is(err, media.ErrInvalidSort):
+		return huma.Error422UnprocessableEntity(
+			"Invalid sort order",
+			&huma.ErrorDetail{Location: "sort", Message: err.Error()},
+		)
+	case errors.Is(err, media.ErrInvalidSavedSearch):
+		return huma.Error422UnprocessableEntity(
+			"Invalid saved search",
+			&huma.ErrorDetail{Location: "body", Message: err.Error()},
+		)
+	case errors.Is(err, media.ErrInvalidBatch):
+		return huma.Error422UnprocessableEntity(
+			"Invalid batch request",
+			&huma.ErrorDetail{Location: "body", Message: err.Error()},
 		)
 	default:
 		logger.Error("media operation failed", "error", err)

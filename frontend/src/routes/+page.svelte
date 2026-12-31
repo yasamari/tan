@@ -12,7 +12,13 @@
 	import { Icon } from 'noph-ui/icons';
 	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
-	import { listArtworks, listImages } from '#lib/api/generated/endpoints.ts';
+	import {
+		batchFavoriteImages,
+		favoriteImage,
+		listArtworks,
+		listImages,
+		unfavoriteImage,
+	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
 		ListImagesSort,
@@ -20,10 +26,12 @@
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
 	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
+	import LibraryBatchToolbar from '#lib/components/batch/LibraryBatchToolbar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
 		type MasonryDensity,
 	} from '#lib/components/MasonryGrid.svelte';
+	import SavedSearchDialog from '#lib/components/saved/SavedSearchDialog.svelte';
 	import TagSearchBar from '#lib/components/TagSearchBar.svelte';
 	import UploadDialog from '#lib/components/UploadDialog.svelte';
 	import {
@@ -31,103 +39,35 @@
 		libraryEvents,
 		scheduleWindowScrollRestore,
 	} from '#lib/library/events.svelte.ts';
+	import {
+		generateShuffleSeed,
+		LIBRARY_SORT_LABELS,
+		type LibraryGroupBy,
+		type LibrarySortKey,
+		type LibraryTaggedKey,
+		parseLibraryUrlState,
+	} from '#lib/library/search-url.ts';
+	import { GridSelectionController } from '#lib/library/selection.svelte.ts';
 	import { safeMode } from '#lib/settings/safe-mode.svelte.ts';
 	import {
 		buildLibrarySearchUrl,
-		getCachedTagCategory,
-		normalizeTagInput,
 		type SearchTagToken,
 	} from '#lib/tags/tag-meta.ts';
+	import { toast } from '#lib/ui/toast.svelte.ts';
 	import { afterNavigate, beforeNavigate, goto } from '$app/navigation';
 	import { page } from '$app/state';
 
-	type LibraryGroupBy = 'none' | 'post';
-
-	const SORT_LABELS: Record<ListImagesSort, string> = {
-		newest: '追加日時の新しい順',
-		oldest: '追加日時の古い順',
-		posted_newest: '投稿日時の新しい順',
-		posted_oldest: '投稿日時の古い順',
-		largest: 'サイズ順',
-		filename: 'ファイル名順',
-		shuffle: 'シャッフル',
-	};
-
-	const VALID_SORTS = new Set<ListImagesSort>([
-		'newest',
-		'oldest',
-		'posted_newest',
-		'posted_oldest',
-		'largest',
-		'filename',
-		'shuffle',
-	]);
-	const VALID_TAGGED = new Set<ListImagesTagged>(['all', 'tagged', 'untagged']);
-
-	function generateShuffleSeed(): string {
-		if (typeof crypto !== 'undefined' && 'getRandomValues' in crypto) {
-			const bytes = new Uint8Array(4);
-			crypto.getRandomValues(bytes);
-			return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-		}
-		return Math.random().toString(36).slice(2, 10);
-	}
-
-	function parseUrlState(
-		searchParams: Pick<URLSearchParams, 'get' | 'getAll'>,
-	): {
-		tokens: SearchTagToken[];
-		query: string;
-		sort: ListImagesSort;
-		seed: string;
-		tagged: ListImagesTagged;
-		groupBy: LibraryGroupBy;
-	} {
-		const seen = new Set<string>();
-		const tokens: SearchTagToken[] = [];
-		for (const raw of searchParams.getAll('tags')) {
-			const norm = normalizeTagInput(raw);
-			if (norm && !seen.has(norm)) {
-				seen.add(norm);
-				tokens.push({
-					name: norm,
-					mode: 'include',
-					category: getCachedTagCategory(norm),
-				});
-			}
-		}
-		for (const raw of searchParams.getAll('exclude')) {
-			const norm = normalizeTagInput(raw);
-			if (norm && !seen.has(norm)) {
-				seen.add(norm);
-				tokens.push({
-					name: norm,
-					mode: 'exclude',
-					category: getCachedTagCategory(norm),
-				});
-			}
-		}
-		const query = (searchParams.get('q') ?? '').trim();
-		const rawSort = searchParams.get('sort') as ListImagesSort | null;
-		const sort: ListImagesSort =
-			rawSort && VALID_SORTS.has(rawSort) ? rawSort : 'newest';
-		const rawSeed = (searchParams.get('seed') ?? '').trim().slice(0, 64);
-		const seed = sort === 'shuffle' ? rawSeed : '';
-		const rawTagged = searchParams.get('tagged') as ListImagesTagged | null;
-		const tagged: ListImagesTagged =
-			rawTagged && VALID_TAGGED.has(rawTagged) ? rawTagged : 'all';
-		const rawGroupBy = searchParams.get('group_by');
-		const groupBy: LibraryGroupBy = rawGroupBy === 'post' ? 'post' : 'none';
-
-		return { tokens, query, sort, seed, tagged, groupBy };
-	}
+	const selection = new GridSelectionController();
 
 	const initialSearch = untrack(() => page.url.search);
 	const initialCachedView = libraryEvents.getLibraryView(initialSearch);
-	const initialUrlState = parseUrlState(untrack(() => page.url.searchParams));
+	const initialUrlState = parseLibraryUrlState(
+		untrack(() => page.url.searchParams),
+	);
 
 	let tokens = $state<SearchTagToken[]>(initialUrlState.tokens);
 	let query = $state(initialUrlState.query);
+	let favoritesOnly = $state(initialUrlState.favoritesOnly);
 	let sort = $state<ListImagesSort>(initialUrlState.sort);
 	let seed = $state(initialUrlState.seed);
 	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
@@ -153,6 +93,7 @@
 	let sortMenuAnchor = $state<HTMLElement | undefined>(undefined);
 	let sortMenuOpen = $state(false);
 	let uploadDialogOpen = $state(false);
+	let saveSearchDialogOpen = $state(false);
 
 	let activeFetchSeq = 0;
 	let lastUrlSignature: string | null = initialCachedView
@@ -174,6 +115,7 @@
 			tags: tokens.filter((t) => t.mode === 'include').map((t) => t.name),
 			exclude: tokens.filter((t) => t.mode === 'exclude').map((t) => t.name),
 			q: query,
+			favoritesOnly,
 			sort,
 			seed: sort === 'shuffle' ? seed : undefined,
 			tagged,
@@ -182,8 +124,14 @@
 	);
 
 	let hasActiveFilters = $derived(
-		tokens.length > 0 || query.length > 0 || tagged !== 'all',
+		tokens.length > 0 || query.length > 0 || tagged !== 'all' || favoritesOnly,
 	);
+
+	let canSaveCurrentSearch = $derived(
+		hasActiveFilters || groupBy !== 'none' || sort !== 'newest',
+	);
+
+	let visibleItemIds = $derived(items.map((item) => item.id));
 
 	if (initialCachedView) {
 		libraryEvents.setNavContext(
@@ -277,13 +225,15 @@
 		if (search === lastUrlSignature) return;
 		lastUrlSignature = search;
 
-		const parsed = parseUrlState(page.url.searchParams);
+		const parsed = parseLibraryUrlState(page.url.searchParams);
 		tokens = parsed.tokens;
 		query = parsed.query;
+		favoritesOnly = parsed.favoritesOnly;
 		sort = parsed.sort;
 		seed = parsed.seed;
 		tagged = parsed.tagged;
 		groupBy = parsed.groupBy;
+		selection.clear();
 
 		const cached = libraryEvents.getLibraryView(search);
 		if (cached) {
@@ -360,6 +310,7 @@
 		if (currentSafe === lastSafeMode) return;
 		lastSafeMode = currentSafe;
 		pendingScrollRestoreY = null;
+		selection.clear();
 		if (typeof window !== 'undefined') {
 			window.scrollTo({ top: 0, behavior: 'auto' });
 		}
@@ -374,6 +325,7 @@
 		untrack(() => {
 			if (items.some((item) => item.id === removed.id)) {
 				items = items.filter((item) => item.id !== removed.id);
+				selection.removeIds([removed.id]);
 			}
 		});
 	});
@@ -421,6 +373,7 @@
 			exclude_tags: excludeTags.length > 0 ? excludeTags : undefined,
 			q: query || undefined,
 			tagged,
+			favorites_only: favoritesOnly || undefined,
 			safe_mode: safeMode.enabled || undefined,
 			sort,
 			seed: sort === 'shuffle' && seed ? seed : undefined,
@@ -464,6 +417,7 @@
 			if (seq !== activeFetchSeq) return;
 			items = res.items;
 			nextCursor = res.nextCursor;
+			selection.pruneToVisible(res.items.map((item) => item.id));
 			const target = currentTargetUrl;
 			const qIndex = target.indexOf('?');
 			const searchKey = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -534,6 +488,7 @@
 		cancelFocusScroll = null;
 		pendingScrollRestoreY = null;
 		pendingFocusImageId = null;
+		selection.clear();
 		const target = currentTargetUrl;
 		const qIndex = target.indexOf('?');
 		lastUrlSignature = qIndex >= 0 ? target.slice(qIndex) : '';
@@ -574,8 +529,78 @@
 	function resetAllFilters() {
 		tokens = [];
 		query = '';
+		favoritesOnly = false;
 		tagged = 'all';
 		syncUrlAndReload(true);
+	}
+
+	function toggleFavoritesOnly() {
+		favoritesOnly = !favoritesOnly;
+		syncUrlAndReload(true);
+	}
+
+	async function handleCardToggleFavorite(item: ImageSummaryResponse) {
+		const nextFav = !item.is_favorite;
+		try {
+			if (nextFav) {
+				const res = await favoriteImage(item.id);
+				libraryEvents.updateImageFavorite(
+					item.id,
+					res.is_favorite,
+					res.favorited_at,
+				);
+				items = items.map((entry) =>
+					entry.id === item.id
+						? {
+								...entry,
+								is_favorite: true,
+								favorited_at: res.favorited_at,
+							}
+						: entry,
+				);
+			} else {
+				const pages =
+					groupBy === 'post'
+						? libraryEvents.getArtworkPages(item.id)
+						: undefined;
+				const favPageIds =
+					pages && pages.length > 1
+						? pages.filter((p) => p.is_favorite).map((p) => p.id)
+						: [];
+				const targetIds = favPageIds.length > 0 ? favPageIds : [item.id];
+				if (targetIds.length > 1) {
+					await batchFavoriteImages({ image_ids: targetIds, favorite: false });
+				} else {
+					await unfavoriteImage(targetIds[0]);
+				}
+				for (const targetId of targetIds) {
+					libraryEvents.updateImageFavorite(targetId, false);
+				}
+				if (favoritesOnly) {
+					items = items.filter((entry) => entry.id !== item.id);
+					selection.removeIds([item.id]);
+				} else {
+					items = items.map((entry) =>
+						entry.id === item.id
+							? {
+									...entry,
+									is_favorite: false,
+									favorited_at: undefined,
+								}
+							: entry,
+					);
+				}
+			}
+		} catch (err: unknown) {
+			if (err instanceof ApiError && err.status === 401) {
+				auth.clearSession();
+				await goto('/login', { replaceState: true });
+				return;
+			}
+			toast.show(
+				err instanceof ApiError ? err.detail : 'お気に入りの更新に失敗しました',
+			);
+		}
 	}
 </script>
 
@@ -593,9 +618,25 @@
 		{/snippet}
 	</AppBar>
 
-	<div class="library-body">
+	<div class={['library-body', selection.active && 'has-selection-bar']}>
 		<div class="library-toolbar">
 			<div class="toolbar-summary">
+				{#if favoritesOnly}
+					<InputChip
+						selected
+						label="お気に入りのみ"
+						removeAriaLabel="お気に入り絞り込みを解除"
+						onremove={() => {
+							favoritesOnly = false;
+							syncUrlAndReload(true);
+						}}
+					>
+						{#snippet icon()}
+							<Icon>favorite</Icon>
+						{/snippet}
+					</InputChip>
+				{/if}
+
 				{#if query}
 					<InputChip
 						selected
@@ -610,6 +651,22 @@
 							<Icon>search</Icon>
 						{/snippet}
 					</InputChip>
+				{/if}
+
+				{#if canSaveCurrentSearch}
+					<Button
+						variant="tonal"
+						size="xs"
+						type="button"
+						onclick={() => {
+							saveSearchDialogOpen = true;
+						}}
+					>
+						{#snippet start()}
+							<Icon>bookmark_add</Icon>
+						{/snippet}
+						検索を保存
+					</Button>
 				{/if}
 
 				{#if hasActiveFilters}
@@ -639,6 +696,38 @@
 						更新あり
 					</Button>
 				{/if}
+
+				{#if items.length > 0}
+					<Button
+						variant={selection.active ? 'filled' : 'tonal'}
+						size="xs"
+						type="button"
+						aria-pressed={selection.active}
+						title="複数選択モード"
+						onclick={() => selection.toggleMode()}
+					>
+						{#snippet start()}
+							<Icon>{selection.active ? 'check_box' : 'checklist'}</Icon>
+						{/snippet}
+						{selection.active ? `${selection.count}件選択` : '選択'}
+					</Button>
+				{/if}
+
+				<IconButton
+					variant={favoritesOnly ? 'filled' : 'tonal'}
+					size="xs"
+					type="button"
+					aria-pressed={favoritesOnly}
+					title={favoritesOnly
+						? 'お気に入りのみ表示中（クリックで解除）'
+						: 'お気に入りのみ表示'}
+					aria-label={favoritesOnly
+						? 'お気に入り絞り込みを解除'
+						: 'お気に入りのみ表示'}
+					onclick={toggleFavoritesOnly}
+				>
+					<Icon>favorite</Icon>
+				</IconButton>
 
 				<IconButton
 					variant={safeMode.enabled ? 'filled' : 'tonal'}
@@ -682,14 +771,16 @@
 						{#snippet start()}
 							<Icon>{sort === 'shuffle' ? 'shuffle' : 'sort'}</Icon>
 						{/snippet}
-						{SORT_LABELS[sort]}
+						{LIBRARY_SORT_LABELS[sort as LibrarySortKey]}
 					</Button>
 					<Menu
 						anchor={sortMenuAnchor}
 						bind:open={sortMenuOpen}
 						aria-label="並び替え"
 					>
-						{#each Object.entries(SORT_LABELS) as [value, label] (value)}
+						{#each Object.entries(
+							LIBRARY_SORT_LABELS,
+						) as [value, label] (value)}
 							<MenuItem
 								role="menuitemradio"
 								selected={sort === value}
@@ -824,6 +915,11 @@
 					lastGridMargin = margin;
 				}}
 				showStackBadge={groupBy === 'post'}
+				selectable={selection.active}
+				selectedSet={selection.selectedSet}
+				onToggleSelect={(item, opts) =>
+					selection.toggle(item.id, visibleItemIds, opts)}
+				onToggleFavorite={(item) => void handleCardToggleFavorite(item)}
 			/>
 
 			{#if loadingMore}
@@ -840,6 +936,46 @@
 		{/if}
 	</div>
 </div>
+
+<LibraryBatchToolbar
+	{selection}
+	{items}
+	groupByPost={groupBy === 'post'}
+	onItemsFavorited={(ids, favorite) => {
+		const idSet = new Set(ids);
+		if (!favorite && favoritesOnly) {
+			items = items.filter((item) => !idSet.has(item.id));
+			selection.removeIds(ids);
+			return;
+		}
+		const nowIso = favorite ? new Date().toISOString() : undefined;
+		items = items.map((item) =>
+			idSet.has(item.id)
+				? {
+						...item,
+						is_favorite: favorite,
+						favorited_at: nowIso,
+					}
+				: item,
+		);
+	}}
+	onItemsTrashed={(selectedIds, expandedIds) => {
+		const dropSet = new Set([...selectedIds, ...expandedIds]);
+		items = items.filter((item) => !dropSet.has(item.id));
+	}}
+/>
+
+<SavedSearchDialog
+	bind:open={saveSearchDialogOpen}
+	initialCriteria={{
+		tokens,
+		query,
+		favoritesOnly,
+		tagged: tagged as LibraryTaggedKey,
+		groupBy,
+		sort: sort as LibrarySortKey,
+	}}
+/>
 
 <UploadDialog bind:open={uploadDialogOpen} />
 
@@ -886,6 +1022,10 @@
 		flex-direction: column;
 		gap: 0.875rem;
 		padding: 0.5rem 1.5rem 2.5rem;
+	}
+
+	.library-body.has-selection-bar {
+		padding-bottom: 6.5rem;
 	}
 
 	@media (width < 600px) {

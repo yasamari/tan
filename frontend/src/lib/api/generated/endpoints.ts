@@ -11,12 +11,22 @@ import type {
   AdminJobsOverviewOutputBody,
   AdminSettingsResponse,
   ArtworkDetailResponse,
+  BatchFavoriteImagesInputBody,
+  BatchFavoriteImagesOutputBody,
+  BatchImageIDsInputBody,
+  BatchPermanentlyDeleteImagesOutputBody,
+  BatchRestoreImagesOutputBody,
+  BatchRetagImagesOutputBody,
+  BatchTrashImagesOutputBody,
+  BatchUpdateImageTagsInputBody,
+  BatchUpdateImageTagsOutputBody,
   CancelWaitingAdminTaskOutputBody,
   ClearFailedAdminTaskOutputBody,
   EmptyTrashOutputBody,
   GetImageFileParams,
   GetImportRunLogParams,
   HealthOutputBody,
+  ImageFavoriteResponse,
   ImageResponse,
   ImageTagsOutputBody,
   ImportCredentialResponse,
@@ -31,6 +41,8 @@ import type {
   ListImportRunsOutputBody,
   ListImportRunsParams,
   ListImportSourcesOutputBody,
+  ListSavedSearchesOutputBody,
+  ListSavedSearchesParams,
   ListSimilarImagesOutputBody,
   ListSimilarImagesParams,
   ListTagsOutputBody,
@@ -40,11 +52,15 @@ import type {
   LoginInputBody,
   LoginOutputBody,
   MeOutputBody,
+  ReorderSavedSearchesInputBody,
+  ReorderSavedSearchesOutputBody,
   ResumeImportRunInputBody,
   RetryFailedAdminTaskOutputBody,
   RunAdminTaskInputBody,
   RunAdminTaskOutputBody,
   RunImportSourceInputBody,
+  SavedSearchBody,
+  SavedSearchResponse,
   SubmitURLImportInputBody,
   TagResponse,
   UpdateAdminImporterSettingsInputBody,
@@ -1151,6 +1167,121 @@ return formData;
 
 
 
+export const getBatchDownloadImagesUrl = () => {
+
+
+
+
+  return `/api/v1/images/batch/download`
+}
+
+/**
+ * Streams an uncompressed ZIP archive containing the original files of the requested active images.
+ * @summary Stream ZIP archive of original artworks
+ */
+export const batchDownloadImages = async (batchImageIDsInputBody: NonReadonly<BatchImageIDsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getBatchDownloadImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchImageIDsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getBatchFavoriteImagesUrl = () => {
+
+
+
+
+  return `/api/v1/images/batch/favorite`
+}
+
+/**
+ * Marks or unmarks multiple active images as favorites.
+ * @summary Batch favorite or unfavorite artworks
+ */
+export const batchFavoriteImages = async (batchFavoriteImagesInputBody: NonReadonly<BatchFavoriteImagesInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchFavoriteImagesOutputBody> => {
+
+  return customFetch<BatchFavoriteImagesOutputBody>(getBatchFavoriteImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchFavoriteImagesInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getBatchRetagImagesUrl = () => {
+
+
+
+
+  return `/api/v1/images/batch/retag`
+}
+
+/**
+ * Enqueues Danbooru auto-tagging and embedding extraction jobs for multiple active images.
+ * @summary Batch enqueue tagger jobs for artworks
+ */
+export const batchRetagImages = async (batchImageIDsInputBody: NonReadonly<BatchImageIDsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchRetagImagesOutputBody> => {
+
+  return customFetch<BatchRetagImagesOutputBody>(getBatchRetagImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchImageIDsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getBatchUpdateImageTagsUrl = () => {
+
+
+
+
+  return `/api/v1/images/batch/tags`
+}
+
+/**
+ * Atomically attaches manual tags and/or removes and suppresses tags across multiple active images.
+ * @summary Batch add or remove tags on artworks
+ */
+export const batchUpdateImageTags = async (batchUpdateImageTagsInputBody: NonReadonly<BatchUpdateImageTagsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchUpdateImageTagsOutputBody> => {
+
+  return customFetch<BatchUpdateImageTagsOutputBody>(getBatchUpdateImageTagsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchUpdateImageTagsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getBatchTrashImagesUrl = () => {
+
+
+
+
+  return `/api/v1/images/batch/trash`
+}
+
+/**
+ * Soft-deletes multiple active images by moving them to the trash.
+ * @summary Batch move artworks to trash
+ */
+export const batchTrashImages = async (batchImageIDsInputBody: NonReadonly<BatchImageIDsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchTrashImagesOutputBody> => {
+
+  return customFetch<BatchTrashImagesOutputBody>(getBatchTrashImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchImageIDsInputBody, options?.headers)
+  }
+);}
+
+
+
 export const getDeleteImageUrl = (id: string,) => {
 
 
@@ -1169,6 +1300,56 @@ export const deleteImage = async (id: string, options?: Parameters<typeof custom
   {
     ...options,
     method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUnfavoriteImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/images/${id}/favorite`
+}
+
+/**
+ * Idempotently removes an artwork image from favorites.
+ * @summary Unmark artwork as favorite
+ */
+export const unfavoriteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImageFavoriteResponse> => {
+
+  return customFetch<ImageFavoriteResponse>(getUnfavoriteImageUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getFavoriteImageUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/images/${id}/favorite`
+}
+
+/**
+ * Idempotently marks an artwork image as favorite.
+ * @summary Mark artwork as favorite
+ */
+export const favoriteImage = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<ImageFavoriteResponse> => {
+
+  return customFetch<ImageFavoriteResponse>(getFavoriteImageUrl(id),
+  {
+    ...options,
+    method: 'PUT'
 
 
   }
@@ -1433,6 +1614,133 @@ export const submitUrlImport = async (submitURLImportInputBody: NonReadonly<Subm
 
 
 
+export const getListSavedSearchesUrl = (params?: ListSavedSearchesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/saved-searches?${stringifiedParams}` : `/api/v1/saved-searches`
+}
+
+/**
+ * Returns ordered saved search presets (optionally including preview counts and sample thumbnails) along with active favorites count.
+ * @summary List saved searches
+ */
+export const listSavedSearches = async (params?: ListSavedSearchesParams, options?: Parameters<typeof customFetch>[1]): Promise<ListSavedSearchesOutputBody> => {
+
+  return customFetch<ListSavedSearchesOutputBody>(getListSavedSearchesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export const getCreateSavedSearchUrl = () => {
+
+
+
+
+  return `/api/v1/saved-searches`
+}
+
+/**
+ * Creates a new saved library search preset.
+ * @summary Create saved search
+ */
+export const createSavedSearch = async (savedSearchBody: NonReadonly<SavedSearchBody>, options?: Parameters<typeof customFetch>[1]): Promise<SavedSearchResponse> => {
+
+  return customFetch<SavedSearchResponse>(getCreateSavedSearchUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', savedSearchBody, options?.headers)
+  }
+);}
+
+
+
+export const getReorderSavedSearchesUrl = () => {
+
+
+
+
+  return `/api/v1/saved-searches/order`
+}
+
+/**
+ * Updates the display order of saved search presets.
+ * @summary Reorder saved searches
+ */
+export const reorderSavedSearches = async (reorderSavedSearchesInputBody: NonReadonly<ReorderSavedSearchesInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<ReorderSavedSearchesOutputBody> => {
+
+  return customFetch<ReorderSavedSearchesOutputBody>(getReorderSavedSearchesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', reorderSavedSearchesInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getDeleteSavedSearchUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/saved-searches/${id}`
+}
+
+/**
+ * Deletes a saved library search preset.
+ * @summary Delete saved search
+ */
+export const deleteSavedSearch = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<void> => {
+
+  return customFetch<void>(getDeleteSavedSearchUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export const getUpdateSavedSearchUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/saved-searches/${id}`
+}
+
+/**
+ * Updates the name and filter criteria of an existing saved search preset.
+ * @summary Update saved search
+ */
+export const updateSavedSearch = async (id: string,
+    savedSearchBody: NonReadonly<SavedSearchBody>, options?: Parameters<typeof customFetch>[1]): Promise<SavedSearchResponse> => {
+
+  return customFetch<SavedSearchResponse>(getUpdateSavedSearchUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', savedSearchBody, options?.headers)
+  }
+);}
+
+
+
 export const getListTagsUrl = (params?: ListTagsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -1549,6 +1857,52 @@ export const listTrashedImages = async (params?: ListTrashedImagesParams, option
     method: 'GET'
 
 
+  }
+);}
+
+
+
+export const getBatchPermanentlyDeleteImagesUrl = () => {
+
+
+
+
+  return `/api/v1/trash/images/batch/delete`
+}
+
+/**
+ * Permanently deletes multiple trashed images, orphaned posts, and associated storage files.
+ * @summary Batch permanently delete trashed artworks
+ */
+export const batchPermanentlyDeleteImages = async (batchImageIDsInputBody: NonReadonly<BatchImageIDsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchPermanentlyDeleteImagesOutputBody> => {
+
+  return customFetch<BatchPermanentlyDeleteImagesOutputBody>(getBatchPermanentlyDeleteImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchImageIDsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getBatchRestoreImagesUrl = () => {
+
+
+
+
+  return `/api/v1/trash/images/batch/restore`
+}
+
+/**
+ * Restores multiple soft-deleted images from the trash back to the active library.
+ * @summary Batch restore trashed artworks
+ */
+export const batchRestoreImages = async (batchImageIDsInputBody: NonReadonly<BatchImageIDsInputBody>, options?: Parameters<typeof customFetch>[1]): Promise<BatchRestoreImagesOutputBody> => {
+
+  return customFetch<BatchRestoreImagesOutputBody>(getBatchRestoreImagesUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', batchImageIDsInputBody, options?.headers)
   }
 );}
 

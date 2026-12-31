@@ -9,6 +9,8 @@
 		backHref,
 		isSimilarContext,
 		hasDetail,
+		isFavorite = false,
+		favoriteBusy = false,
 		downloadImageId,
 		downloadFilename,
 		sourceUrl,
@@ -18,6 +20,7 @@
 		zoomActual = $bindable(false),
 		showOriginal = $bindable(false),
 		onBackClick,
+		onToggleFavorite,
 		onOpenLightbox,
 		onRequestDelete,
 	}: {
@@ -26,6 +29,8 @@
 		backHref: string;
 		isSimilarContext: boolean;
 		hasDetail: boolean;
+		isFavorite?: boolean;
+		favoriteBusy?: boolean;
 		downloadImageId: string;
 		downloadFilename: string;
 		sourceUrl?: string;
@@ -35,6 +40,7 @@
 		zoomActual?: boolean;
 		showOriginal?: boolean;
 		onBackClick: (event: MouseEvent) => void;
+		onToggleFavorite?: () => void;
 		onOpenLightbox: () => void;
 		onRequestDelete: () => void;
 	} = $props();
@@ -61,6 +67,17 @@
 	{/snippet}
 	{#snippet trailing()}
 		{#if hasDetail}
+			<IconButton
+				type="button"
+				class={isFavorite ? 'favorite-btn-active' : undefined}
+				disabled={favoriteBusy}
+				aria-pressed={isFavorite}
+				aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+				title={isFavorite ? 'お気に入りを解除 (L)' : 'お気に入りに追加 (L)'}
+				onclick={() => onToggleFavorite?.()}
+			>
+				<Icon>favorite</Icon>
+			</IconButton>
 			<span class="app-bar-wide-actions">
 				<IconButton
 					type="button"
@@ -124,6 +141,15 @@
 <style>
 	.app-bar-wide-actions {
 		display: none;
+	}
+
+	:global(.favorite-btn-active) {
+		--np-icon-button-icon-color: light-dark(#d92954, #ff859d);
+		color: light-dark(#d92954, #ff859d);
+	}
+
+	:global(.favorite-btn-active .np-icon) {
+		font-variation-settings: "FILL" 1;
 	}
 
 	@media (width >= 600px) {

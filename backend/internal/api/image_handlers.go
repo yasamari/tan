@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"time"
 
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
@@ -13,15 +14,16 @@ import (
 )
 
 type ListImagesInput struct {
-	Tags        []string `query:"tags,explode" nullable:"false" doc:"Filter images having all of these tags (AND)"`
-	ExcludeTags []string `query:"exclude_tags,explode" nullable:"false" doc:"Exclude images having any of these tags (NOT)"`
-	Query       string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
-	Tagged      string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
-	SafeMode    bool     `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) artworks"`
-	Sort        string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
-	Seed        string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
-	Cursor      string   `query:"cursor" doc:"Opaque pagination cursor"`
-	Limit       int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
+	Tags          []string `query:"tags,explode" nullable:"false" doc:"Filter images having all of these tags (AND)"`
+	ExcludeTags   []string `query:"exclude_tags,explode" nullable:"false" doc:"Exclude images having any of these tags (NOT)"`
+	Query         string   `query:"q" maxLength:"200" doc:"Search across filename, tags, post title/caption, and author name/handle"`
+	Tagged        string   `query:"tagged" enum:"all,tagged,untagged" default:"all" doc:"Filter by tagging status"`
+	FavoritesOnly bool     `query:"favorites_only" default:"false" doc:"Only include favorited artworks"`
+	SafeMode      bool     `query:"safe_mode" default:"false" doc:"Only include general-rated (rating:g) artworks"`
+	Sort          string   `query:"sort" enum:"newest,oldest,posted_newest,posted_oldest,favorited_newest,largest,filename,shuffle" default:"newest" doc:"Sort order"`
+	Seed          string   `query:"seed" maxLength:"64" doc:"Deterministic seed for shuffle sort order"`
+	Cursor        string   `query:"cursor" doc:"Opaque pagination cursor"`
+	Limit         int      `query:"limit" minimum:"1" maximum:"120" default:"60" doc:"Maximum items per page"`
 }
 
 type ListArtworksOutput struct {
@@ -89,6 +91,15 @@ type ImageTagsOutput struct {
 	}
 }
 
+type ImageFavoriteResponse struct {
+	IsFavorite  bool       `json:"is_favorite" doc:"Whether the image is currently marked as favorite"`
+	FavoritedAt *time.Time `json:"favorited_at,omitempty" doc:"Timestamp when marked as favorite"`
+}
+
+type ImageFavoriteOutput struct {
+	Body ImageFavoriteResponse
+}
+
 func registerImageRoutes(
 	group *huma.Group,
 	imageSvc ImageService,
@@ -105,15 +116,16 @@ func registerImageRoutes(
 		Tags:        []string{"Artworks"},
 	}, func(ctx context.Context, input *ListImagesInput) (*ListArtworksOutput, error) {
 		page, nextCursor, err := librarySvc.ListArtworks(ctx, media.ListImagesParams{
-			Tags:        input.Tags,
-			ExcludeTags: input.ExcludeTags,
-			Query:       input.Query,
-			Tagged:      input.Tagged,
-			SafeMode:    input.SafeMode,
-			Sort:        input.Sort,
-			Seed:        input.Seed,
-			Cursor:      input.Cursor,
-			Limit:       input.Limit,
+			Tags:          input.Tags,
+			ExcludeTags:   input.ExcludeTags,
+			Query:         input.Query,
+			Tagged:        input.Tagged,
+			FavoritesOnly: input.FavoritesOnly,
+			SafeMode:      input.SafeMode,
+			Sort:          input.Sort,
+			Seed:          input.Seed,
+			Cursor:        input.Cursor,
+			Limit:         input.Limit,
 		})
 		if err != nil {
 			return nil, mapMediaError(logger, err)
@@ -179,15 +191,16 @@ func registerImageRoutes(
 		Tags:        []string{"Images"},
 	}, func(ctx context.Context, input *ListImagesInput) (*ListImagesOutput, error) {
 		page, nextCursor, err := librarySvc.ListImages(ctx, media.ListImagesParams{
-			Tags:        input.Tags,
-			ExcludeTags: input.ExcludeTags,
-			Query:       input.Query,
-			Tagged:      input.Tagged,
-			SafeMode:    input.SafeMode,
-			Sort:        input.Sort,
-			Seed:        input.Seed,
-			Cursor:      input.Cursor,
-			Limit:       input.Limit,
+			Tags:          input.Tags,
+			ExcludeTags:   input.ExcludeTags,
+			Query:         input.Query,
+			Tagged:        input.Tagged,
+			FavoritesOnly: input.FavoritesOnly,
+			SafeMode:      input.SafeMode,
+			Sort:          input.Sort,
+			Seed:          input.Seed,
+			Cursor:        input.Cursor,
+			Limit:         input.Limit,
 		})
 		if err != nil {
 			return nil, mapMediaError(logger, err)
@@ -345,5 +358,51 @@ func registerImageRoutes(
 		out := &ImageTagsOutput{}
 		out.Body.Tags = toImageTagResponses(tags)
 		return out, nil
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "favoriteImage",
+		Method:      http.MethodPut,
+		Path:        "/images/{id}/favorite",
+		Summary:     "Mark artwork as favorite",
+		Description: "Idempotently marks an artwork image as favorite.",
+		Tags:        []string{"Images"},
+	}, func(ctx context.Context, input *ImageIDInput) (*ImageFavoriteOutput, error) {
+		imageID, err := parseUUIDPathParam(input.ID, "path.id")
+		if err != nil {
+			return nil, err
+		}
+		favoritedAt, err := imageSvc.SetFavorite(ctx, imageID, true)
+		if err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+		return &ImageFavoriteOutput{
+			Body: ImageFavoriteResponse{
+				IsFavorite:  true,
+				FavoritedAt: favoritedAt,
+			},
+		}, nil
+	})
+
+	huma.Register(group, huma.Operation{
+		OperationID: "unfavoriteImage",
+		Method:      http.MethodDelete,
+		Path:        "/images/{id}/favorite",
+		Summary:     "Unmark artwork as favorite",
+		Description: "Idempotently removes an artwork image from favorites.",
+		Tags:        []string{"Images"},
+	}, func(ctx context.Context, input *ImageIDInput) (*ImageFavoriteOutput, error) {
+		imageID, err := parseUUIDPathParam(input.ID, "path.id")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := imageSvc.SetFavorite(ctx, imageID, false); err != nil {
+			return nil, mapMediaError(logger, err)
+		}
+		return &ImageFavoriteOutput{
+			Body: ImageFavoriteResponse{
+				IsFavorite: false,
+			},
+		}, nil
 	})
 }

@@ -14,6 +14,7 @@ export const ListImagesSort = {
   oldest: 'oldest',
   posted_newest: 'posted_newest',
   posted_oldest: 'posted_oldest',
+  favorited_newest: 'favorited_newest',
   largest: 'largest',
   filename: 'filename',
   shuffle: 'shuffle',

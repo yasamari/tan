@@ -146,10 +146,11 @@ jobs:
             pnpm lint
           '
 
-      - name: Typecheck and build frontend
+      - name: Typecheck, test, and build frontend
         run: |
           nix develop --command bash -euo pipefail -c '
             cd frontend
+            pnpm test
             pnpm check
             pnpm build
           '

@@ -17,13 +17,14 @@ import (
 )
 
 const (
-	LibrarySortNewest       = "newest"
-	LibrarySortOldest       = "oldest"
-	LibrarySortPostedNewest = "posted_newest"
-	LibrarySortPostedOldest = "posted_oldest"
-	LibrarySortLargest      = "largest"
-	LibrarySortFilename     = "filename"
-	LibrarySortShuffle      = "shuffle"
+	LibrarySortNewest          = "newest"
+	LibrarySortOldest          = "oldest"
+	LibrarySortPostedNewest    = "posted_newest"
+	LibrarySortPostedOldest    = "posted_oldest"
+	LibrarySortFavoritedNewest = "favorited_newest"
+	LibrarySortLargest         = "largest"
+	LibrarySortFilename        = "filename"
+	LibrarySortShuffle         = "shuffle"
 
 	LibraryTaggedAll      = "all"
 	LibraryTaggedOnly     = "tagged"
@@ -55,14 +56,52 @@ func EscapeLikePattern(raw string) string {
 	return likeEscaper.Replace(raw)
 }
 
+// IsValidLibrarySort reports whether sort is a supported library sort mode.
+func IsValidLibrarySort(sort string) bool {
+	switch sort {
+	case LibrarySortNewest,
+		LibrarySortOldest,
+		LibrarySortPostedNewest,
+		LibrarySortPostedOldest,
+		LibrarySortFavoritedNewest,
+		LibrarySortLargest,
+		LibrarySortFilename,
+		LibrarySortShuffle:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidLibraryTagged reports whether tagged is a supported library tagged filter mode.
+func IsValidLibraryTagged(tagged string) bool {
+	switch tagged {
+	case LibraryTaggedAll, LibraryTaggedOnly, LibraryTaggedUntagged:
+		return true
+	default:
+		return false
+	}
+}
+
+// IsValidLibraryGroupBy reports whether groupBy is a supported library grouping mode.
+func IsValidLibraryGroupBy(groupBy string) bool {
+	switch groupBy {
+	case LibraryGroupNone, LibraryGroupPost:
+		return true
+	default:
+		return false
+	}
+}
+
 // LibraryCursor represents a keyset pagination cursor for library image queries.
 type LibraryCursor struct {
-	ID                uuid.UUID `json:"id"`
-	CreatedAt         time.Time `json:"created_at"`
-	EffectivePostedAt time.Time `json:"effective_posted_at,omitempty"`
-	SizeBytes         int64     `json:"size_bytes"`
-	OriginalFilename  string    `json:"original_filename"`
-	ShuffleKey        string    `json:"shuffle_key,omitempty"`
+	ID                   uuid.UUID `json:"id"`
+	CreatedAt            time.Time `json:"created_at"`
+	EffectivePostedAt    time.Time `json:"effective_posted_at,omitempty"`
+	EffectiveFavoritedAt time.Time `json:"effective_favorited_at,omitempty"`
+	SizeBytes            int64     `json:"size_bytes"`
+	OriginalFilename     string    `json:"original_filename"`
+	ShuffleKey           string    `json:"shuffle_key,omitempty"`
 }
 
 // ShuffleKey computes the deterministic hex digest used to order images when sort=shuffle.
@@ -165,16 +204,17 @@ type TrashPage struct {
 
 // LibraryFilter describes search, tag filtering, sorting, grouping, and cursor pagination parameters.
 type LibraryFilter struct {
-	Tags        []string
-	ExcludeTags []string
-	Query       string
-	Tagged      string
-	GroupBy     string
-	SafeMode    bool
-	Sort        string
-	Seed        string
-	Cursor      *LibraryCursor
-	Limit       int
+	Tags          []string
+	ExcludeTags   []string
+	Query         string
+	Tagged        string
+	FavoritesOnly bool
+	GroupBy       string
+	SafeMode      bool
+	Sort          string
+	Seed          string
+	Cursor        *LibraryCursor
+	Limit         int
 }
 
 // LibraryImageItem represents a summary image item returned for library and similarity grids.
@@ -187,6 +227,7 @@ type LibraryImageItem struct {
 	Height           *int       `bun:"height"`
 	ThumbHash        *string    `bun:"thumbhash"`
 	PostedAt         *time.Time `bun:"posted_at"`
+	FavoritedAt      *time.Time `bun:"favorited_at"`
 	CreatedAt        time.Time  `bun:"created_at"`
 	HasThumbnail     bool       `bun:"has_thumbnail"`
 	HasPreview       bool       `bun:"has_preview"`
@@ -281,7 +322,8 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	conn := r.conn(ctx)
 	var pageQ *bun.SelectQuery
 	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
-		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll || filter.SafeMode
+		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll ||
+		filter.SafeMode || filter.FavoritesOnly || sortMode == LibrarySortFavoritedNewest
 
 	if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
 		// Fast path: scan images in index/cursor order and skip non-cover pages via index-assisted NOT EXISTS.
@@ -296,7 +338,18 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 					AND (ip_other.page_index, ip_other.image_id) < (ip_self.page_index, ip_self.image_id)
 			)`)
 	} else if filter.GroupBy == LibraryGroupPost {
-		// Filtered stack path: narrow by filters first, then keep one cover per primary post.
+		// Filtered stack path: narrow by filters first, then keep one representative page per primary post.
+		windowOrderExpr := `
+				ORDER BY
+					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
+					i.id ASC`
+		if sortMode == LibrarySortFavoritedNewest {
+			windowOrderExpr = `
+				ORDER BY
+					i.favorited_at DESC NULLS LAST,
+					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
+					i.id ASC`
+		}
 		filteredQ := conn.NewSelect().
 			Model((*Image)(nil)).
 			Column("i.id").
@@ -304,13 +357,10 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 				PARTITION BY COALESCE(
 					(SELECT ip.post_id FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1),
 					i.id
-				)
-				ORDER BY
-					COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
-					i.id ASC
+				)` + windowOrderExpr + `
 			) AS rn`).
 			Where("i.deleted_at IS NULL")
-		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode)
+		filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
 
 		pageQ = applyLibrarySummarySelect(
 			conn.NewSelect().
@@ -321,12 +371,12 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 	} else {
 		pageQ = applyLibrarySummarySelect(conn.NewSelect().Model((*Image)(nil)))
 		pageQ = pageQ.Where("i.deleted_at IS NULL")
-		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode)
+		pageQ = applyLibraryWhereClauses(pageQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
 	}
 	if filter.Cursor != nil && filter.Cursor.ID != uuid.Nil {
-		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.Cursor)
+		pageQ = applyLibraryCursor(pageQ, sortMode, filter.Seed, filter.FavoritesOnly, filter.Cursor)
 	}
-	pageQ = applyLibraryOrder(pageQ, sortMode, filter.Seed).Limit(int64(limit + 1))
+	pageQ = applyLibraryOrder(pageQ, sortMode, filter.Seed, filter.FavoritesOnly).Limit(int64(limit + 1))
 
 	items := make([]LibraryImageItem, 0, min(limit, 32))
 	if err := pageQ.Scan(ctx, &items); err != nil {
@@ -341,17 +391,22 @@ func (r *BunImageRepository) ListLibraryImages(ctx context.Context, filter Libra
 		if last.PostedAt != nil {
 			effectivePostedAt = last.PostedAt.UTC()
 		}
+		effectiveFavoritedAt := time.Unix(0, 0).UTC()
+		if last.FavoritedAt != nil {
+			effectiveFavoritedAt = last.FavoritedAt.UTC()
+		}
 		var shuffleKey string
 		if sortMode == LibrarySortShuffle {
 			shuffleKey = ShuffleKey(filter.Seed, last.ID)
 		}
 		nextCursor = &LibraryCursor{
-			ID:                last.ID,
-			CreatedAt:         last.CreatedAt.UTC(),
-			EffectivePostedAt: effectivePostedAt,
-			SizeBytes:         last.SizeBytes,
-			OriginalFilename:  last.OriginalFilename,
-			ShuffleKey:        shuffleKey,
+			ID:                   last.ID,
+			CreatedAt:            last.CreatedAt.UTC(),
+			EffectivePostedAt:    effectivePostedAt,
+			EffectiveFavoritedAt: effectiveFavoritedAt,
+			SizeBytes:            last.SizeBytes,
+			OriginalFilename:     last.OriginalFilename,
+			ShuffleKey:           shuffleKey,
 		}
 	}
 
@@ -871,6 +926,7 @@ func applyLibrarySummarySelect(q *bun.SelectQuery) *bun.SelectQuery {
 		ColumnExpr("i.height").
 		ColumnExpr("i.thumbhash").
 		ColumnExpr("i.posted_at").
+		ColumnExpr("i.favorited_at").
 		ColumnExpr("i.created_at").
 		ColumnExpr("(vt.id IS NOT NULL) AS has_thumbnail").
 		ColumnExpr("(vp.id IS NOT NULL) AS has_preview").
@@ -929,7 +985,10 @@ func applySafeModeWhere(q *bun.SelectQuery) *bun.SelectQuery {
 	) = ?`, TagCategoryRating, TagSourceManualAdded, SafeModeRating)
 }
 
-func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string, safeMode bool) *bun.SelectQuery {
+func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, query, tagged string, safeMode, favoritesOnly bool) *bun.SelectQuery {
+	if favoritesOnly {
+		q = q.Where("i.favorited_at IS NOT NULL")
+	}
 	for _, rawTag := range tags {
 		norm := NormalizeTagName(rawTag)
 		if norm == "" {
@@ -1022,10 +1081,14 @@ func applyLibraryWhereClauses(q *bun.SelectQuery, tags, excludeTags []string, qu
 	return q
 }
 
-func applyLibraryCursor(q *bun.SelectQuery, sortMode, seed string, cursor *LibraryCursor) *bun.SelectQuery {
+func applyLibraryCursor(q *bun.SelectQuery, sortMode, seed string, favoritesOnly bool, cursor *LibraryCursor) *bun.SelectQuery {
 	effectivePostedAt := cursor.EffectivePostedAt
 	if effectivePostedAt.IsZero() {
 		effectivePostedAt = cursor.CreatedAt
+	}
+	effectiveFavoritedAt := cursor.EffectiveFavoritedAt
+	if effectiveFavoritedAt.IsZero() {
+		effectiveFavoritedAt = time.Unix(0, 0).UTC()
 	}
 	switch sortMode {
 	case LibrarySortOldest:
@@ -1034,6 +1097,11 @@ func applyLibraryCursor(q *bun.SelectQuery, sortMode, seed string, cursor *Libra
 		return q.Where("(COALESCE(i.posted_at, i.created_at), i.id) < (?, ?)", effectivePostedAt, cursor.ID)
 	case LibrarySortPostedOldest:
 		return q.Where("(COALESCE(i.posted_at, i.created_at), i.id) > (?, ?)", effectivePostedAt, cursor.ID)
+	case LibrarySortFavoritedNewest:
+		if favoritesOnly {
+			return q.Where("(i.favorited_at, i.id) < (?, ?)", effectiveFavoritedAt, cursor.ID)
+		}
+		return q.Where("(COALESCE(i.favorited_at, TIMESTAMP WITH TIME ZONE 'epoch'), i.id) < (?, ?)", effectiveFavoritedAt, cursor.ID)
 	case LibrarySortLargest:
 		return q.Where("(i.size_bytes, i.id) < (?, ?)", cursor.SizeBytes, cursor.ID)
 	case LibrarySortFilename:
@@ -1060,7 +1128,7 @@ func applyTrashReasonFilter(q *bun.SelectQuery, prefix, reason string) *bun.Sele
 	}
 }
 
-func applyLibraryOrder(q *bun.SelectQuery, sortMode, seed string) *bun.SelectQuery {
+func applyLibraryOrder(q *bun.SelectQuery, sortMode, seed string, favoritesOnly bool) *bun.SelectQuery {
 	switch sortMode {
 	case LibrarySortOldest:
 		return q.OrderExpr("i.created_at ASC, i.id ASC")
@@ -1068,6 +1136,11 @@ func applyLibraryOrder(q *bun.SelectQuery, sortMode, seed string) *bun.SelectQue
 		return q.OrderExpr("COALESCE(i.posted_at, i.created_at) DESC, i.id DESC")
 	case LibrarySortPostedOldest:
 		return q.OrderExpr("COALESCE(i.posted_at, i.created_at) ASC, i.id ASC")
+	case LibrarySortFavoritedNewest:
+		if favoritesOnly {
+			return q.OrderExpr("i.favorited_at DESC, i.id DESC")
+		}
+		return q.OrderExpr("COALESCE(i.favorited_at, TIMESTAMP WITH TIME ZONE 'epoch') DESC, i.id DESC")
 	case LibrarySortLargest:
 		return q.OrderExpr("i.size_bytes DESC, i.id DESC")
 	case LibrarySortFilename:
@@ -1077,4 +1150,359 @@ func applyLibraryOrder(q *bun.SelectQuery, sortMode, seed string) *bun.SelectQue
 	default:
 		return q.OrderExpr("i.created_at DESC, i.id DESC")
 	}
+}
+
+func deduplicateUUIDs(ids []uuid.UUID) []uuid.UUID {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	out := make([]uuid.UUID, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// SetImageFavorite marks or unmarks an active image as favorited, preserving an existing favorited_at timestamp on idempotent favorite calls.
+func (r *BunImageRepository) SetImageFavorite(ctx context.Context, id uuid.UUID, favorite bool) (*time.Time, error) {
+	if favorite {
+		var favoritedAt time.Time
+		err := r.conn(ctx).NewUpdate().
+			Model((*Image)(nil)).
+			Set("favorited_at = COALESCE(favorited_at, NOW())").
+			Where("id = ? AND deleted_at IS NULL", id).
+			Returning("favorited_at").
+			Scan(ctx, &favoritedAt)
+		if err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil, ErrNotFound
+			}
+			return nil, fmt.Errorf("favorite image: %w", err)
+		}
+		utc := favoritedAt.UTC()
+		return &utc, nil
+	}
+
+	res, err := r.conn(ctx).NewUpdate().
+		Model((*Image)(nil)).
+		Set("favorited_at = NULL").
+		Where("id = ? AND deleted_at IS NULL", id).
+		Exec(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("unfavorite image: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return nil, fmt.Errorf("read unfavorited image rows: %w", err)
+	}
+	if rows == 0 {
+		return nil, ErrNotFound
+	}
+	return nil, nil
+}
+
+// BatchSetImageFavorite marks or unmarks all matching active images as favorited and returns the affected count.
+func (r *BunImageRepository) BatchSetImageFavorite(ctx context.Context, ids []uuid.UUID, favorite bool) (int64, error) {
+	uniqueIDs := deduplicateUUIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return 0, nil
+	}
+	upd := r.conn(ctx).NewUpdate().
+		Model((*Image)(nil)).
+		Where("id IN (?) AND deleted_at IS NULL", bun.In(uniqueIDs))
+	if favorite {
+		upd = upd.Set("favorited_at = COALESCE(favorited_at, NOW())")
+	} else {
+		upd = upd.Set("favorited_at = NULL")
+	}
+	res, err := upd.Exec(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("batch update image favorite: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read batch favorite rows: %w", err)
+	}
+	return rows, nil
+}
+
+// CountFavoriteImages counts active favorited images (optionally restricted to Safe Mode general-rated items).
+func (r *BunImageRepository) CountFavoriteImages(ctx context.Context, safeMode bool) (int64, error) {
+	q := r.conn(ctx).NewSelect().
+		Model((*Image)(nil)).
+		Where("i.deleted_at IS NULL AND i.favorited_at IS NOT NULL")
+	if safeMode {
+		q = applySafeModeWhere(q)
+	}
+	n, err := q.Count(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count favorite images: %w", err)
+	}
+	return int64(n), nil
+}
+
+// BatchTrashImages moves all matching active images to the trash with the specified deletion reason.
+func (r *BunImageRepository) BatchTrashImages(ctx context.Context, ids []uuid.UUID, reason string) (int64, error) {
+	uniqueIDs := deduplicateUUIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return 0, nil
+	}
+	if reason == "" {
+		reason = DeletedReasonManual
+	}
+	res, err := r.conn(ctx).NewUpdate().
+		Model((*Image)(nil)).
+		Set("deleted_at = NOW()").
+		Set("deleted_reason = ?", reason).
+		Where("id IN (?) AND deleted_at IS NULL", bun.In(uniqueIDs)).
+		Exec(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("batch trash images: %w", err)
+	}
+	rows, err := res.RowsAffected()
+	if err != nil {
+		return 0, fmt.Errorf("read batch trashed image rows: %w", err)
+	}
+	return rows, nil
+}
+
+// BatchRestoreImagesWithReasons restores matching trashed images and returns each restored image ID with its prior deleted_reason.
+func (r *BunImageRepository) BatchRestoreImagesWithReasons(ctx context.Context, ids []uuid.UUID) ([]RestoredImageRecord, error) {
+	uniqueIDs := deduplicateUUIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return nil, nil
+	}
+	var records []RestoredImageRecord
+	err := r.conn(ctx).NewRaw(`
+		WITH prev AS (
+			SELECT id, COALESCE(deleted_reason, '') AS reason
+			FROM images
+			WHERE id IN (?) AND deleted_at IS NOT NULL
+			ORDER BY id ASC
+			FOR UPDATE
+		)
+		UPDATE images AS i
+		SET deleted_at = NULL,
+		    deleted_reason = NULL,
+		    validation_override = CASE
+		        WHEN prev.reason IN (?, ?) THEN TRUE
+		        ELSE i.validation_override
+		    END
+		FROM prev
+		WHERE i.id = prev.id
+		RETURNING i.id, prev.reason
+	`, bun.In(uniqueIDs), DeletedReasonValidationReal, DeletedReasonValidationNotPainting).Scan(ctx, &records)
+	if err != nil {
+		return nil, fmt.Errorf("batch restore images: %w", err)
+	}
+	return records, nil
+}
+
+// BatchDeleteTrashedImages permanently removes matching trashed images, cleans up orphaned posts,
+// and enqueues their original and variant blob paths into deleted_blobs.
+func (r *BunImageRepository) BatchDeleteTrashedImages(ctx context.Context, ids []uuid.UUID) (int64, []string, error) {
+	uniqueIDs := deduplicateUUIDs(ids)
+	if len(uniqueIDs) == 0 {
+		return 0, nil, nil
+	}
+
+	var deletedCount int64
+	var paths []string
+	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
+		var imageRows []struct {
+			ID          uuid.UUID `bun:"id"`
+			StoragePath string    `bun:"storage_path"`
+		}
+		if err := tx.NewSelect().
+			Model((*Image)(nil)).
+			Column("id", "storage_path").
+			Where("id IN (?) AND deleted_at IS NOT NULL", bun.In(uniqueIDs)).
+			OrderExpr("id ASC").
+			For("UPDATE").
+			Scan(ctx, &imageRows); err != nil {
+			return fmt.Errorf("lock trashed images for batch delete: %w", err)
+		}
+		if len(imageRows) == 0 {
+			return nil
+		}
+
+		lockedIDs := make([]uuid.UUID, 0, len(imageRows))
+		paths = make([]string, 0, len(imageRows)*3)
+		for _, row := range imageRows {
+			lockedIDs = append(lockedIDs, row.ID)
+			paths = append(paths, row.StoragePath)
+		}
+
+		var postIDs []uuid.UUID
+		if err := tx.NewSelect().
+			Model((*ImagePostLink)(nil)).
+			ColumnExpr("DISTINCT post_id").
+			Where("image_id IN (?)", bun.In(lockedIDs)).
+			Scan(ctx, &postIDs); err != nil {
+			return fmt.Errorf("list trashed image post links for batch delete: %w", err)
+		}
+
+		var variantPaths []string
+		if err := tx.NewSelect().
+			Model((*ImageVariant)(nil)).
+			Column("storage_path").
+			Where("image_id IN (?)", bun.In(lockedIDs)).
+			Scan(ctx, &variantPaths); err != nil {
+			return fmt.Errorf("list trashed image variants for batch delete: %w", err)
+		}
+		paths = append(paths, variantPaths...)
+
+		res, err := tx.NewDelete().
+			Model((*Image)(nil)).
+			Where("id IN (?) AND deleted_at IS NOT NULL", bun.In(lockedIDs)).
+			Exec(ctx)
+		if err != nil {
+			return fmt.Errorf("batch delete trashed images: %w", err)
+		}
+		rows, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("read batch deleted trashed image rows: %w", err)
+		}
+		deletedCount = rows
+
+		if len(postIDs) > 0 {
+			if err := deleteOrphanedPostsTx(ctx, tx, postIDs); err != nil {
+				return err
+			}
+		}
+
+		return enqueueDeletedBlobsTx(ctx, tx, paths)
+	})
+	if err != nil {
+		return 0, nil, err
+	}
+	return deletedCount, paths, nil
+}
+
+// PreviewLibraryFilter returns the total matching item count and sample preview images for a saved search filter.
+func (r *BunImageRepository) PreviewLibraryFilter(ctx context.Context, filter LibraryFilter, sampleLimit int) (*SavedSearchPreview, error) {
+	if sampleLimit < 0 {
+		sampleLimit = 0
+	}
+	if sampleLimit > 12 {
+		sampleLimit = 12
+	}
+
+	sortMode := filter.Sort
+	if sortMode == "" {
+		sortMode = LibrarySortNewest
+	}
+	seed := filter.Seed
+	if sortMode == LibrarySortShuffle && seed == "" {
+		seed = "saved-search-preview"
+	}
+	taggedMode := filter.Tagged
+	if taggedMode == "" {
+		taggedMode = LibraryTaggedAll
+	}
+
+	conn := r.conn(ctx)
+	hasNarrowFilters := len(filter.Tags) > 0 || len(filter.ExcludeTags) > 0 ||
+		strings.TrimSpace(filter.Query) != "" || taggedMode != LibraryTaggedAll ||
+		filter.SafeMode || filter.FavoritesOnly || sortMode == LibrarySortFavoritedNewest
+
+	buildScopedSelect := func() *bun.SelectQuery {
+		if filter.GroupBy == LibraryGroupPost && !hasNarrowFilters {
+			return conn.NewSelect().
+				Model((*Image)(nil)).
+				Where("i.deleted_at IS NULL").
+				Where(`NOT EXISTS (
+					SELECT 1
+					FROM image_posts AS ip_self
+					JOIN image_posts AS ip_other ON ip_other.post_id = ip_self.post_id
+					JOIN images AS i_other ON i_other.id = ip_other.image_id AND i_other.deleted_at IS NULL
+					WHERE ip_self.image_id = i.id
+						AND (ip_other.page_index, ip_other.image_id) < (ip_self.page_index, ip_self.image_id)
+				)`)
+		}
+		if filter.GroupBy == LibraryGroupPost {
+			windowOrderExpr := `
+					ORDER BY
+						COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
+						i.id ASC`
+			if sortMode == LibrarySortFavoritedNewest {
+				windowOrderExpr = `
+					ORDER BY
+						i.favorited_at DESC NULLS LAST,
+						COALESCE((SELECT ip.page_index FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1), 0) ASC,
+						i.id ASC`
+			}
+			filteredQ := conn.NewSelect().
+				Model((*Image)(nil)).
+				Column("i.id").
+				ColumnExpr(`ROW_NUMBER() OVER (
+					PARTITION BY COALESCE(
+						(SELECT ip.post_id FROM image_posts AS ip WHERE ip.image_id = i.id ORDER BY ip.created_at ASC, ip.post_id ASC LIMIT 1),
+						i.id
+					)` + windowOrderExpr + `
+				) AS rn`).
+				Where("i.deleted_at IS NULL")
+			filteredQ = applyLibraryWhereClauses(filteredQ, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
+
+			return conn.NewSelect().
+				With("grouped", filteredQ).
+				Model((*Image)(nil)).
+				Join("INNER JOIN grouped AS g ON g.id = i.id AND g.rn = 1")
+		}
+		q := conn.NewSelect().Model((*Image)(nil)).Where("i.deleted_at IS NULL")
+		return applyLibraryWhereClauses(q, filter.Tags, filter.ExcludeTags, filter.Query, taggedMode, filter.SafeMode, filter.FavoritesOnly)
+	}
+
+	count, err := buildScopedSelect().Count(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("count saved search matches: %w", err)
+	}
+	preview := &SavedSearchPreview{
+		MatchCount:   int64(count),
+		SampleImages: []SavedSearchSampleImage{},
+	}
+	if count == 0 || sampleLimit == 0 {
+		return preview, nil
+	}
+
+	var rows []struct {
+		ID        uuid.UUID `bun:"id"`
+		ThumbHash *string   `bun:"thumbhash"`
+		Rating    *string   `bun:"rating"`
+	}
+	sampleQ := buildScopedSelect().
+		ColumnExpr("i.id").
+		ColumnExpr("i.thumbhash").
+		ColumnExpr("rt.rating_name AS rating").
+		Join(`LEFT JOIN LATERAL (
+			SELECT t.name AS rating_name
+			FROM image_tags AS it
+			JOIN tags AS t ON t.id = it.tag_id
+			WHERE it.image_id = i.id
+				AND t.category = ?
+			ORDER BY (it.source = ?) DESC, it.confidence DESC NULLS LAST, t.name ASC
+			LIMIT 1
+		) rt ON TRUE`, TagCategoryRating, TagSourceManualAdded)
+	sampleQ = applyLibraryOrder(sampleQ, sortMode, seed, filter.FavoritesOnly).Limit(int64(sampleLimit))
+
+	if err := sampleQ.Scan(ctx, &rows); err != nil {
+		return nil, fmt.Errorf("query saved search sample images: %w", err)
+	}
+	preview.SampleImages = make([]SavedSearchSampleImage, 0, len(rows))
+	for _, row := range rows {
+		preview.SampleImages = append(preview.SampleImages, SavedSearchSampleImage{
+			ID:        row.ID,
+			ThumbHash: row.ThumbHash,
+			Rating:    row.Rating,
+		})
+	}
+	return preview, nil
 }

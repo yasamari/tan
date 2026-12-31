@@ -8,11 +8,17 @@
 	let {
 		currentId,
 		sourceUrl,
+		isFavorite = false,
+		favoriteBusy = false,
 		hidden = false,
+		onToggleFavorite,
 	}: {
 		currentId: string;
 		sourceUrl?: string;
+		isFavorite?: boolean;
+		favoriteBusy?: boolean;
 		hidden?: boolean;
+		onToggleFavorite?: () => void;
 	} = $props();
 
 	function handleSubPageClick(event: MouseEvent, href: string) {
@@ -42,6 +48,17 @@
 		class="artwork-mobile-toolbar"
 		aria-label="作品メニュー"
 	>
+		<IconButton
+			type="button"
+			class={isFavorite ? 'favorite-btn-active' : undefined}
+			disabled={favoriteBusy}
+			aria-pressed={isFavorite}
+			aria-label={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+			title={isFavorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+			onclick={() => onToggleFavorite?.()}
+		>
+			<Icon>favorite</Icon>
+		</IconButton>
 		<IconButton
 			href={detailsHref}
 			aria-label="詳細"

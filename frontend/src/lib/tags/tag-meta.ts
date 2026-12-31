@@ -203,6 +203,7 @@ export interface LibrarySearchLinkOptions {
 	tags?: string[];
 	exclude?: string[];
 	q?: string;
+	favoritesOnly?: boolean;
 	sort?: string;
 	seed?: string;
 	tagged?: string;
@@ -222,6 +223,7 @@ export function buildLibrarySearchUrl(opts: LibrarySearchLinkOptions): string {
 	}
 	const q = opts.q?.trim();
 	if (q) params.set('q', q);
+	if (opts.favoritesOnly) params.set('favorites', '1');
 	if (opts.sort && opts.sort !== 'newest') params.set('sort', opts.sort);
 	if (opts.sort === 'shuffle' && opts.seed) params.set('seed', opts.seed);
 	if (opts.tagged && opts.tagged !== 'all') params.set('tagged', opts.tagged);

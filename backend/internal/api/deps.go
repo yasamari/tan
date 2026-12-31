@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"io"
 	"log/slog"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -26,7 +28,7 @@ type AuthService interface {
 	Authenticate(ctx context.Context, rawToken string) (*auth.AuthenticatedSession, error)
 }
 
-// ImageService defines upload, lookup, deletion, trash management, and per-image tag operations required by the HTTP API.
+// ImageService defines upload, lookup, deletion, trash management, favorite, and batch archive/lifecycle operations required by the HTTP API.
 type ImageService interface {
 	Upload(ctx context.Context, params media.UploadParams) (*media.Image, error)
 	GetArtworkDetail(ctx context.Context, imageID uuid.UUID) (*media.ArtworkDetail, error)
@@ -35,22 +37,36 @@ type ImageService interface {
 	RestoreImage(ctx context.Context, imageID uuid.UUID) error
 	PermanentlyDeleteImage(ctx context.Context, imageID uuid.UUID) error
 	EmptyTrash(ctx context.Context) (int64, error)
+	SetFavorite(ctx context.Context, imageID uuid.UUID, favorite bool) (*time.Time, error)
+	BatchSetFavorite(ctx context.Context, imageIDs []uuid.UUID, favorite bool) (int64, error)
+	BatchTrashImages(ctx context.Context, imageIDs []uuid.UUID) (int64, error)
+	BatchRestoreImages(ctx context.Context, imageIDs []uuid.UUID) (int64, error)
+	BatchPermanentlyDeleteImages(ctx context.Context, imageIDs []uuid.UUID) (int64, error)
+	BatchRetagImages(ctx context.Context, imageIDs []uuid.UUID) (int64, error)
+	PrepareImagesArchive(ctx context.Context, imageIDs []uuid.UUID) ([]media.ArchiveEntry, error)
+	WriteImagesZip(ctx context.Context, w io.Writer, entries []media.ArchiveEntry) error
 }
 
-// LibraryService defines artwork/image listing, trash listing, and similarity operations required by the HTTP API.
+// LibraryService defines artwork/image listing, trash listing, saved searches, and similarity operations required by the HTTP API.
 type LibraryService interface {
 	ListArtworks(ctx context.Context, params media.ListImagesParams) (*media.ArtworkPage, string, error)
 	ListImages(ctx context.Context, params media.ListImagesParams) (*media.LibraryPage, string, error)
 	ListTrashedImages(ctx context.Context, reason, cursor string, limit int) (*media.TrashPage, string, error)
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) (*media.SimilarImagesResult, error)
+	ListSavedSearches(ctx context.Context, includePreview, safeMode bool) (*media.SavedSearchListResult, error)
+	CreateSavedSearch(ctx context.Context, in media.SavedSearchInput) (*media.SavedSearch, error)
+	UpdateSavedSearch(ctx context.Context, id uuid.UUID, in media.SavedSearchInput) (*media.SavedSearch, error)
+	DeleteSavedSearch(ctx context.Context, id uuid.UUID) error
+	ReorderSavedSearches(ctx context.Context, orderedIDs []uuid.UUID) ([]media.SavedSearch, error)
 }
 
-// TagService defines tag listing and category update operations required by the HTTP API.
+// TagService defines tag listing, category update, and single/batch per-image tag operations required by the HTTP API.
 type TagService interface {
 	ListTags(ctx context.Context, filter media.TagListFilter) (*media.TagListResult, error)
 	UpdateTagCategory(ctx context.Context, tagID int64, category string) (*media.Tag, error)
 	AddImageTag(ctx context.Context, imageID uuid.UUID, name, category string) ([]media.ImageTag, error)
 	RemoveImageTag(ctx context.Context, imageID uuid.UUID, tagID int64) ([]media.ImageTag, error)
+	BatchUpdateImageTags(ctx context.Context, imageIDs []uuid.UUID, addTags []media.BatchAddTag, removeTags []string) (int64, error)
 }
 
 // SettingsService defines globally shared runtime settings operations required by the HTTP API.

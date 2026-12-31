@@ -28,6 +28,10 @@
 		initialScrollY,
 		onLayoutMetrics,
 		showStackBadge = false,
+		selectable = false,
+		selectedSet,
+		onToggleSelect,
+		onToggleFavorite,
 		renderItem,
 	}: {
 		items: ImageSummaryResponse[];
@@ -41,6 +45,13 @@
 		initialScrollY?: number;
 		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
 		showStackBadge?: boolean;
+		selectable?: boolean;
+		selectedSet?: ReadonlySet<string>;
+		onToggleSelect?: (
+			item: ImageSummaryResponse,
+			options: { shiftKey: boolean },
+		) => void;
+		onToggleFavorite?: (item: ImageSummaryResponse) => void;
 		renderItem?: Snippet<[ImageSummaryResponse]>;
 	} = $props();
 
@@ -212,7 +223,16 @@
 				{#if renderItem}
 					{@render renderItem(item)}
 				{:else}
-					<ImageCard {item} fillHeight {navContext} {showStackBadge} />
+					<ImageCard
+						{item}
+						fillHeight
+						{navContext}
+						{showStackBadge}
+						{selectable}
+						selected={selectedSet?.has(item.id) ?? false}
+						{onToggleSelect}
+						{onToggleFavorite}
+					/>
 				{/if}
 			</div>
 		{/if}

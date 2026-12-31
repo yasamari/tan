@@ -47,6 +47,7 @@ type TagRepository interface {
 	AddSourceTags(ctx context.Context, imageID uuid.UUID, source string, tags []PredictedTagInput) error
 	AddManualImageTag(ctx context.Context, imageID uuid.UUID, name, category string) error
 	RemoveManualImageTagByID(ctx context.Context, imageID uuid.UUID, tagID int64) error
+	BatchUpdateManualImageTags(ctx context.Context, imageIDs []uuid.UUID, addTags []BatchTagAddInput, removeTagNames []string) (int64, error)
 	ListImageTags(ctx context.Context, imageID uuid.UUID) ([]ImageTagWithDetails, error)
 	ListImageTagsByImageIDs(ctx context.Context, imageIDs []uuid.UUID) (map[uuid.UUID][]ImageTagWithDetails, error)
 	HasImageEmbedding(ctx context.Context, imageID uuid.UUID) (bool, error)
@@ -671,6 +672,208 @@ func (r *BunTagRepository) RemoveManualImageTagByID(ctx context.Context, imageID
 		}
 		return nil
 	})
+}
+
+// BatchUpdateManualImageTags atomically attaches addTags (as manual_added, clearing suppressions)
+// and removes/suppresses removeTagNames across all active images in imageIDs.
+// It returns the number of active images matched.
+func (r *BunTagRepository) BatchUpdateManualImageTags(
+	ctx context.Context,
+	imageIDs []uuid.UUID,
+	addTags []BatchTagAddInput,
+	removeTagNames []string,
+) (int64, error) {
+	uniqueImageIDs := deduplicateUUIDs(imageIDs)
+	if len(uniqueImageIDs) == 0 {
+		return 0, nil
+	}
+
+	addByName := make(map[string]string, len(addTags))
+	for _, item := range addTags {
+		norm := NormalizeTagName(item.Name)
+		if norm == "" {
+			return 0, errors.New("tag name must not be empty")
+		}
+		if item.Category != "" && !IsValidTagCategory(item.Category) {
+			return 0, fmt.Errorf("invalid tag category %q", item.Category)
+		}
+		if existingCat, exists := addByName[norm]; !exists || item.Category != "" {
+			if item.Category != "" {
+				addByName[norm] = item.Category
+			} else {
+				addByName[norm] = existingCat
+			}
+		}
+	}
+
+	removeSet := make(map[string]struct{}, len(removeTagNames))
+	for _, raw := range removeTagNames {
+		norm := NormalizeTagName(raw)
+		if norm == "" {
+			return 0, errors.New("tag name must not be empty")
+		}
+		if _, conflict := addByName[norm]; conflict {
+			return 0, fmt.Errorf("cannot add and remove the same tag %q in one batch", norm)
+		}
+		removeSet[norm] = struct{}{}
+	}
+
+	sortedAddNames := make([]string, 0, len(addByName))
+	for name := range addByName {
+		sortedAddNames = append(sortedAddNames, name)
+	}
+	sort.Strings(sortedAddNames)
+
+	sortedRemoveNames := make([]string, 0, len(removeSet))
+	for name := range removeSet {
+		sortedRemoveNames = append(sortedRemoveNames, name)
+	}
+	sort.Strings(sortedRemoveNames)
+
+	var matchedCount int64
+	err := runInTx(ctx, r.db, nil, func(ctx context.Context, tx bun.IDB) error {
+		var activeIDs []uuid.UUID
+		if err := tx.NewSelect().
+			Model((*Image)(nil)).
+			Column("id").
+			Where("id IN (?) AND deleted_at IS NULL", bun.In(uniqueImageIDs)).
+			OrderExpr("id ASC").
+			Scan(ctx, &activeIDs); err != nil {
+			return fmt.Errorf("select active images for batch tag edit: %w", err)
+		}
+		matchedCount = int64(len(activeIDs))
+		if len(activeIDs) == 0 || (len(sortedAddNames) == 0 && len(sortedRemoveNames) == 0) {
+			return nil
+		}
+
+		now := time.Now().UTC()
+
+		if len(sortedAddNames) > 0 {
+			addTagIDs := make([]int64, 0, len(sortedAddNames))
+			for _, name := range sortedAddNames {
+				cat := addByName[name]
+				tag := &Tag{
+					Name:      name,
+					Category:  cat,
+					CreatedAt: now,
+					UpdatedAt: now,
+				}
+				if tag.Category == "" {
+					tag.Category = TagCategoryGeneral
+				}
+				q := tx.NewInsert().
+					Model(tag).
+					On("CONFLICT (name) DO UPDATE").
+					Set("updated_at = EXCLUDED.updated_at")
+				if cat != "" {
+					q = q.Set("category = EXCLUDED.category")
+				}
+				var tagID int64
+				if err := q.Returning("id").Scan(ctx, &tagID); err != nil {
+					return fmt.Errorf("upsert batch manual tag %q: %w", name, err)
+				}
+				addTagIDs = append(addTagIDs, tagID)
+			}
+
+			if _, err := tx.NewDelete().
+				Model((*ImageTagSuppression)(nil)).
+				Where("image_id IN (?) AND tag_id IN (?)", bun.In(activeIDs), bun.In(addTagIDs)).
+				Exec(ctx); err != nil {
+				return fmt.Errorf("clear batch tag suppressions: %w", err)
+			}
+
+			rows := make([]ImageTag, 0, len(activeIDs)*len(addTagIDs))
+			for _, imgID := range activeIDs {
+				for _, tagID := range addTagIDs {
+					rows = append(rows, ImageTag{
+						ImageID:    imgID,
+						TagID:      tagID,
+						Source:     TagSourceManualAdded,
+						Confidence: nil,
+						CreatedAt:  now,
+						UpdatedAt:  now,
+					})
+				}
+			}
+			const insertChunk = 2000
+			for start := 0; start < len(rows); start += insertChunk {
+				chunk := rows[start:min(start+insertChunk, len(rows))]
+				if _, err := tx.NewInsert().
+					Model(&chunk).
+					On("CONFLICT (image_id, tag_id) DO UPDATE").
+					Set("source = EXCLUDED.source").
+					Set("confidence = NULL").
+					Set("updated_at = EXCLUDED.updated_at").
+					Exec(ctx); err != nil {
+					return fmt.Errorf("upsert batch manual_added image_tags: %w", err)
+				}
+			}
+		}
+
+		if len(sortedRemoveNames) > 0 {
+			ensureTags := make([]Tag, 0, len(sortedRemoveNames))
+			for _, name := range sortedRemoveNames {
+				ensureTags = append(ensureTags, Tag{
+					Name:      name,
+					Category:  TagCategoryGeneral,
+					CreatedAt: now,
+					UpdatedAt: now,
+				})
+			}
+			if _, err := tx.NewInsert().
+				Model(&ensureTags).
+				On("CONFLICT (name) DO NOTHING").
+				Exec(ctx); err != nil {
+				return fmt.Errorf("ensure batch removed tags: %w", err)
+			}
+
+			var removeTagIDs []int64
+			if err := tx.NewSelect().
+				Model((*Tag)(nil)).
+				Column("id").
+				Where("name IN (?)", bun.In(sortedRemoveNames)).
+				OrderExpr("id ASC").
+				Scan(ctx, &removeTagIDs); err != nil {
+				return fmt.Errorf("resolve batch removed tag ids: %w", err)
+			}
+
+			if len(removeTagIDs) > 0 {
+				if _, err := tx.NewDelete().
+					Model((*ImageTag)(nil)).
+					Where("image_id IN (?) AND tag_id IN (?)", bun.In(activeIDs), bun.In(removeTagIDs)).
+					Exec(ctx); err != nil {
+					return fmt.Errorf("delete batch image_tags: %w", err)
+				}
+
+				supRows := make([]ImageTagSuppression, 0, len(activeIDs)*len(removeTagIDs))
+				for _, imgID := range activeIDs {
+					for _, tagID := range removeTagIDs {
+						supRows = append(supRows, ImageTagSuppression{
+							ImageID:   imgID,
+							TagID:     tagID,
+							CreatedAt: now,
+						})
+					}
+				}
+				const supChunk = 2000
+				for start := 0; start < len(supRows); start += supChunk {
+					chunk := supRows[start:min(start+supChunk, len(supRows))]
+					if _, err := tx.NewInsert().
+						Model(&chunk).
+						On("CONFLICT (image_id, tag_id) DO NOTHING").
+						Exec(ctx); err != nil {
+						return fmt.Errorf("insert batch image_tag_suppressions: %w", err)
+					}
+				}
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return matchedCount, nil
 }
 
 // ListTags returns paginated tags with active image counts, per-category totals, and optional sample image IDs.

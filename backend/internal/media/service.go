@@ -44,6 +44,11 @@ type ValidationJobEnqueuer interface {
 	EnqueueValidateImage(ctx context.Context, imageID uuid.UUID, enqueueTagging bool) error
 }
 
+// TaggerJobEnqueuer enqueues per-image Danbooru tagging and embedding extraction jobs.
+type TaggerJobEnqueuer interface {
+	EnqueueTagImage(ctx context.Context, imageID uuid.UUID) error
+}
+
 // ArchiveRecorder persists gallery-dl download archive entries inside the active transaction.
 type ArchiveRecorder interface {
 	RecordArchiveEntry(ctx context.Context, entry string) error
@@ -84,6 +89,7 @@ type ImageService struct {
 	maxUploadBytes     func() int64
 	enqueuer           VariantJobEnqueuer
 	validationEnqueuer ValidationJobEnqueuer
+	tagEnqueuer        TaggerJobEnqueuer
 	notifier           events.Notifier
 	logger             *slog.Logger
 }
@@ -118,6 +124,11 @@ func (s *ImageService) SetLogger(logger *slog.Logger) {
 // SetValidationEnqueuer attaches a ValidationJobEnqueuer used to resume processing after restoring auto-rejected images.
 func (s *ImageService) SetValidationEnqueuer(enqueuer ValidationJobEnqueuer) {
 	s.validationEnqueuer = enqueuer
+}
+
+// SetTaggerEnqueuer attaches a TaggerJobEnqueuer used for on-demand batch re-tagging.
+func (s *ImageService) SetTaggerEnqueuer(enqueuer TaggerJobEnqueuer) {
+	s.tagEnqueuer = enqueuer
 }
 
 // NewImageService constructs an ImageService.
@@ -722,6 +733,8 @@ func (s *ImageService) GetArtworkDetail(ctx context.Context, imageID uuid.UUID) 
 				TagCount:         len(tags),
 				Rating:           primaryRatingFromTags(tags),
 				PostedAt:         img.PostedAt,
+				IsFavorite:       img.FavoritedAt != nil,
+				FavoritedAt:      img.FavoritedAt,
 				CreatedAt:        img.CreatedAt,
 			},
 			SHA256:       img.SHA256,

@@ -613,6 +613,10 @@ components:
           description: Upload timestamp
           format: date-time
           type: string
+        favorited_at:
+          description: Timestamp when this page was marked as favorite
+          format: date-time
+          type: string
         has_embedding:
           description: Whether a visual similarity embedding is stored
           type: boolean
@@ -630,6 +634,9 @@ components:
           description: Image ID
           format: uuid
           type: string
+        is_favorite:
+          description: Whether this page is marked as favorite
+          type: boolean
         mime_type:
           description: Detected MIME type
           type: string
@@ -699,6 +706,7 @@ components:
         - has_thumbnail
         - has_preview
         - tag_count
+        - is_favorite
         - created_at
       type: object
     ArtworkPageSummaryResponse:
@@ -706,6 +714,10 @@ components:
       properties:
         created_at:
           description: Upload timestamp
+          format: date-time
+          type: string
+        favorited_at:
+          description: Timestamp when this page was marked as favorite
           format: date-time
           type: string
         has_preview:
@@ -722,6 +734,9 @@ components:
           description: Image ID
           format: uuid
           type: string
+        is_favorite:
+          description: Whether this page is marked as favorite
+          type: boolean
         mime_type:
           description: Detected MIME type
           type: string
@@ -771,6 +786,7 @@ components:
         - has_thumbnail
         - has_preview
         - tag_count
+        - is_favorite
         - created_at
       type: object
     ArtworkPostResponse:
@@ -821,6 +837,199 @@ components:
         - id
         - pages
         - posts
+      type: object
+    BatchAddTagItem:
+      additionalProperties: false
+      properties:
+        category:
+          description: Optional tag category
+          enum:
+            - general
+            - character
+            - copyright
+            - style
+            - artist
+            - meta
+            - rating
+          type: string
+        name:
+          description: Tag name
+          maxLength: 200
+          minLength: 1
+          type: string
+      required:
+        - name
+      type: object
+    BatchFavoriteImagesInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchFavoriteImagesInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        favorite:
+          description: True to favorite, false to unfavorite
+          type: boolean
+        image_ids:
+          description: Target image UUIDs
+          items:
+            type: string
+          maxItems: 500
+          minItems: 1
+          type: array
+      required:
+        - image_ids
+        - favorite
+      type: object
+    BatchFavoriteImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchFavoriteImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        updated_count:
+          description: Number of active images updated
+          format: int64
+          type: integer
+      required:
+        - updated_count
+      type: object
+    BatchImageIDsInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchImageIDsInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        image_ids:
+          description: Target image UUIDs
+          items:
+            type: string
+          maxItems: 500
+          minItems: 1
+          type: array
+      required:
+        - image_ids
+      type: object
+    BatchPermanentlyDeleteImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchPermanentlyDeleteImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        deleted_count:
+          description: Number of trashed images permanently deleted
+          format: int64
+          type: integer
+      required:
+        - deleted_count
+      type: object
+    BatchRestoreImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchRestoreImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        restored_count:
+          description: Number of trashed images restored
+          format: int64
+          type: integer
+      required:
+        - restored_count
+      type: object
+    BatchRetagImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchRetagImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        enqueued_count:
+          description: Number of active images enqueued for tagging
+          format: int64
+          type: integer
+      required:
+        - enqueued_count
+      type: object
+    BatchTrashImagesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchTrashImagesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        trashed_count:
+          description: Number of active images moved to trash
+          format: int64
+          type: integer
+      required:
+        - trashed_count
+      type: object
+    BatchUpdateImageTagsInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchUpdateImageTagsInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        add_tags:
+          description: Tags to attach manually across selected images
+          items:
+            $ref: "#/components/schemas/BatchAddTagItem"
+          maxItems: 100
+          nullable: true
+          type: array
+        image_ids:
+          description: Target image UUIDs
+          items:
+            type: string
+          maxItems: 500
+          minItems: 1
+          type: array
+        remove_tags:
+          description: Tag names to remove and suppress across selected images
+          items:
+            type: string
+          maxItems: 100
+          nullable: true
+          type: array
+      required:
+        - image_ids
+      type: object
+    BatchUpdateImageTagsOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/BatchUpdateImageTagsOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        updated_count:
+          description: Number of active images processed
+          format: int64
+          type: integer
+      required:
+        - updated_count
       type: object
     CancelWaitingAdminTaskOutputBody:
       additionalProperties: false
@@ -938,6 +1147,25 @@ components:
       required:
         - status
       type: object
+    ImageFavoriteResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ImageFavoriteResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        favorited_at:
+          description: Timestamp when marked as favorite
+          format: date-time
+          type: string
+        is_favorite:
+          description: Whether the image is currently marked as favorite
+          type: boolean
+      required:
+        - is_favorite
+      type: object
     ImageResponse:
       additionalProperties: false
       properties:
@@ -991,6 +1219,10 @@ components:
           description: Upload timestamp
           format: date-time
           type: string
+        favorited_at:
+          description: Timestamp when the image was marked as favorite
+          format: date-time
+          type: string
         has_preview:
           description: Whether a WebP preview variant is available
           type: boolean
@@ -1005,6 +1237,9 @@ components:
           description: Image ID
           format: uuid
           type: string
+        is_favorite:
+          description: Whether this image is marked as favorite
+          type: boolean
         mime_type:
           description: Detected MIME type
           type: string
@@ -1061,6 +1296,7 @@ components:
         - original_filename
         - mime_type
         - size_bytes
+        - is_favorite
         - created_at
         - has_thumbnail
         - has_preview
@@ -1513,6 +1749,28 @@ components:
         - cookie_profiles
         - configured_tokens
       type: object
+    ListSavedSearchesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ListSavedSearchesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        favorites_count:
+          description: Total active favorited artworks
+          format: int64
+          type: integer
+        items:
+          description: Ordered saved search presets
+          items:
+            $ref: "#/components/schemas/SavedSearchResponse"
+          type: array
+      required:
+        - items
+        - favorites_count
+      type: object
     ListSimilarImagesOutputBody:
       additionalProperties: false
       properties:
@@ -1658,6 +1916,42 @@ components:
         - id
         - external_id
       type: object
+    ReorderSavedSearchesInputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ReorderSavedSearchesInputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        ids:
+          description: Ordered saved search UUIDs
+          items:
+            type: string
+          maxItems: 200
+          minItems: 1
+          type: array
+      required:
+        - ids
+      type: object
+    ReorderSavedSearchesOutputBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/ReorderSavedSearchesOutputBody.json
+          format: uri
+          readOnly: true
+          type: string
+        items:
+          description: Reordered saved search presets
+          items:
+            $ref: "#/components/schemas/SavedSearchResponse"
+          type: array
+      required:
+        - items
+      type: object
     ResumeImportRunInputBody:
       additionalProperties: false
       properties:
@@ -1745,6 +2039,166 @@ components:
           nullable: true
           type: integer
       type: object
+    SavedSearchBody:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/SavedSearchBody.json
+          format: uri
+          readOnly: true
+          type: string
+        exclude_tags:
+          description: Excluded tag names
+          items:
+            type: string
+          maxItems: 100
+          nullable: true
+          type: array
+        favorites_only:
+          default: false
+          description: Only include favorited artworks
+          type: boolean
+        group_by:
+          default: none
+          description: Grouping mode
+          enum:
+            - none
+            - post
+          type: string
+        name:
+          description: Display name
+          maxLength: 120
+          minLength: 1
+          type: string
+        query:
+          description: Free-text keyword query
+          maxLength: 200
+          type: string
+        sort:
+          default: newest
+          description: Sort mode
+          enum:
+            - newest
+            - oldest
+            - posted_newest
+            - posted_oldest
+            - favorited_newest
+            - largest
+            - filename
+            - shuffle
+          type: string
+        tagged:
+          default: all
+          description: Tagging status filter
+          enum:
+            - all
+            - tagged
+            - untagged
+          type: string
+        tags:
+          description: Included tag names
+          items:
+            type: string
+          maxItems: 100
+          nullable: true
+          type: array
+      required:
+        - name
+      type: object
+    SavedSearchResponse:
+      additionalProperties: false
+      properties:
+        $schema:
+          description: A URL to the JSON Schema for this object.
+          example: https://example.com/api/schemas/SavedSearchResponse.json
+          format: uri
+          readOnly: true
+          type: string
+        created_at:
+          description: Creation timestamp
+          format: date-time
+          type: string
+        exclude_tags:
+          description: Excluded normalized tag names (NOT)
+          items:
+            type: string
+          type: array
+        favorites_only:
+          description: Whether restricted to favorited artworks
+          type: boolean
+        group_by:
+          description: Grouping mode (none or post)
+          type: string
+        id:
+          description: Saved search ID
+          format: uuid
+          type: string
+        match_count:
+          description: Total matching items when include_preview=true
+          format: int64
+          type: integer
+        name:
+          description: Display name of the saved search
+          type: string
+        position:
+          description: 0-based user display order
+          format: int64
+          type: integer
+        query:
+          description: Free-text search keyword
+          type: string
+        sample_images:
+          description: Sample preview images when include_preview=true
+          items:
+            $ref: "#/components/schemas/SavedSearchSampleImageResponse"
+          nullable: true
+          type: array
+        sort:
+          description: Sort mode
+          type: string
+        tagged:
+          description: Tagging status filter (all, tagged, untagged)
+          type: string
+        tags:
+          description: Included normalized tag names (AND)
+          items:
+            type: string
+          type: array
+        updated_at:
+          description: Last updated timestamp
+          format: date-time
+          type: string
+      required:
+        - id
+        - name
+        - tags
+        - exclude_tags
+        - query
+        - tagged
+        - favorites_only
+        - group_by
+        - sort
+        - position
+        - created_at
+        - updated_at
+      type: object
+    SavedSearchSampleImageResponse:
+      additionalProperties: false
+      properties:
+        id:
+          description: Sample image ID
+          format: uuid
+          type: string
+        rating:
+          description: Primary rating tag if assigned
+          type: string
+        thumbhash:
+          description: Base64-encoded ThumbHash placeholder if generated
+          type: string
+      required:
+        - id
+      type: object
     SessionResponse:
       additionalProperties: false
       properties:
@@ -1762,6 +2216,10 @@ components:
           description: Upload timestamp
           format: date-time
           type: string
+        favorited_at:
+          description: Timestamp when the image was marked as favorite
+          format: date-time
+          type: string
         has_preview:
           description: Whether a WebP preview variant is available
           type: boolean
@@ -1776,6 +2234,9 @@ components:
           description: Image ID
           format: uuid
           type: string
+        is_favorite:
+          description: Whether this image is marked as favorite
+          type: boolean
         mime_type:
           description: Detected MIME type
           type: string
@@ -1837,6 +2298,7 @@ components:
         - original_filename
         - mime_type
         - size_bytes
+        - is_favorite
         - created_at
         - has_thumbnail
         - has_preview
@@ -1986,6 +2448,10 @@ components:
         deleted_reason:
           description: Reason the image was moved to trash (manual, validation_real, validation_not_painting)
           type: string
+        favorited_at:
+          description: Timestamp when the image was marked as favorite
+          format: date-time
+          type: string
         has_preview:
           description: Whether a WebP preview variant is available
           type: boolean
@@ -2000,6 +2466,9 @@ components:
           description: Image ID
           format: uuid
           type: string
+        is_favorite:
+          description: Whether this image is marked as favorite
+          type: boolean
         mime_type:
           description: Detected MIME type
           type: string
@@ -2057,6 +2526,7 @@ components:
         - original_filename
         - mime_type
         - size_bytes
+        - is_favorite
         - created_at
         - has_thumbnail
         - has_preview
@@ -3311,6 +3781,14 @@ paths:
               - tagged
               - untagged
             type: string
+        - description: Only include favorited artworks
+          explode: false
+          in: query
+          name: favorites_only
+          schema:
+            default: false
+            description: Only include favorited artworks
+            type: boolean
         - description: Only include general-rated (rating:g) artworks
           explode: false
           in: query
@@ -3331,6 +3809,7 @@ paths:
               - oldest
               - posted_newest
               - posted_oldest
+              - favorited_newest
               - largest
               - filename
               - shuffle
@@ -3549,6 +4028,14 @@ paths:
               - tagged
               - untagged
             type: string
+        - description: Only include favorited artworks
+          explode: false
+          in: query
+          name: favorites_only
+          schema:
+            default: false
+            description: Only include favorited artworks
+            type: boolean
         - description: Only include general-rated (rating:g) artworks
           explode: false
           in: query
@@ -3569,6 +4056,7 @@ paths:
               - oldest
               - posted_newest
               - posted_oldest
+              - favorited_newest
               - largest
               - filename
               - shuffle
@@ -3655,6 +4143,142 @@ paths:
       summary: Upload image
       tags:
         - Images
+  /api/v1/images/batch/download:
+    post:
+      description: Streams an uncompressed ZIP archive containing the original files of the requested active images.
+      operationId: batchDownloadImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchImageIDsInputBody"
+        required: true
+      responses:
+        "200":
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Stream ZIP archive of original artworks
+      tags:
+        - Images
+  /api/v1/images/batch/favorite:
+    post:
+      description: Marks or unmarks multiple active images as favorites.
+      operationId: batchFavoriteImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchFavoriteImagesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchFavoriteImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch favorite or unfavorite artworks
+      tags:
+        - Images
+  /api/v1/images/batch/retag:
+    post:
+      description: Enqueues Danbooru auto-tagging and embedding extraction jobs for multiple active images.
+      operationId: batchRetagImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchImageIDsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchRetagImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch enqueue tagger jobs for artworks
+      tags:
+        - Images
+  /api/v1/images/batch/tags:
+    post:
+      description: Atomically attaches manual tags and/or removes and suppresses tags across multiple active images.
+      operationId: batchUpdateImageTags
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchUpdateImageTagsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchUpdateImageTagsOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch add or remove tags on artworks
+      tags:
+        - Images
+  /api/v1/images/batch/trash:
+    post:
+      description: Soft-deletes multiple active images by moving them to the trash.
+      operationId: batchTrashImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchImageIDsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchTrashImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch move artworks to trash
+      tags:
+        - Images
   /api/v1/images/{id}:
     delete:
       description: Soft-deletes an artwork by moving it to the trash.
@@ -3680,6 +4304,67 @@ paths:
       security:
         - sessionCookie: []
       summary: Move artwork to trash
+      tags:
+        - Images
+  /api/v1/images/{id}/favorite:
+    delete:
+      description: Idempotently removes an artwork image from favorites.
+      operationId: unfavoriteImage
+      parameters:
+        - description: Image ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Image ID
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageFavoriteResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Unmark artwork as favorite
+      tags:
+        - Images
+    put:
+      description: Idempotently marks an artwork image as favorite.
+      operationId: favoriteImage
+      parameters:
+        - description: Image ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Image ID
+            format: uuid
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ImageFavoriteResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Mark artwork as favorite
       tags:
         - Images
   /api/v1/images/{id}/file:
@@ -4045,6 +4730,163 @@ paths:
       summary: Import images from URL
       tags:
         - Imports
+  /api/v1/saved-searches:
+    get:
+      description: Returns ordered saved search presets (optionally including preview counts and sample thumbnails) along with active favorites count.
+      operationId: listSavedSearches
+      parameters:
+        - description: Include matching counts and sample preview thumbnails
+          explode: false
+          in: query
+          name: include_preview
+          schema:
+            default: false
+            description: Include matching counts and sample preview thumbnails
+            type: boolean
+        - description: Restrict counts and sample thumbnails to general-rated (rating:g) artworks
+          explode: false
+          in: query
+          name: safe_mode
+          schema:
+            default: false
+            description: Restrict counts and sample thumbnails to general-rated (rating:g) artworks
+            type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ListSavedSearchesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: List saved searches
+      tags:
+        - SavedSearches
+    post:
+      description: Creates a new saved library search preset.
+      operationId: createSavedSearch
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavedSearchBody"
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedSearchResponse"
+          description: Created
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Create saved search
+      tags:
+        - SavedSearches
+  /api/v1/saved-searches/order:
+    put:
+      description: Updates the display order of saved search presets.
+      operationId: reorderSavedSearches
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ReorderSavedSearchesInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReorderSavedSearchesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Reorder saved searches
+      tags:
+        - SavedSearches
+  /api/v1/saved-searches/{id}:
+    delete:
+      description: Deletes a saved library search preset.
+      operationId: deleteSavedSearch
+      parameters:
+        - description: Saved search ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Saved search ID
+            format: uuid
+            type: string
+      responses:
+        "204":
+          description: No Content
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Delete saved search
+      tags:
+        - SavedSearches
+    put:
+      description: Updates the name and filter criteria of an existing saved search preset.
+      operationId: updateSavedSearch
+      parameters:
+        - description: Saved search ID
+          in: path
+          name: id
+          required: true
+          schema:
+            description: Saved search ID
+            format: uuid
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SavedSearchBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SavedSearchResponse"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Update saved search
+      tags:
+        - SavedSearches
   /api/v1/tags:
     get:
       description: Lists tags with search, category filtering, active usage counts, category breakdown, and optional sample image IDs.
@@ -4267,6 +5109,62 @@ paths:
       security:
         - sessionCookie: []
       summary: List trashed images
+      tags:
+        - Trash
+  /api/v1/trash/images/batch/delete:
+    post:
+      description: Permanently deletes multiple trashed images, orphaned posts, and associated storage files.
+      operationId: batchPermanentlyDeleteImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchImageIDsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchPermanentlyDeleteImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch permanently delete trashed artworks
+      tags:
+        - Trash
+  /api/v1/trash/images/batch/restore:
+    post:
+      description: Restores multiple soft-deleted images from the trash back to the active library.
+      operationId: batchRestoreImages
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchImageIDsInputBody"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchRestoreImagesOutputBody"
+          description: OK
+        default:
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/ErrorModel"
+          description: Error
+      security:
+        - sessionCookie: []
+      summary: Batch restore trashed artworks
       tags:
         - Trash
   /api/v1/trash/images/{id}:

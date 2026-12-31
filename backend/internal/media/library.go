@@ -12,21 +12,23 @@ import (
 
 // ListImagesParams defines filters and keyset cursor pagination for library queries.
 type ListImagesParams struct {
-	Tags        []string
-	ExcludeTags []string
-	Query       string
-	Tagged      string
-	SafeMode    bool
-	Sort        string
-	Seed        string
-	Cursor      string
-	Limit       int
+	Tags          []string
+	ExcludeTags   []string
+	Query         string
+	Tagged        string
+	FavoritesOnly bool
+	SafeMode      bool
+	Sort          string
+	Seed          string
+	Cursor        string
+	Limit         int
 }
 
-// LibraryService coordinates artwork/image listing, trash listing, and similarity queries.
+// LibraryService coordinates artwork/image listing, trash listing, saved searches, and similarity queries.
 type LibraryService struct {
-	repo     db.ImageRepository
-	postRepo db.PostRepository
+	repo            db.ImageRepository
+	postRepo        db.PostRepository
+	savedSearchRepo db.SavedSearchRepository
 }
 
 // NewLibraryService constructs a LibraryService.
@@ -39,24 +41,33 @@ func (s *LibraryService) SetPostRepository(postRepo db.PostRepository) {
 	s.postRepo = postRepo
 }
 
+// SetSavedSearchRepository attaches a SavedSearchRepository used to manage user search presets.
+func (s *LibraryService) SetSavedSearchRepository(savedSearchRepo db.SavedSearchRepository) {
+	s.savedSearchRepo = savedSearchRepo
+}
+
 // ListArtworks returns a paginated page of post-grouped artworks with their ordered pages and source posts.
 func (s *LibraryService) ListArtworks(ctx context.Context, params ListImagesParams) (*ArtworkPage, string, error) {
+	if params.Sort != "" && !db.IsValidLibrarySort(params.Sort) {
+		return nil, "", fmt.Errorf("%w: %s", ErrInvalidSort, params.Sort)
+	}
 	cursor, err := db.DecodeLibraryCursor(params.Cursor)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrInvalidCursor, err)
 	}
 
 	dbPage, err := s.repo.ListLibraryImages(ctx, db.LibraryFilter{
-		Tags:        normalizeDistinctTags(params.Tags),
-		ExcludeTags: normalizeDistinctTags(params.ExcludeTags),
-		Query:       strings.TrimSpace(params.Query),
-		Tagged:      params.Tagged,
-		GroupBy:     db.LibraryGroupPost,
-		SafeMode:    params.SafeMode,
-		Sort:        params.Sort,
-		Seed:        strings.TrimSpace(params.Seed),
-		Cursor:      cursor,
-		Limit:       params.Limit,
+		Tags:          normalizeDistinctTags(params.Tags),
+		ExcludeTags:   normalizeDistinctTags(params.ExcludeTags),
+		Query:         strings.TrimSpace(params.Query),
+		Tagged:        params.Tagged,
+		FavoritesOnly: params.FavoritesOnly,
+		GroupBy:       db.LibraryGroupPost,
+		SafeMode:      params.SafeMode,
+		Sort:          params.Sort,
+		Seed:          strings.TrimSpace(params.Seed),
+		Cursor:        cursor,
+		Limit:         params.Limit,
 	})
 	if err != nil {
 		return nil, "", err
@@ -147,22 +158,26 @@ func (s *LibraryService) ListArtworks(ctx context.Context, params ListImagesPara
 
 // ListImages returns a paginated flat page of individual library images plus an opaque next cursor.
 func (s *LibraryService) ListImages(ctx context.Context, params ListImagesParams) (*LibraryPage, string, error) {
+	if params.Sort != "" && !db.IsValidLibrarySort(params.Sort) {
+		return nil, "", fmt.Errorf("%w: %s", ErrInvalidSort, params.Sort)
+	}
 	cursor, err := db.DecodeLibraryCursor(params.Cursor)
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrInvalidCursor, err)
 	}
 
 	dbPage, err := s.repo.ListLibraryImages(ctx, db.LibraryFilter{
-		Tags:        normalizeDistinctTags(params.Tags),
-		ExcludeTags: normalizeDistinctTags(params.ExcludeTags),
-		Query:       strings.TrimSpace(params.Query),
-		Tagged:      params.Tagged,
-		GroupBy:     db.LibraryGroupNone,
-		SafeMode:    params.SafeMode,
-		Sort:        params.Sort,
-		Seed:        strings.TrimSpace(params.Seed),
-		Cursor:      cursor,
-		Limit:       params.Limit,
+		Tags:          normalizeDistinctTags(params.Tags),
+		ExcludeTags:   normalizeDistinctTags(params.ExcludeTags),
+		Query:         strings.TrimSpace(params.Query),
+		Tagged:        params.Tagged,
+		FavoritesOnly: params.FavoritesOnly,
+		GroupBy:       db.LibraryGroupNone,
+		SafeMode:      params.SafeMode,
+		Sort:          params.Sort,
+		Seed:          strings.TrimSpace(params.Seed),
+		Cursor:        cursor,
+		Limit:         params.Limit,
 	})
 	if err != nil {
 		return nil, "", err

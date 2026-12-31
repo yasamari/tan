@@ -122,12 +122,39 @@ export function updateArtworkPageTags(
 	};
 }
 
+export function updateArtworkPageFavorite(
+	detail: ArtworkDetailResponse,
+	targetImageId: string,
+	isFavorite: boolean,
+	favoritedAt?: string,
+): ArtworkDetailResponse {
+	return {
+		...detail,
+		pages: detail.pages.map((p) =>
+			p.id === targetImageId
+				? {
+						...p,
+						is_favorite: isFavorite,
+						favorited_at: isFavorite
+							? (favoritedAt ?? p.favorited_at ?? new Date().toISOString())
+							: undefined,
+					}
+				: p,
+		),
+	};
+}
+
 export function artworkSummaryToImageSummary(
 	artwork: ArtworkSummaryResponse,
 ): ImageSummaryResponse {
 	const cover =
 		artwork.pages.find((p) => p.id === artwork.id) ?? artwork.pages[0];
 	const primaryPost = artwork.posts[0];
+	const anyFavorite =
+		cover.is_favorite || artwork.pages.some((p) => p.is_favorite);
+	const effectiveFavoritedAt =
+		cover.favorited_at ??
+		artwork.pages.find((p) => p.favorited_at)?.favorited_at;
 	return {
 		id: cover.id,
 		original_filename: cover.original_filename,
@@ -137,6 +164,8 @@ export function artworkSummaryToImageSummary(
 		height: cover.height,
 		thumbhash: cover.thumbhash,
 		posted_at: cover.posted_at ?? primaryPost?.posted_at,
+		is_favorite: Boolean(anyFavorite),
+		favorited_at: effectiveFavoritedAt,
 		created_at: cover.created_at,
 		has_thumbnail: cover.has_thumbnail,
 		has_preview: cover.has_preview,

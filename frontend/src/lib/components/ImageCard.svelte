@@ -20,12 +20,23 @@
 		fillHeight = false,
 		navContext,
 		showStackBadge = false,
+		selectable = false,
+		selected = false,
+		onToggleSelect,
+		onToggleFavorite,
 	}: {
 		item: ImageSummaryResponse;
 		similarity?: number;
 		fillHeight?: boolean;
 		navContext?: LibraryNavContext;
 		showStackBadge?: boolean;
+		selectable?: boolean;
+		selected?: boolean;
+		onToggleSelect?: (
+			item: ImageSummaryResponse,
+			options: { shiftKey: boolean },
+		) => void;
+		onToggleFavorite?: (item: ImageSummaryResponse) => void;
 	} = $props();
 
 	let cardElement = $state<HTMLAnchorElement | undefined>(undefined);
@@ -58,11 +69,74 @@
 	});
 
 	function handleClick(event: MouseEvent) {
+		if (suppressNextClick) {
+			suppressNextClick = false;
+			event.preventDefault();
+			event.stopPropagation();
+			return;
+		}
+		if (onToggleSelect && (selectable || event.shiftKey)) {
+			event.preventDefault();
+			onToggleSelect(item, { shiftKey: event.shiftKey });
+			return;
+		}
 		if (!navContext || !isPlainLeftClick(event)) return;
 		event.preventDefault();
 		void goto(`/artworks/${item.id}`, {
 			state: { navContext: cloneNavContext(navContext) },
 		});
+	}
+
+	let longPressTimer: number | null = null;
+	let pressStartX = 0;
+	let pressStartY = 0;
+	let suppressNextClick = false;
+
+	function clearLongPress() {
+		if (longPressTimer !== null) {
+			window.clearTimeout(longPressTimer);
+			longPressTimer = null;
+		}
+	}
+
+	$effect(() => () => {
+		clearLongPress();
+	});
+
+	function handlePointerDown(event: PointerEvent) {
+		suppressNextClick = false;
+		if (!onToggleSelect || selectable || event.pointerType === 'mouse') return;
+		if ((event.target as Element | null)?.closest('button')) return;
+		pressStartX = event.clientX;
+		pressStartY = event.clientY;
+		clearLongPress();
+		longPressTimer = window.setTimeout(() => {
+			longPressTimer = null;
+			suppressNextClick = true;
+			navigator.vibrate?.(12);
+			onToggleSelect(item, { shiftKey: false });
+		}, 420);
+	}
+
+	function handlePointerMove(event: PointerEvent) {
+		if (longPressTimer === null) return;
+		if (
+			Math.hypot(event.clientX - pressStartX, event.clientY - pressStartY) > 10
+		) {
+			clearLongPress();
+		}
+	}
+
+	function handleSelectButtonClick(event: MouseEvent) {
+		event.preventDefault();
+		event.stopPropagation();
+		onToggleSelect?.(item, { shiftKey: event.shiftKey });
+	}
+
+	function handleFavoriteButtonClick(event: MouseEvent) {
+		event.preventDefault();
+		event.stopPropagation();
+		onToggleFavorite?.(item);
 	}
 </script>
 
@@ -70,7 +144,22 @@
 	bind:this={cardElement}
 	href={`/artworks/${item.id}`}
 	onclick={handleClick}
-	class={['image-card', fillHeight && 'image-card-fill']}
+	onpointerdown={handlePointerDown}
+	onpointermove={handlePointerMove}
+	onpointerup={clearLongPress}
+	onpointercancel={() => {
+		clearLongPress();
+		suppressNextClick = false;
+	}}
+	oncontextmenu={(event) => {
+		if (suppressNextClick) event.preventDefault();
+	}}
+	class={[
+		'image-card',
+		fillHeight && 'image-card-fill',
+		selectable && 'image-card-selectable',
+		selected && 'image-card-selected',
+	]}
 	style={!fillHeight ? `aspect-ratio: ${ratio};` : undefined}
 	aria-label={item.original_filename}
 >
@@ -125,6 +214,46 @@
 		</span>
 	{/if}
 
+	{#if onToggleSelect}
+		<button
+			type="button"
+			class={[
+				'card-select-btn',
+				(selectable || selected) && 'card-select-btn-visible',
+				selected && 'card-select-btn-checked',
+			]}
+			aria-pressed={selected}
+			aria-label={selected
+				? `${item.original_filename} の選択を解除`
+				: `${item.original_filename} を選択`}
+			title={selected ? '選択解除' : '選択（Shift+クリックで範囲選択）'}
+			onclick={handleSelectButtonClick}
+		>
+			<Icon>{selected ? 'check_circle' : 'radio_button_unchecked'}</Icon>
+		</button>
+	{/if}
+
+	{#if !selectable &&
+		similarity === undefined &&
+		(item.is_favorite || onToggleFavorite)}
+		{#if onToggleFavorite}
+			<button
+				type="button"
+				class={['card-fav-btn', item.is_favorite && 'card-fav-btn-active']}
+				aria-pressed={item.is_favorite}
+				aria-label={item.is_favorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+				title={item.is_favorite ? 'お気に入りを解除' : 'お気に入りに追加'}
+				onclick={handleFavoriteButtonClick}
+			>
+				<Icon>favorite</Icon>
+			</button>
+		{:else if item.is_favorite}
+			<span class="card-fav-indicator" title="お気に入り" aria-hidden="true">
+				<Icon>favorite</Icon>
+			</span>
+		{/if}
+	{/if}
+
 	{#if similarity !== undefined}
 		<span class="similarity-badge"> {Math.round(similarity * 100)}% </span>
 	{/if}
@@ -172,6 +301,105 @@
 		outline-offset: 2px;
 	}
 
+	.image-card-selected {
+		box-shadow: inset 0 0 0 3px var(--np-color-primary);
+		background-color: var(--np-color-primary-container);
+	}
+
+	.card-select-btn {
+		position: absolute;
+		inset-block-start: 0.4375rem;
+		inset-inline-end: 0.4375rem;
+		z-index: 4;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 2rem;
+		height: 2rem;
+		padding: 0;
+		border: none;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.56);
+		color: #fff;
+		cursor: pointer;
+		opacity: 0;
+		backdrop-filter: blur(4px);
+		transition:
+			opacity var(--np-motion-expressive-fast-effects),
+			transform var(--np-motion-expressive-fast-spatial),
+			background-color var(--np-motion-expressive-fast-effects);
+		--np-icon-size: 1.375rem;
+	}
+
+	.image-card:hover .card-select-btn,
+	.image-card:focus-within .card-select-btn,
+	.card-select-btn-visible {
+		opacity: 1;
+	}
+
+	.card-select-btn-checked {
+		background-color: var(--np-color-primary);
+		color: var(--np-color-on-primary);
+	}
+
+	.card-select-btn-checked :global(.np-icon) {
+		font-variation-settings: "FILL" 1;
+	}
+
+	.card-fav-btn,
+	.card-fav-indicator {
+		position: absolute;
+		inset-block-end: 2.625rem;
+		inset-inline-end: 0.4375rem;
+		z-index: 3;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.875rem;
+		height: 1.875rem;
+		padding: 0;
+		border: none;
+		border-radius: var(--np-shape-corner-full);
+		background-color: rgba(11, 15, 18, 0.56);
+		color: #fff;
+		backdrop-filter: blur(4px);
+		--np-icon-size: 1.125rem;
+	}
+
+	.card-fav-btn {
+		cursor: pointer;
+		opacity: 0;
+		transition:
+			opacity var(--np-motion-expressive-fast-effects),
+			color var(--np-motion-expressive-fast-effects);
+	}
+
+	.image-card:hover .card-fav-btn,
+	.image-card:focus-within .card-fav-btn {
+		opacity: 1;
+	}
+
+	.card-fav-btn-active,
+	.card-fav-indicator {
+		opacity: 1;
+		color: #ff6b8b;
+	}
+
+	.card-fav-btn-active :global(.np-icon),
+	.card-fav-indicator :global(.np-icon) {
+		font-variation-settings: "FILL" 1;
+	}
+
+	@media (hover: none) {
+		.card-select-btn:not(.card-select-btn-visible) {
+			display: none;
+		}
+
+		.card-fav-btn:not(.card-fav-btn-active) {
+			display: none;
+		}
+	}
+
 	.card-placeholder {
 		position: absolute;
 		inset: 0;
@@ -213,6 +441,12 @@
 	.image-card:hover .card-img-loaded,
 	.image-card:focus-visible .card-img-loaded {
 		transform: scale(1.025);
+	}
+
+	.image-card-selected .card-img,
+	.image-card-selected .card-placeholder {
+		transform: scale(0.93);
+		border-radius: var(--np-shape-corner-small);
 	}
 
 	.card-fallback {

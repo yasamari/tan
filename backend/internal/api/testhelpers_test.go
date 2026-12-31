@@ -62,12 +62,14 @@ func (m *memorySettingsRepo) DeleteAndNotify(_ context.Context, key string) erro
 }
 
 type testHarness struct {
-	Injector    *do.RootScope
-	Router      *api.Router
-	ImageRepo   *testutil.MemoryImageRepo
-	TagRepo     *testutil.MemoryTagRepo
-	SettingsSvc *settings.Service
-	EventHub    *events.Hub
+	Injector        *do.RootScope
+	Router          *api.Router
+	ImageRepo       *testutil.MemoryImageRepo
+	TagRepo         *testutil.MemoryTagRepo
+	SavedSearchRepo *testutil.MemorySavedSearchRepo
+	TaggerEnqueuer  *fakeTaggerEnqueuer
+	SettingsSvc     *settings.Service
+	EventHub        *events.Hub
 }
 
 type fakePinger struct{}
@@ -79,6 +81,15 @@ type fakeVariantEnqueuer struct {
 }
 
 func (f *fakeVariantEnqueuer) EnqueueImageVariants(_ context.Context, imageID uuid.UUID) error {
+	f.ids = append(f.ids, imageID)
+	return nil
+}
+
+type fakeTaggerEnqueuer struct {
+	ids []uuid.UUID
+}
+
+func (f *fakeTaggerEnqueuer) EnqueueTagImage(_ context.Context, imageID uuid.UUID) error {
 	f.ids = append(f.ids, imageID)
 	return nil
 }
@@ -105,6 +116,8 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	imageRepo := testutil.NewMemoryImageRepo()
 	tagRepo := testutil.NewMemoryTagRepo(imageRepo)
+	savedSearchRepo := testutil.NewMemorySavedSearchRepo()
+	taggerEnqueuer := &fakeTaggerEnqueuer{}
 	settingsRepo := newMemorySettingsRepo()
 	settingsSvc := settings.NewService(settingsRepo, logger)
 	eventHub := events.NewHub(logger)
@@ -120,6 +133,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	)
 	do.OverrideValue[db.ImageRepository](inj, imageRepo)
 	do.OverrideValue[db.TagRepository](inj, tagRepo)
+	do.OverrideValue[db.SavedSearchRepository](inj, savedSearchRepo)
 	do.OverrideValue[db.Transactor](inj, imageRepo)
 	do.OverrideValue[*settings.Service](inj, settingsSvc)
 	do.OverrideValue[api.SettingsService](inj, settingsSvc)
@@ -127,6 +141,7 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	do.OverrideValue[api.EmbeddingStatsProvider](inj, tagRepo)
 	do.OverrideValue[api.Pinger](inj, fakePinger{})
 	do.OverrideValue[media.VariantJobEnqueuer](inj, &fakeVariantEnqueuer{})
+	do.OverrideValue[media.TaggerJobEnqueuer](inj, taggerEnqueuer)
 	do.OverrideValue[jobs.AdminJobService](inj, newFakeAdminJobService())
 	do.OverrideValue(inj, api.NewRateLimiter(10, 50))
 	do.Bind[*auth.Service, api.AuthService]()(inj)
@@ -148,12 +163,14 @@ func setupTestRouter(t *testing.T, cfg config.Config, overrides ...func(do.Injec
 	})
 
 	return &testHarness{
-		Injector:    inj,
-		Router:      router,
-		ImageRepo:   imageRepo,
-		TagRepo:     tagRepo,
-		SettingsSvc: settingsSvc,
-		EventHub:    eventHub,
+		Injector:        inj,
+		Router:          router,
+		ImageRepo:       imageRepo,
+		TagRepo:         tagRepo,
+		SavedSearchRepo: savedSearchRepo,
+		TaggerEnqueuer:  taggerEnqueuer,
+		SettingsSvc:     settingsSvc,
+		EventHub:        eventHub,
 	}
 }
 

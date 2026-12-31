@@ -9,6 +9,8 @@
 export interface ArtworkPageSummaryResponse {
   /** Upload timestamp */
   created_at: string;
+  /** Timestamp when this page was marked as favorite */
+  favorited_at?: string;
   /** Whether a WebP preview variant is available */
   has_preview: boolean;
   /** Whether a WebP thumbnail variant is available */
@@ -17,6 +19,8 @@ export interface ArtworkPageSummaryResponse {
   height?: number;
   /** Image ID */
   id: string;
+  /** Whether this page is marked as favorite */
+  is_favorite: boolean;
   /** Detected MIME type */
   mime_type: string;
   /** Sanitized original filename */

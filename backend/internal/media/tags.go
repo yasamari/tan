@@ -112,3 +112,50 @@ func (s *TagService) RemoveImageTag(ctx context.Context, imageID uuid.UUID, tagI
 	}
 	return toImageTags(tags), nil
 }
+
+// BatchUpdateImageTags attaches addTags and/or suppresses removeTags across multiple active images.
+func (s *TagService) BatchUpdateImageTags(
+	ctx context.Context,
+	imageIDs []uuid.UUID,
+	addTags []BatchAddTag,
+	removeTags []string,
+) (int64, error) {
+	uniqueIDs, err := normalizeBatchImageIDs(imageIDs)
+	if err != nil {
+		return 0, err
+	}
+	if len(addTags) == 0 && len(removeTags) == 0 {
+		return 0, fmt.Errorf("%w: at least one tag to add or remove is required", ErrInvalidBatch)
+	}
+
+	addedNames := make(map[string]struct{}, len(addTags))
+	repoAdds := make([]db.BatchTagAddInput, 0, len(addTags))
+	for _, item := range addTags {
+		norm := db.NormalizeTagName(item.Name)
+		if norm == "" {
+			return 0, ErrInvalidTag
+		}
+		if item.Category != "" && !db.IsValidTagCategory(item.Category) {
+			return 0, fmt.Errorf("%w: %s", ErrInvalidCategory, item.Category)
+		}
+		addedNames[norm] = struct{}{}
+		repoAdds = append(repoAdds, db.BatchTagAddInput{
+			Name:     norm,
+			Category: item.Category,
+		})
+	}
+
+	repoRemoves := make([]string, 0, len(removeTags))
+	for _, raw := range removeTags {
+		norm := db.NormalizeTagName(raw)
+		if norm == "" {
+			return 0, ErrInvalidTag
+		}
+		if _, conflict := addedNames[norm]; conflict {
+			return 0, fmt.Errorf("%w: tag %q cannot be both added and removed", ErrInvalidBatch, norm)
+		}
+		repoRemoves = append(repoRemoves, norm)
+	}
+
+	return s.tagRepo.BatchUpdateManualImageTags(ctx, uniqueIDs, repoAdds, repoRemoves)
+}

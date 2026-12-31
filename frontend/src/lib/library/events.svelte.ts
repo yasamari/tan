@@ -8,7 +8,10 @@ import type {
 	ListImagesParams,
 	SimilarImageResponse,
 } from '#lib/api/generated/model/index.ts';
-import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
+import {
+	artworkSummaryToImageSummary,
+	updateArtworkPageFavorite,
+} from '#lib/components/artwork/artwork-detail.ts';
 
 export type LibraryDensity = 'compact' | 'comfortable' | 'large';
 
@@ -295,6 +298,91 @@ class LibraryEventsStore {
 	/** Returns true if an image URL has already finished loading in this session. */
 	hasLoadedUrl(url: string | undefined): boolean {
 		return Boolean(url && this.loadedImageUrls.has(url));
+	}
+
+	/** Caches an artwork detail response under every page ID in the artwork for instant navigation. */
+	/** Updates favorite status across cached detail, page summaries, and library view entries. */
+	updateImageFavorite(id: string, isFavorite: boolean, favoritedAt?: string) {
+		const effectiveAt = isFavorite
+			? (favoritedAt ?? new Date().toISOString())
+			: undefined;
+		for (const [key, entry] of this.detailCache) {
+			if (entry.detail.pages.some((p) => p.id === id)) {
+				this.detailCache.set(key, {
+					detail: updateArtworkPageFavorite(
+						entry.detail,
+						id,
+						isFavorite,
+						effectiveAt,
+					),
+					revision: entry.revision,
+				});
+			}
+		}
+		for (const [key, entry] of this.artworkPagesCache) {
+			if (entry.pages.some((p) => p.id === id)) {
+				this.artworkPagesCache.set(key, {
+					pages: entry.pages.map((p) =>
+						p.id === id
+							? {
+									...p,
+									is_favorite: isFavorite,
+									favorited_at: effectiveAt,
+								}
+							: p,
+					),
+					revision: entry.revision,
+				});
+			}
+		}
+		for (const [search, cached] of this.libraryViewCache) {
+			const touchesFavQuery =
+				search.includes('favorites=1') ||
+				search.includes('favorites=true') ||
+				search.includes('sort=favorited_newest');
+			if (touchesFavQuery) {
+				this.libraryViewCache.delete(search);
+				continue;
+			}
+			let touched = false;
+			const nextItems = cached.items.map((item) => {
+				const pages = this.artworkPagesCache.get(item.id)?.pages;
+				if (pages && pages.length > 1 && pages.some((p) => p.id === id)) {
+					touched = true;
+					const anyFav = pages.some((p) => p.is_favorite);
+					let latestAt: string | undefined;
+					for (const p of pages) {
+						if (
+							p.is_favorite &&
+							p.favorited_at &&
+							(!latestAt || p.favorited_at > latestAt)
+						) {
+							latestAt = p.favorited_at;
+						}
+					}
+					return {
+						...item,
+						is_favorite: anyFav,
+						favorited_at: anyFav ? (latestAt ?? effectiveAt) : undefined,
+					};
+				}
+				if (item.id === id) {
+					touched = true;
+					return {
+						...item,
+						is_favorite: isFavorite,
+						favorited_at: effectiveAt,
+					};
+				}
+				return item;
+			});
+			if (touched) {
+				this.libraryViewCache.set(search, {
+					...cached,
+					items: nextItems,
+				});
+			}
+		}
 	}
 
 	/** Caches an artwork detail response under every page ID in the artwork for instant navigation. */

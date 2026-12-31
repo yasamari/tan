@@ -47,6 +47,7 @@ func NewContainer(cfg config.Config, logger *slog.Logger) *do.RootScope {
 		do.Bind[*db.Handle, api.Pinger](),
 		do.Bind[*jobs.JobEnqueuer, media.VariantJobEnqueuer](),
 		do.Bind[*jobs.JobEnqueuer, media.ValidationJobEnqueuer](),
+		do.Bind[*jobs.JobEnqueuer, media.TaggerJobEnqueuer](),
 		do.Bind[*jobs.JobEnqueuer, importer.ImportJobEnqueuer](),
 		auth.Package,
 		media.Package,

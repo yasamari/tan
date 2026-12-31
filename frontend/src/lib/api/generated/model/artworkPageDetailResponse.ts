@@ -12,6 +12,8 @@ import type { ImageVariantResponse } from './imageVariantResponse.ts';
 export interface ArtworkPageDetailResponse {
   /** Upload timestamp */
   created_at: string;
+  /** Timestamp when this page was marked as favorite */
+  favorited_at?: string;
   /** Whether a visual similarity embedding is stored */
   has_embedding: boolean;
   /** Whether a WebP preview variant is available */
@@ -22,6 +24,8 @@ export interface ArtworkPageDetailResponse {
   height?: number;
   /** Image ID */
   id: string;
+  /** Whether this page is marked as favorite */
+  is_favorite: boolean;
   /** Detected MIME type */
   mime_type: string;
   /** Sanitized original filename */

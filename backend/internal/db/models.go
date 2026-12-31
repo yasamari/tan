@@ -89,6 +89,7 @@ type Image struct {
 	ImportSourceID     *uuid.UUID `bun:"import_source_id,type:uuid"`
 	EnableRealCls      *bool      `bun:"enable_real_cls"`
 	PostedAt           *time.Time `bun:"posted_at"`
+	FavoritedAt        *time.Time `bun:"favorited_at"`
 	CreatedAt          time.Time  `bun:",notnull,default:current_timestamp"`
 	DeletedAt          *time.Time `bun:"deleted_at"`
 	DeletedReason      *string    `bun:"deleted_reason"`
@@ -158,12 +159,13 @@ type DeletedBlob struct {
 
 // PostPageSummary identifies one active image page within a multi-image post.
 type PostPageSummary struct {
-	ID        uuid.UUID `bun:"id"`
-	PageIndex int       `bun:"page_index"`
-	ThumbHash *string   `bun:"thumbhash"`
-	Width     *int      `bun:"width"`
-	Height    *int      `bun:"height"`
-	Rating    *string   `bun:"rating"`
+	ID          uuid.UUID  `bun:"id"`
+	PageIndex   int        `bun:"page_index"`
+	ThumbHash   *string    `bun:"thumbhash"`
+	Width       *int       `bun:"width"`
+	Height      *int       `bun:"height"`
+	Rating      *string    `bun:"rating"`
+	FavoritedAt *time.Time `bun:"favorited_at"`
 }
 
 // ImageValidation stores pre-stage anime_real_cls and anime_classification results for an image.
@@ -342,4 +344,47 @@ type AppSetting struct {
 	Key       string          `bun:",pk"`
 	Value     json.RawMessage `bun:",notnull,type:jsonb"`
 	UpdatedAt time.Time       `bun:",notnull,default:current_timestamp"`
+}
+
+// SavedSearch stores a user-defined library search preset and its display order.
+type SavedSearch struct {
+	bun.BaseModel `bun:"table:saved_searches,alias:ss"`
+
+	ID            uuid.UUID `bun:",pk,type:uuid"`
+	Name          string    `bun:",notnull"`
+	Tags          []string  `bun:",array,notnull,default:'{}'"`
+	ExcludeTags   []string  `bun:"exclude_tags,array,notnull,default:'{}'"`
+	Query         string    `bun:",notnull,default:''"`
+	Tagged        string    `bun:",notnull,default:'all'"`
+	FavoritesOnly bool      `bun:"favorites_only,notnull,default:false"`
+	GroupBy       string    `bun:"group_by,notnull,default:'none'"`
+	Sort          string    `bun:",notnull,default:'newest'"`
+	Position      int       `bun:",notnull,default:0"`
+	CreatedAt     time.Time `bun:",notnull,default:current_timestamp"`
+	UpdatedAt     time.Time `bun:",notnull,default:current_timestamp"`
+}
+
+// RestoredImageRecord pairs a restored image ID with its prior deleted_reason.
+type RestoredImageRecord struct {
+	ID             uuid.UUID `bun:"id"`
+	PreviousReason string    `bun:"reason"`
+}
+
+// SavedSearchSampleImage summarizes a preview image matching a saved search.
+type SavedSearchSampleImage struct {
+	ID        uuid.UUID
+	ThumbHash *string
+	Rating    *string
+}
+
+// SavedSearchPreview holds the total matching count and preview thumbnails for a saved search.
+type SavedSearchPreview struct {
+	MatchCount   int64
+	SampleImages []SavedSearchSampleImage
+}
+
+// BatchTagAddInput describes one tag to attach during a batch manual tag edit.
+type BatchTagAddInput struct {
+	Name     string
+	Category string
 }

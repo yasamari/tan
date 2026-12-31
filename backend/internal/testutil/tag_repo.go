@@ -310,6 +310,116 @@ func (m *MemoryTagRepo) RemoveManualImageTagByID(_ context.Context, imageID uuid
 	return nil
 }
 
+func (m *MemoryTagRepo) BatchUpdateManualImageTags(
+	_ context.Context,
+	imageIDs []uuid.UUID,
+	addTags []db.BatchTagAddInput,
+	removeTagNames []string,
+) (int64, error) {
+	addByName := make(map[string]string, len(addTags))
+	for _, item := range addTags {
+		norm := db.NormalizeTagName(item.Name)
+		if norm == "" {
+			return 0, fmt.Errorf("tag name must not be empty")
+		}
+		if item.Category != "" && !db.IsValidTagCategory(item.Category) {
+			return 0, fmt.Errorf("invalid tag category %q", item.Category)
+		}
+		if existing, ok := addByName[norm]; !ok || item.Category != "" {
+			if item.Category != "" {
+				addByName[norm] = item.Category
+			} else {
+				addByName[norm] = existing
+			}
+		}
+	}
+
+	removeNames := make([]string, 0, len(removeTagNames))
+	seenRemove := make(map[string]struct{}, len(removeTagNames))
+	for _, raw := range removeTagNames {
+		norm := db.NormalizeTagName(raw)
+		if norm == "" {
+			return 0, fmt.Errorf("tag name must not be empty")
+		}
+		if _, conflict := addByName[norm]; conflict {
+			return 0, fmt.Errorf("cannot add and remove the same tag %q in one batch", norm)
+		}
+		if _, dup := seenRemove[norm]; !dup {
+			seenRemove[norm] = struct{}{}
+			removeNames = append(removeNames, norm)
+		}
+	}
+
+	seenImg := make(map[uuid.UUID]struct{}, len(imageIDs))
+	activeIDs := make([]uuid.UUID, 0, len(imageIDs))
+	for _, id := range imageIDs {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seenImg[id]; dup {
+			continue
+		}
+		seenImg[id] = struct{}{}
+		if m.imageRepo != nil {
+			img, err := m.imageRepo.GetImageByID(context.Background(), id)
+			if err != nil || img.DeletedAt != nil {
+				continue
+			}
+		}
+		activeIDs = append(activeIDs, id)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return 0, m.Err
+	}
+	if len(activeIDs) == 0 {
+		return 0, nil
+	}
+
+	now := time.Now().UTC()
+	for name, cat := range addByName {
+		tag := m.upsertTagLocked(name, cat)
+		for _, imgID := range activeIDs {
+			if sup := m.suppressions[imgID]; sup != nil {
+				delete(sup, tag.ID)
+			}
+			perImage := m.imageTags[imgID]
+			if perImage == nil {
+				perImage = make(map[int64]db.ImageTag)
+				m.imageTags[imgID] = perImage
+			}
+			perImage[tag.ID] = db.ImageTag{
+				ImageID:   imgID,
+				TagID:     tag.ID,
+				Source:    db.TagSourceManualAdded,
+				CreatedAt: now,
+				UpdatedAt: now,
+			}
+		}
+	}
+
+	for _, name := range removeNames {
+		tag, exists := m.tagsByName[name]
+		if !exists {
+			tag = m.upsertTagLocked(name, db.TagCategoryGeneral)
+		}
+		for _, imgID := range activeIDs {
+			if perImage := m.imageTags[imgID]; perImage != nil {
+				delete(perImage, tag.ID)
+			}
+			sup := m.suppressions[imgID]
+			if sup == nil {
+				sup = make(map[int64]struct{})
+				m.suppressions[imgID] = sup
+			}
+			sup[tag.ID] = struct{}{}
+		}
+	}
+	return int64(len(activeIDs)), nil
+}
+
 func (m *MemoryTagRepo) ListImageTags(_ context.Context, imageID uuid.UUID) ([]db.ImageTagWithDetails, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

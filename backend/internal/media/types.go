@@ -12,11 +12,14 @@ import (
 const VariantOriginal = "original"
 
 var (
-	ErrNotFound        = errors.New("media resource not found")
-	ErrInvalidCursor   = errors.New("invalid cursor")
-	ErrInvalidTag      = errors.New("invalid tag name")
-	ErrInvalidCategory = errors.New("invalid tag category")
-	ErrInvalidVariant  = errors.New("invalid image variant")
+	ErrNotFound           = errors.New("media resource not found")
+	ErrInvalidCursor      = errors.New("invalid cursor")
+	ErrInvalidTag         = errors.New("invalid tag name")
+	ErrInvalidCategory    = errors.New("invalid tag category")
+	ErrInvalidVariant     = errors.New("invalid image variant")
+	ErrInvalidSort        = errors.New("invalid sort order")
+	ErrInvalidSavedSearch = errors.New("invalid saved search")
+	ErrInvalidBatch       = errors.New("invalid batch operation")
 )
 
 // Image is the media-domain view of an uploaded original image.
@@ -31,6 +34,8 @@ type Image struct {
 	Height           *int
 	ThumbHash        *string
 	PostedAt         *time.Time
+	IsFavorite       bool
+	FavoritedAt      *time.Time
 	CreatedAt        time.Time
 }
 
@@ -67,6 +72,8 @@ type ImageSummary struct {
 	Height           *int
 	ThumbHash        *string
 	PostedAt         *time.Time
+	IsFavorite       bool
+	FavoritedAt      *time.Time
 	CreatedAt        time.Time
 	HasThumbnail     bool
 	HasPreview       bool
@@ -130,6 +137,8 @@ type ArtworkPageSummary struct {
 	TagCount         int
 	Rating           *string
 	PostedAt         *time.Time
+	IsFavorite       bool
+	FavoritedAt      *time.Time
 	CreatedAt        time.Time
 }
 
@@ -252,6 +261,63 @@ type OpenedImageFile struct {
 	IsOriginal bool
 }
 
+// SavedSearchSampleImage identifies one preview thumbnail matching a saved search.
+type SavedSearchSampleImage struct {
+	ID        uuid.UUID
+	ThumbHash *string
+	Rating    *string
+}
+
+// SavedSearch is the media-domain view of a user-defined search preset.
+type SavedSearch struct {
+	ID            uuid.UUID
+	Name          string
+	Tags          []string
+	ExcludeTags   []string
+	Query         string
+	Tagged        string
+	FavoritesOnly bool
+	GroupBy       string
+	Sort          string
+	Position      int
+	MatchCount    *int64
+	SampleImages  []SavedSearchSampleImage
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
+}
+
+// SavedSearchInput holds parameters for creating or updating a saved search.
+type SavedSearchInput struct {
+	Name          string
+	Tags          []string
+	ExcludeTags   []string
+	Query         string
+	Tagged        string
+	FavoritesOnly bool
+	GroupBy       string
+	Sort          string
+}
+
+// SavedSearchListResult bundles saved searches together with the current active favorites count.
+type SavedSearchListResult struct {
+	Items          []SavedSearch
+	FavoritesCount int64
+}
+
+// BatchAddTag describes a single tag to add across multiple images.
+type BatchAddTag struct {
+	Name     string
+	Category string
+}
+
+// ArchiveEntry represents one verified active image prepared for streaming ZIP archive output.
+type ArchiveEntry struct {
+	ID               uuid.UUID
+	OriginalFilename string
+	StoragePath      string
+	CreatedAt        time.Time
+}
+
 func toImage(img *db.Image) Image {
 	if img == nil {
 		return Image{}
@@ -267,6 +333,8 @@ func toImage(img *db.Image) Image {
 		Height:           img.Height,
 		ThumbHash:        img.ThumbHash,
 		PostedAt:         img.PostedAt,
+		IsFavorite:       img.FavoritedAt != nil,
+		FavoritedAt:      img.FavoritedAt,
 		CreatedAt:        img.CreatedAt,
 	}
 }
@@ -372,6 +440,8 @@ func toArtworkPageSummaryFromLibraryItem(item db.LibraryImageItem, pageIndex int
 		TagCount:         item.TagCount,
 		Rating:           item.Rating,
 		PostedAt:         item.PostedAt,
+		IsFavorite:       item.FavoritedAt != nil,
+		FavoritedAt:      item.FavoritedAt,
 		CreatedAt:        item.CreatedAt,
 	}
 }
@@ -390,6 +460,8 @@ func toImageSummary(item db.LibraryImageItem) ImageSummary {
 		Height:           item.Height,
 		ThumbHash:        item.ThumbHash,
 		PostedAt:         item.PostedAt,
+		IsFavorite:       item.FavoritedAt != nil,
+		FavoritedAt:      item.FavoritedAt,
 		CreatedAt:        item.CreatedAt,
 		HasThumbnail:     item.HasThumbnail,
 		HasPreview:       item.HasPreview,

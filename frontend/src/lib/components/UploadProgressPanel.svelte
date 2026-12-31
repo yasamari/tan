@@ -16,6 +16,7 @@
 		type ProcessingTaskItem,
 		uploadProgress,
 	} from '#lib/events/upload-progress.svelte.ts';
+	import { selectionMode } from '#lib/ui/selection-mode.svelte.ts';
 	import { toast } from '#lib/ui/toast.svelte.ts';
 
 	let cancellingRunIds = $state<Record<string, boolean>>({});
@@ -153,6 +154,7 @@
 		class={[
 			'progress-float',
 			withBottomBar && 'with-bottom-bar',
+			selectionMode.active && 'with-selection-bar',
 			placement === 'top' && 'is-top',
 			uploadProgress.expanded && 'is-expanded',
 		]}
@@ -667,6 +669,14 @@
 			inset-inline-start: 1rem;
 			inset-inline-end: 1rem;
 			inset-block-end: calc(5rem + env(safe-area-inset-bottom));
+		}
+
+		.progress-float:not(.is-top).with-selection-bar {
+			inset-block-end: calc(5.25rem + env(safe-area-inset-bottom));
+		}
+
+		.progress-float:not(.is-top).with-bottom-bar.with-selection-bar {
+			inset-block-end: calc(9.25rem + env(safe-area-inset-bottom));
 		}
 
 		.progress-float:not(.is-top).is-expanded {

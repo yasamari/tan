@@ -5,7 +5,10 @@ import type {
 	ImageTagResponse,
 } from '#lib/api/generated/model/index.ts';
 import { auth } from '#lib/auth/auth.svelte.ts';
-import { updateArtworkPageTags } from '#lib/components/artwork/artwork-detail.ts';
+import {
+	updateArtworkPageFavorite,
+	updateArtworkPageTags,
+} from '#lib/components/artwork/artwork-detail.ts';
 import { libraryEvents } from '#lib/library/events.svelte.ts';
 import { goto } from '$app/navigation';
 
@@ -87,6 +90,23 @@ export class ArtworkDetailLoader {
 		const updated = updateArtworkPageTags(this.detail, targetImageId, nextTags);
 		this.detail = updated;
 		libraryEvents.notifyChanged();
+		libraryEvents.saveDetailCache(targetImageId, updated);
+	}
+
+	applyFavoriteUpdate(
+		targetImageId: string,
+		isFavorite: boolean,
+		favoritedAt?: string,
+	) {
+		if (!this.detail) return;
+		const updated = updateArtworkPageFavorite(
+			this.detail,
+			targetImageId,
+			isFavorite,
+			favoritedAt,
+		);
+		this.detail = updated;
+		libraryEvents.updateImageFavorite(targetImageId, isFavorite, favoritedAt);
 		libraryEvents.saveDetailCache(targetImageId, updated);
 	}
 }

@@ -35,9 +35,9 @@
 			icon: 'photo_library',
 		},
 		{
-			href: '/collections',
-			label: 'コレクション',
-			icon: 'collections_bookmark',
+			href: '/saved',
+			label: '保存済み',
+			icon: 'bookmarks',
 		},
 		{
 			href: '/tags',
@@ -159,7 +159,10 @@
 	});
 
 	let hasCustomShellBar = $derived(
-		currentPath === '/' || currentPath === '/tags' || isArtworkRoute,
+		currentPath === '/' ||
+			currentPath === '/saved' ||
+			currentPath === '/tags' ||
+			isArtworkRoute,
 	);
 
 	let routeMeta = $derived.by<RouteMeta>(() => {

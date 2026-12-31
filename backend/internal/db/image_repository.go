@@ -39,6 +39,13 @@ type ImageRepository interface {
 	AckDeletedBlobs(ctx context.Context, paths []string) error
 	DeleteImage(ctx context.Context, id uuid.UUID) error
 	ListSimilarImages(ctx context.Context, imageID uuid.UUID, limit int, safeMode bool) ([]SimilarImageItem, bool, error)
+	SetImageFavorite(ctx context.Context, id uuid.UUID, favorite bool) (*time.Time, error)
+	BatchSetImageFavorite(ctx context.Context, ids []uuid.UUID, favorite bool) (int64, error)
+	CountFavoriteImages(ctx context.Context, safeMode bool) (int64, error)
+	BatchTrashImages(ctx context.Context, ids []uuid.UUID, reason string) (int64, error)
+	BatchRestoreImagesWithReasons(ctx context.Context, ids []uuid.UUID) ([]RestoredImageRecord, error)
+	BatchDeleteTrashedImages(ctx context.Context, ids []uuid.UUID) (int64, []string, error)
+	PreviewLibraryFilter(ctx context.Context, filter LibraryFilter, sampleLimit int) (*SavedSearchPreview, error)
 }
 
 // BunImageRepository implements ImageRepository using Bun on PostgreSQL.

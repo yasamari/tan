@@ -42,6 +42,9 @@ func provideImageService(i do.Injector) (*ImageService, error) {
 	if valEnqueuer, err := do.Invoke[ValidationJobEnqueuer](i); err == nil {
 		svc.SetValidationEnqueuer(valEnqueuer)
 	}
+	if tagEnqueuer, err := do.Invoke[TaggerJobEnqueuer](i); err == nil {
+		svc.SetTaggerEnqueuer(tagEnqueuer)
+	}
 	if notifier, err := do.Invoke[events.Notifier](i); err == nil {
 		svc.SetNotifier(notifier)
 	}
@@ -61,6 +64,9 @@ func provideLibraryService(i do.Injector) (*LibraryService, error) {
 	svc := NewLibraryService(repo)
 	if postRepo, err := do.Invoke[db.PostRepository](i); err == nil {
 		svc.SetPostRepository(postRepo)
+	}
+	if savedSearchRepo, err := do.Invoke[db.SavedSearchRepository](i); err == nil {
+		svc.SetSavedSearchRepository(savedSearchRepo)
 	}
 	return svc, nil
 }

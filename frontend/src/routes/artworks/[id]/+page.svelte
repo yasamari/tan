@@ -2,7 +2,12 @@
 	import { Button, Dialog, Divider, LoadingIndicator } from 'noph-ui';
 	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
-	import { deleteImage, getArtwork } from '#lib/api/generated/endpoints.ts';
+	import {
+		deleteImage,
+		favoriteImage,
+		getArtwork,
+		unfavoriteImage,
+	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		ArtworkPageSummaryResponse,
 		ImageTagResponse,
@@ -20,6 +25,7 @@
 		extractArtworkIdFromHref,
 		extractSourceUrl,
 		findArtworkPage,
+		isTypingTarget,
 		resolveNavBounds,
 	} from '#lib/components/artwork/artwork-detail.ts';
 	import { ArtworkDetailLoader } from '#lib/components/artwork/artwork-detail-loader.svelte.ts';
@@ -67,6 +73,7 @@
 	let lightboxOpen = $state(false);
 	let deleteDialogOpen = $state(false);
 	let deleting = $state(false);
+	let favoriteBusy = $state(false);
 	let similarLoadedId = $state('');
 	let navigatingNeighbor = false;
 	let keepPreviousForId: string | null = null;
@@ -377,6 +384,56 @@
 		loader.applyTagsUpdate(target.id, nextTags);
 	}
 
+	async function toggleFavorite() {
+		const target = activePage;
+		if (!target || favoriteBusy) return;
+		const targetId = target.id;
+		const nextFavorite = !target.is_favorite;
+		favoriteBusy = true;
+		loader.applyFavoriteUpdate(targetId, nextFavorite);
+		try {
+			if (nextFavorite) {
+				const res = await favoriteImage(targetId);
+				loader.applyFavoriteUpdate(targetId, res.is_favorite, res.favorited_at);
+				toast.show('お気に入りに追加しました');
+			} else {
+				const res = await unfavoriteImage(targetId);
+				loader.applyFavoriteUpdate(targetId, res.is_favorite);
+				toast.show('お気に入りを解除しました');
+			}
+		} catch (err: unknown) {
+			loader.applyFavoriteUpdate(targetId, !nextFavorite, target.favorited_at);
+			if (err instanceof ApiError && err.status === 401) {
+				auth.clearSession();
+				await goto('/login', { replaceState: true });
+				return;
+			}
+			toast.show(
+				err instanceof ApiError ? err.detail : 'お気に入りの更新に失敗しました',
+			);
+		} finally {
+			favoriteBusy = false;
+		}
+	}
+
+	function handleWindowKeydown(event: KeyboardEvent) {
+		if (
+			event.defaultPrevented ||
+			event.metaKey ||
+			event.ctrlKey ||
+			event.altKey ||
+			isTypingTarget(event.target)
+		) {
+			return;
+		}
+		if (event.key === 'l' || event.key === 'L') {
+			if (detail && activePage && !deleteDialogOpen) {
+				event.preventDefault();
+				void toggleFavorite();
+			}
+		}
+	}
+
 	async function confirmDelete() {
 		const target = activePage;
 		if (!target || deleting) return;
@@ -406,6 +463,8 @@
 	}
 </script>
 
+<svelte:window onkeydown={handleWindowKeydown} />
+
 <svelte:head>
 	<title>{pageTitle} - tan</title>
 </svelte:head>
@@ -424,6 +483,8 @@
 		{backHref}
 		{isSimilarContext}
 		hasDetail={Boolean(detail)}
+		isFavorite={Boolean(activePage?.is_favorite)}
+		{favoriteBusy}
 		downloadImageId={effectiveImageId}
 		downloadFilename={activePage?.original_filename ?? 'artwork'}
 		{sourceUrl}
@@ -433,6 +494,7 @@
 		bind:zoomActual
 		bind:showOriginal
 		onBackClick={handleBackClick}
+		onToggleFavorite={() => void toggleFavorite()}
 		onOpenLightbox={() => {
 			lightboxOpen = true;
 		}}
@@ -593,7 +655,10 @@
 	<ArtworkMobileToolbar
 		currentId={effectiveImageId}
 		{sourceUrl}
+		isFavorite={Boolean(activePage?.is_favorite)}
+		{favoriteBusy}
 		hidden={viewport.immersiveMode}
+		onToggleFavorite={() => void toggleFavorite()}
 	/>
 {/if}
 

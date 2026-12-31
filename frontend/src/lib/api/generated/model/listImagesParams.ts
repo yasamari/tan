@@ -20,6 +20,8 @@ export type ListImagesParams = {
   q?: string;
   /** Filter by tagging status */
   tagged?: ListImagesTagged;
+  /** Only include favorited artworks */
+  favorites_only?: boolean;
   /** Only include general-rated (rating:g) artworks */
   safe_mode?: boolean;
   /** Sort order */

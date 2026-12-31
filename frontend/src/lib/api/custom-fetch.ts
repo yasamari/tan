@@ -74,6 +74,14 @@ export const customFetch = async <T>(
 		return undefined as T;
 	}
 
+	const contentType = response.headers.get('content-type') ?? '';
+	if (
+		contentType.includes('application/zip') ||
+		contentType.includes('application/octet-stream')
+	) {
+		return (await response.blob()) as unknown as T;
+	}
+
 	const text = await response.text();
 	if (!text) {
 		return undefined as T;

@@ -28,6 +28,8 @@ var Package = do.Package(
 	do.Bind[*BunValidationRepository, ValidationRepository](),
 	do.Lazy(provideImportRepository),
 	do.Bind[*BunImportRepository, ImportRepository](),
+	do.Lazy(provideSavedSearchRepository),
+	do.Bind[*BunSavedSearchRepository, SavedSearchRepository](),
 )
 
 func provideHandle(i do.Injector) (*Handle, error) {
@@ -75,4 +77,9 @@ func provideValidationRepository(i do.Injector) (*BunValidationRepository, error
 func provideImportRepository(i do.Injector) (*BunImportRepository, error) {
 	h := do.MustInvoke[*Handle](i)
 	return NewImportRepository(h.Bun), nil
+}
+
+func provideSavedSearchRepository(i do.Injector) (*BunSavedSearchRepository, error) {
+	h := do.MustInvoke[*Handle](i)
+	return NewSavedSearchRepository(h.Bun), nil
 }

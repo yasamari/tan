@@ -341,6 +341,9 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 
 	var matched []db.LibraryImageItem
 	for _, img := range imgs {
+		if filter.FavoritesOnly && img.FavoritedAt == nil {
+			continue
+		}
 		var tags []db.ImageTagWithDetails
 		if tagRepo != nil {
 			var err error
@@ -420,16 +423,26 @@ func (m *MemoryImageRepo) ListLibraryImages(ctx context.Context, filter db.Libra
 	if len(matched) > limit {
 		matched = matched[:limit]
 		last := matched[len(matched)-1]
+		effectivePostedAt := last.CreatedAt.UTC()
+		if last.PostedAt != nil {
+			effectivePostedAt = last.PostedAt.UTC()
+		}
+		effectiveFavoritedAt := time.Unix(0, 0).UTC()
+		if last.FavoritedAt != nil {
+			effectiveFavoritedAt = last.FavoritedAt.UTC()
+		}
 		var shuffleKey string
 		if sortMode == db.LibrarySortShuffle {
 			shuffleKey = db.ShuffleKey(filter.Seed, last.ID)
 		}
 		nextCursor = &db.LibraryCursor{
-			ID:               last.ID,
-			CreatedAt:        last.CreatedAt.UTC(),
-			SizeBytes:        last.SizeBytes,
-			OriginalFilename: last.OriginalFilename,
-			ShuffleKey:       shuffleKey,
+			ID:                   last.ID,
+			CreatedAt:            last.CreatedAt.UTC(),
+			EffectivePostedAt:    effectivePostedAt,
+			EffectiveFavoritedAt: effectiveFavoritedAt,
+			SizeBytes:            last.SizeBytes,
+			OriginalFilename:     last.OriginalFilename,
+			ShuffleKey:           shuffleKey,
 		}
 	}
 	if matched == nil {
@@ -935,6 +948,11 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 		cp := *img.ThumbHash
 		thumbHash = &cp
 	}
+	var favoritedAt *time.Time
+	if img.FavoritedAt != nil {
+		cp := *img.FavoritedAt
+		favoritedAt = &cp
+	}
 	item := db.LibraryImageItem{
 		ID:               img.ID,
 		OriginalFilename: img.OriginalFilename,
@@ -944,6 +962,7 @@ func buildLibraryItem(img *db.Image, byKind map[string]db.ImageVariant, tags []d
 		Height:           img.Height,
 		ThumbHash:        thumbHash,
 		PostedAt:         img.PostedAt,
+		FavoritedAt:      favoritedAt,
 		CreatedAt:        img.CreatedAt,
 		TagCount:         len(tags),
 	}
@@ -1006,6 +1025,13 @@ func effectivePostedAt(item db.LibraryImageItem) time.Time {
 	return item.CreatedAt
 }
 
+func effectiveFavoritedAt(item db.LibraryImageItem) time.Time {
+	if item.FavoritedAt != nil {
+		return item.FavoritedAt.UTC()
+	}
+	return time.Unix(0, 0).UTC()
+}
+
 func sortLibraryItems(items []db.LibraryImageItem, sortMode, seed string) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
@@ -1027,6 +1053,12 @@ func sortLibraryItems(items []db.LibraryImageItem, sortMode, seed string) {
 				return pa.Before(pb)
 			}
 			return a.ID.String() < b.ID.String()
+		case db.LibrarySortFavoritedNewest:
+			fa, fb := effectiveFavoritedAt(a), effectiveFavoritedAt(b)
+			if !fa.Equal(fb) {
+				return fa.After(fb)
+			}
+			return a.ID.String() > b.ID.String()
 		case db.LibrarySortLargest:
 			if a.SizeBytes != b.SizeBytes {
 				return a.SizeBytes > b.SizeBytes
@@ -1075,6 +1107,16 @@ func matchesLibraryCursor(item db.LibraryImageItem, sortMode, seed string, curso
 			return pi.After(cursorPosted)
 		}
 		return item.ID.String() > cursor.ID.String()
+	case db.LibrarySortFavoritedNewest:
+		cursorFav := cursor.EffectiveFavoritedAt
+		if cursorFav.IsZero() {
+			cursorFav = time.Unix(0, 0).UTC()
+		}
+		fi := effectiveFavoritedAt(item)
+		if !fi.Equal(cursorFav) {
+			return fi.Before(cursorFav)
+		}
+		return item.ID.String() < cursor.ID.String()
 	case db.LibrarySortLargest:
 		if item.SizeBytes != cursor.SizeBytes {
 			return item.SizeBytes < cursor.SizeBytes
@@ -1140,4 +1182,256 @@ func cosineSimilarity(a, b []float64) float64 {
 		return 1
 	}
 	return sim
+}
+
+func (m *MemoryImageRepo) SetImageFavorite(_ context.Context, id uuid.UUID, favorite bool) (*time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	img, ok := m.images[id]
+	if !ok || img == nil || img.DeletedAt != nil {
+		return nil, db.ErrNotFound
+	}
+	if favorite {
+		if img.FavoritedAt == nil {
+			now := time.Now().UTC()
+			img.FavoritedAt = &now
+		}
+		cp := img.FavoritedAt.UTC()
+		return &cp, nil
+	}
+	img.FavoritedAt = nil
+	return nil, nil
+}
+
+func (m *MemoryImageRepo) BatchSetImageFavorite(_ context.Context, ids []uuid.UUID, favorite bool) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return 0, m.Err
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	var count int64
+	now := time.Now().UTC()
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		img, ok := m.images[id]
+		if !ok || img == nil || img.DeletedAt != nil {
+			continue
+		}
+		if favorite {
+			if img.FavoritedAt == nil {
+				cp := now
+				img.FavoritedAt = &cp
+			}
+		} else {
+			img.FavoritedAt = nil
+		}
+		count++
+	}
+	return count, nil
+}
+
+func (m *MemoryImageRepo) CountFavoriteImages(ctx context.Context, safeMode bool) (int64, error) {
+	page, err := m.ListLibraryImages(ctx, db.LibraryFilter{
+		FavoritesOnly: true,
+		SafeMode:      safeMode,
+		Limit:         120,
+	})
+	if err != nil {
+		return 0, err
+	}
+	// Walk pages if >120 in memory tests.
+	total := int64(len(page.Items))
+	cur := page.NextCursor
+	for cur != nil {
+		nextPage, err := m.ListLibraryImages(ctx, db.LibraryFilter{
+			FavoritesOnly: true,
+			SafeMode:      safeMode,
+			Cursor:        cur,
+			Limit:         120,
+		})
+		if err != nil {
+			return 0, err
+		}
+		total += int64(len(nextPage.Items))
+		cur = nextPage.NextCursor
+	}
+	return total, nil
+}
+
+func (m *MemoryImageRepo) BatchTrashImages(_ context.Context, ids []uuid.UUID, reason string) (int64, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return 0, m.Err
+	}
+	if reason == "" {
+		reason = db.DeletedReasonManual
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	now := time.Now().UTC()
+	var count int64
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		img, ok := m.images[id]
+		if !ok || img == nil || img.DeletedAt != nil {
+			continue
+		}
+		ts := now
+		rsn := reason
+		img.DeletedAt = &ts
+		img.DeletedReason = &rsn
+		count++
+	}
+	return count, nil
+}
+
+func (m *MemoryImageRepo) BatchRestoreImagesWithReasons(_ context.Context, ids []uuid.UUID) ([]db.RestoredImageRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.Err != nil {
+		return nil, m.Err
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	records := make([]db.RestoredImageRecord, 0, len(ids))
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		img, ok := m.images[id]
+		if !ok || img == nil || img.DeletedAt == nil {
+			continue
+		}
+		prevReason := ""
+		if img.DeletedReason != nil {
+			prevReason = *img.DeletedReason
+		}
+		img.DeletedAt = nil
+		img.DeletedReason = nil
+		if prevReason == db.DeletedReasonValidationReal || prevReason == db.DeletedReasonValidationNotPainting {
+			img.ValidationOverride = true
+		}
+		records = append(records, db.RestoredImageRecord{
+			ID:             id,
+			PreviousReason: prevReason,
+		})
+	}
+	return records, nil
+}
+
+func (m *MemoryImageRepo) BatchDeleteTrashedImages(_ context.Context, ids []uuid.UUID) (int64, []string, error) {
+	m.mu.Lock()
+	if m.Err != nil {
+		err := m.Err
+		m.mu.Unlock()
+		return 0, nil, err
+	}
+	seen := make(map[uuid.UUID]struct{}, len(ids))
+	var deletedIDs []uuid.UUID
+	var paths []string
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		img, ok := m.images[id]
+		if !ok || img == nil || img.DeletedAt == nil {
+			continue
+		}
+		deletedIDs = append(deletedIDs, id)
+		paths = append(paths, img.StoragePath)
+		for _, v := range m.variants[id] {
+			paths = append(paths, v.StoragePath)
+		}
+	}
+	if len(deletedIDs) == 0 {
+		m.mu.Unlock()
+		return 0, nil, nil
+	}
+	idSet := make(map[uuid.UUID]struct{}, len(deletedIDs))
+	for _, id := range deletedIDs {
+		idSet[id] = struct{}{}
+		delete(m.images, id)
+		delete(m.variants, id)
+	}
+	filteredOrder := m.order[:0]
+	for _, oid := range m.order {
+		if _, removed := idSet[oid]; !removed {
+			filteredOrder = append(filteredOrder, oid)
+		}
+	}
+	m.order = filteredOrder
+	tagRepo := m.tagRepo
+	m.mu.Unlock()
+
+	if tagRepo != nil {
+		for _, id := range deletedIDs {
+			tagRepo.deleteImageData(id)
+		}
+	}
+	return int64(len(deletedIDs)), paths, nil
+}
+
+func (m *MemoryImageRepo) PreviewLibraryFilter(ctx context.Context, filter db.LibraryFilter, sampleLimit int) (*db.SavedSearchPreview, error) {
+	if sampleLimit < 0 {
+		sampleLimit = 0
+	}
+	if sampleLimit > 12 {
+		sampleLimit = 12
+	}
+	f := filter
+	f.Cursor = nil
+	f.Limit = 120
+	if f.Sort == db.LibrarySortShuffle && f.Seed == "" {
+		f.Seed = "saved-search-preview"
+	}
+	page, err := m.ListLibraryImages(ctx, f)
+	if err != nil {
+		return nil, err
+	}
+	all := append([]db.LibraryImageItem(nil), page.Items...)
+	cur := page.NextCursor
+	for cur != nil {
+		f.Cursor = cur
+		nextPage, err := m.ListLibraryImages(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, nextPage.Items...)
+		cur = nextPage.NextCursor
+	}
+	samples := make([]db.SavedSearchSampleImage, 0, min(sampleLimit, len(all)))
+	for i := 0; i < len(all) && i < sampleLimit; i++ {
+		samples = append(samples, db.SavedSearchSampleImage{
+			ID:        all[i].ID,
+			ThumbHash: all[i].ThumbHash,
+			Rating:    all[i].Rating,
+		})
+	}
+	return &db.SavedSearchPreview{
+		MatchCount:   int64(len(all)),
+		SampleImages: samples,
+	}, nil
 }

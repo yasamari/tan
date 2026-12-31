@@ -11,7 +11,15 @@
 	import type { Snippet } from 'svelte';
 	import { flushSync, onMount, untrack } from 'svelte';
 	import { listTags } from '#lib/api/generated/endpoints.ts';
-	import type { TagSummaryResponse } from '#lib/api/generated/model/index.ts';
+	import type {
+		SavedSearchResponse,
+		TagSummaryResponse,
+	} from '#lib/api/generated/model/index.ts';
+	import {
+		buildSavedSearchHref,
+		summarizeSavedSearch,
+	} from '#lib/library/search-url.ts';
+	import { savedSearchesStore } from '#lib/saved/saved-searches.svelte.ts';
 	import {
 		getCachedTagCategory,
 		getTagCategoryMeta,
@@ -20,10 +28,12 @@
 		rememberTagCategories,
 		type SearchTagToken,
 	} from '#lib/tags/tag-meta.ts';
+	import { goto } from '$app/navigation';
 
 	interface SuggestionRow {
-		kind: 'tag' | 'keyword';
+		kind: 'saved' | 'tag' | 'keyword';
 		key: string;
+		saved?: SavedSearchResponse;
 		tag?: TagSummaryResponse;
 		keyword?: string;
 		mode: 'include' | 'exclude';
@@ -174,12 +184,25 @@
 	);
 
 	let suggestionRows = $derived.by<SuggestionRow[]>(() => {
-		const rows: SuggestionRow[] = filteredTagSuggestions.map((tag) => ({
-			kind: 'tag',
-			key: `tag:${tag.id}`,
-			tag,
-			mode: isExcludePrefix ? 'exclude' : 'include',
-		}));
+		const rows: SuggestionRow[] = [];
+		if (!trimmedInput) {
+			for (const saved of savedSearchesStore.items.slice(0, 6)) {
+				rows.push({
+					kind: 'saved',
+					key: `saved:${saved.id}`,
+					saved,
+					mode: 'include',
+				});
+			}
+		}
+		for (const tag of filteredTagSuggestions) {
+			rows.push({
+				kind: 'tag',
+				key: `tag:${tag.id}`,
+				tag,
+				mode: isExcludePrefix ? 'exclude' : 'include',
+			});
+		}
 		if (trimmedInput && !isExcludePrefix) {
 			rows.push({
 				kind: 'keyword',
@@ -509,6 +532,7 @@
 	// Debounced tag autocomplete query whenever the search view is expanded.
 	$effect(() => {
 		if (!expanded) return;
+		void savedSearchesStore.ensureLoaded();
 		const lookup = rawLookup;
 		const seq = ++requestSeq;
 		const delay = lookup === '' ? 0 : 160;
@@ -632,7 +656,11 @@
 	}
 
 	function selectRow(row: SuggestionRow) {
-		if (row.kind === 'tag' && row.tag) {
+		if (row.kind === 'saved' && row.saved) {
+			const href = buildSavedSearchHref(row.saved);
+			closeSearch();
+			void goto(href);
+		} else if (row.kind === 'tag' && row.tag) {
 			commitTag(row.tag.name, row.mode, row.tag.category);
 		} else if (row.kind === 'keyword' && row.keyword !== undefined) {
 			commitKeyword(row.keyword);
@@ -923,13 +951,25 @@
 								除外するタグ候補
 							{:else if trimmedInput}
 								タグ候補
+							{:else if savedSearchesStore.items.length > 0}
+								保存した検索
 							{:else}
 								人気のタグ
 							{/if}
 						</span>
-						<span class="results-hint">
-							Enter で決定 ・ -タグ で除外 ・ チップクリックで反転
-						</span>
+						{#if !trimmedInput && savedSearchesStore.items.length > 0}
+							<a
+								href="/saved"
+								class="results-manage-link"
+								onclick={() => closeSearch()}
+							>
+								すべて管理
+							</a>
+						{:else}
+							<span class="results-hint">
+								Enter で決定 ・ -タグ で除外 ・ チップクリックで反転
+							</span>
+						{/if}
 					</div>
 
 					{#if loadingSuggestions && suggestionRows.length === 0}
@@ -952,12 +992,52 @@
 					{:else}
 						<List>
 							{#each suggestionRows as row, idx (row.key)}
+								{#if row.kind === 'tag' &&
+									idx > 0 &&
+									suggestionRows[idx - 1]?.kind === 'saved'}
+									<Divider />
+									<div class="results-header results-subheader">
+										<span class="results-heading">人気のタグ</span>
+										<span class="results-hint">
+											Enter で決定 ・ -タグ で除外 ・ チップクリックで反転
+										</span>
+									</div>
+								{/if}
 								{#if row.kind === 'keyword' && idx > 0}
 									<Divider />
 								{/if}
-								{#if row.kind === 'tag' && row.tag}
+								{#if row.kind === 'saved' && row.saved}
+									{@const saved = row.saved}
+									<ListItem
+										id={`${uid}-opt-${idx}`}
+										type="button"
+										role="option"
+										aria-selected={idx === activeIndex}
+										softFocus={idx === activeIndex}
+										supportingText={summarizeSavedSearch(saved)}
+										onpointerdown={(event) => {
+											event.preventDefault();
+										}}
+										onmouseenter={() => {
+											activeIndex = idx;
+										}}
+										onclick={() => selectRow(row)}
+									>
+										{#snippet start()}
+											<span class="suggestion-cat-icon suggestion-saved-icon">
+												<Icon>
+													{saved.favorites_only ? 'favorite' : 'bookmark'}
+												</Icon>
+											</span>
+										{/snippet}
+										<span class="suggestion-label">{saved.name}</span>
+									</ListItem>
+								{:else if row.kind === 'tag' && row.tag}
 									{@const meta = getTagCategoryMeta(row.tag.category)}
-									{@const display = getTagDisplay(row.tag.name, row.tag.translations)}
+									{@const display = getTagDisplay(
+										row.tag.name,
+										row.tag.translations,
+									)}
 									<ListItem
 										id={`${uid}-opt-${idx}`}
 										type="button"
@@ -1298,6 +1378,26 @@
 	.results-hint {
 		font-size: 0.75rem;
 		color: var(--np-color-on-surface-variant);
+	}
+
+	.results-subheader {
+		padding-top: 0.625rem;
+	}
+
+	.results-manage-link {
+		font-size: 0.75rem;
+		font-weight: 500;
+		color: var(--np-color-primary);
+		text-decoration: none;
+	}
+
+	.results-manage-link:hover {
+		text-decoration: underline;
+	}
+
+	.suggestion-saved-icon {
+		background-color: var(--np-color-primary-container);
+		color: var(--np-color-on-primary-container);
 	}
 
 	.results-loading {

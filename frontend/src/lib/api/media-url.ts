@@ -1,4 +1,8 @@
-import { getGetImageFileUrl } from '#lib/api/generated/endpoints.ts';
+import { ApiError } from '#lib/api/custom-fetch.ts';
+import {
+	getBatchDownloadImagesUrl,
+	getGetImageFileUrl,
+} from '#lib/api/generated/endpoints.ts';
 
 export type ImageVariantOption = 'thumbnail' | 'preview' | 'original';
 
@@ -42,4 +46,62 @@ export function formatDimensions(
 ): string {
 	if (!width || !height) return '不明';
 	return `${width} × ${height}`;
+}
+
+function parseDispositionFilename(header: string | null): string | null {
+	if (!header) return null;
+	const utf8Match = header.match(/filename\*=UTF-8''([^;\s]+)/i);
+	if (utf8Match?.[1]) {
+		try {
+			return decodeURIComponent(utf8Match[1]);
+		} catch {
+			// Fall back to standard filename parameter.
+		}
+	}
+	const quotedMatch = header.match(/filename="([^"]+)"/i);
+	if (quotedMatch?.[1]) return quotedMatch[1];
+	const bareMatch = header.match(/filename=([^;\s]+)/i);
+	return bareMatch?.[1] ?? null;
+}
+
+/** Requests a batch ZIP archive of original images and triggers a browser file download. */
+export async function downloadBatchArchive(imageIds: string[]): Promise<void> {
+	const response = await fetch(getBatchDownloadImagesUrl(), {
+		method: 'POST',
+		credentials: 'include',
+		headers: {
+			'Content-Type': 'application/json',
+		},
+		body: JSON.stringify({ image_ids: imageIds }),
+	});
+
+	if (!response.ok) {
+		const raw = await response.text().catch(() => '');
+		let parsed: { title?: string; status?: number; detail?: string } = {};
+		if (raw) {
+			try {
+				parsed = JSON.parse(raw);
+			} catch {
+				parsed = { detail: raw };
+			}
+		}
+		throw new ApiError(response.status, parsed);
+	}
+
+	const blob = await response.blob();
+	const filename =
+		parseDispositionFilename(response.headers.get('content-disposition')) ??
+		'tan-artworks.zip';
+	const blobUrl = URL.createObjectURL(blob);
+	try {
+		const link = document.createElement('a');
+		link.href = blobUrl;
+		link.download = filename;
+		link.style.display = 'none';
+		document.body.append(link);
+		link.click();
+		link.remove();
+	} finally {
+		window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
+	}
 }

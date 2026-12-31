@@ -24,7 +24,6 @@ func TestPostgresIntegration_AuthorsPostsTrashOutboxAndArchive(t *testing.T) {
 
 	handle, err := Open(ctx, config.Config{DB: config.DBConfig{URL: testURL}})
 	require.NoError(t, err)
-	defer func() { _ = handle.Close() }()
 
 	_, err = Migrate(ctx, handle.Bun)
 	require.NoError(t, err)
@@ -36,6 +35,7 @@ func TestPostgresIntegration_AuthorsPostsTrashOutboxAndArchive(t *testing.T) {
 
 	t.Cleanup(func() {
 		_, _ = handle.Bun.NewRaw(`TRUNCATE deleted_blobs, gallery_dl_archive, import_credentials, image_validations, image_tag_suppressions, image_tags, image_embeddings, image_variants, image_posts, images, posts, authors, import_runs, import_sources RESTART IDENTITY CASCADE`).Exec(context.Background())
+		_ = handle.Close()
 	})
 
 	// 1. UpsertAuthor links a canonical artist tag and preserves tag_id when handle changes.

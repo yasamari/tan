@@ -98,6 +98,8 @@ func buildRouter(cfg config.Config, deps RouterDeps) (*Router, error) {
 		registerProtectedAuthRoutes(cfg, authed)
 		registerMediaRoutes(authed, deps.ImageService, deps.Logger)
 		registerImageRoutes(authed, deps.ImageService, deps.LibraryService, deps.TagService, deps.Logger)
+		registerBatchRoutes(authed, deps.ImageService, deps.TagService, deps.Logger)
+		registerSavedSearchRoutes(authed, deps.LibraryService, deps.Logger)
 		registerTrashRoutes(authed, deps.ImageService, deps.LibraryService, deps.Logger)
 		registerTagRoutes(authed, deps.TagService, deps.Logger)
 		registerImportRoutes(authed, admin, deps.ImportService, deps.Logger)
