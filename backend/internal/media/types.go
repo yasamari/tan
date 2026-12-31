@@ -152,11 +152,23 @@ type ArtworkPageDetail struct {
 	Validation   *ImageValidationSummary
 }
 
+// ArtworkSummary represents one artwork item in the library listing.
+type ArtworkSummary struct {
+	ID    uuid.UUID
+	Pages []ArtworkPageSummary
+	Posts []ArtworkPost
+}
+
 // ArtworkDetail bundles complete metadata for all pages and linked source posts of one artwork.
 type ArtworkDetail struct {
 	ID    uuid.UUID
 	Pages []ArtworkPageDetail
 	Posts []ArtworkPost
+}
+
+// ArtworkPage holds a page of library artworks.
+type ArtworkPage struct {
+	Items []ArtworkSummary
 }
 
 // LibraryPage holds a page of library images.
@@ -407,6 +419,29 @@ func primaryRatingFromTags(tags []ImageTag) *string {
 	}
 	name := best.Name
 	return &name
+}
+
+func toArtworkPageSummaryFromLibraryItem(item db.LibraryImageItem, pageIndex int) ArtworkPageSummary {
+	return ArtworkPageSummary{
+		ID:               item.ID,
+		PageIndex:        pageIndex,
+		OriginalFilename: item.OriginalFilename,
+		MimeType:         item.MimeType,
+		SizeBytes:        item.SizeBytes,
+		Width:            item.Width,
+		Height:           item.Height,
+		ThumbHash:        item.ThumbHash,
+		HasThumbnail:     item.HasThumbnail,
+		HasPreview:       item.HasPreview,
+		ThumbnailWidth:   item.ThumbnailWidth,
+		ThumbnailHeight:  item.ThumbnailHeight,
+		TagCount:         item.TagCount,
+		Rating:           item.Rating,
+		PostedAt:         item.PostedAt,
+		IsFavorite:       item.FavoritedAt != nil,
+		FavoritedAt:      item.FavoritedAt,
+		CreatedAt:        item.CreatedAt,
+	}
 }
 
 func toImageSummary(item db.LibraryImageItem) ImageSummary {

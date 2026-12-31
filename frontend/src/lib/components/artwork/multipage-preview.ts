@@ -1,7 +1,7 @@
-import type { ArtworkPageDetailResponse } from '#lib/api/generated/model/index.ts';
+import type { ArtworkPageSummaryResponse } from '#lib/api/generated/model/index.ts';
 
 export type SwipePreviewPage = Pick<
-	ArtworkPageDetailResponse,
+	ArtworkPageSummaryResponse,
 	'id' | 'width' | 'height' | 'thumbhash' | 'rating'
 >;
 

@@ -173,7 +173,53 @@ func TestPostgresIntegration_FavoritesSavedSearchesAndBatchOps(t *testing.T) {
 	assert.Equal(t, imgP1.ID, page2.Items[0].ID)
 	assert.Nil(t, page2.NextCursor)
 
-	// 3. SavedSearchRepository CRUD, Reorder, and PreviewLibraryFilter with PGroonga query matching post title!
+	// Grouped-by-post query with FavoritesOnly=true finds the multi-page post even when page 1 (not page 0) was favorited!
+	groupedFavs, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
+		FavoritesOnly: true,
+		GroupByPost:   true,
+		Sort:          LibrarySortFavoritedNewest,
+		Limit:         10,
+	})
+	require.NoError(t, err)
+	assert.Len(t, groupedFavs.Items, 2)
+
+	// Grouped-by-post query with FavoritesOnly=false and Sort=favorited_newest must STILL rank the 2-page post
+	// using page 1's favorited_at (ahead of any unfavorited standalone post), even though page 0 is unfavorited!
+	imgUnfav := &Image{
+		ID:               uuid.Must(uuid.NewV7()),
+		OriginalFilename: "unfav_newest.png",
+		StoragePath:      "originals/55/66/sha_unfav_newest.png",
+		MimeType:         "image/png",
+		SizeBytes:        512,
+		SHA256:           "sha_unfav_newest",
+		ThumbHash:        &thumb,
+		CreatedAt:        base.Add(10 * time.Minute),
+	}
+	require.NoError(t, imageRepo.CreateImage(ctx, imgUnfav))
+
+	groupedAllByFav, err := imageRepo.ListLibraryImages(ctx, LibraryFilter{
+		FavoritesOnly: false,
+		GroupByPost:   true,
+		Sort:          LibrarySortFavoritedNewest,
+		Limit:         10,
+	})
+	require.NoError(t, err)
+	require.Len(t, groupedAllByFav.Items, 3)
+	assert.Equal(t, imgSolo.ID, groupedAllByFav.Items[0].ID)
+	assert.Equal(t, imgP1.ID, groupedAllByFav.Items[1].ID, "post with favorited page 1 must rank ahead of unfavorited image")
+	assert.Equal(t, imgUnfav.ID, groupedAllByFav.Items[2].ID)
+	require.NoError(t, imageRepo.DeleteImage(ctx, imgUnfav.ID))
+
+	// Favoriting both pages of the same post still counts as 1 favorited artwork (total 2 with imgSolo).
+	_, err = imageRepo.SetImageFavorite(ctx, imgP0.ID, true)
+	require.NoError(t, err)
+	groupedFavCount, err := imageRepo.CountFavoriteImages(ctx, false)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), groupedFavCount)
+	_, err = imageRepo.SetImageFavorite(ctx, imgP0.ID, false)
+	require.NoError(t, err)
+
+	// 3. SavedSearchRepository CRUD, Reorder, and post-grouped PreviewLibraryFilter with PGroonga query matching post title!
 	ssA, err := savedSearchRepo.CreateSavedSearch(ctx, &SavedSearch{
 		Name:          "冬のミク検索",
 		Query:         "冬のミク",
@@ -197,8 +243,9 @@ func TestPostgresIntegration_FavoritesSavedSearchesAndBatchOps(t *testing.T) {
 		Sort:  ssA.Sort,
 	}, 4)
 	require.NoError(t, err)
-	assert.Equal(t, int64(2), previewA.MatchCount, "2-page post matching PGroonga title counts both individual images")
-	require.Len(t, previewA.SampleImages, 2)
+	assert.Equal(t, int64(1), previewA.MatchCount, "2-page post matching PGroonga title counts as 1 post-grouped artwork")
+	require.Len(t, previewA.SampleImages, 1)
+	assert.Equal(t, imgP0.ID, previewA.SampleImages[0].ID)
 
 	reordered, err := savedSearchRepo.ReorderSavedSearches(ctx, []uuid.UUID{ssB.ID, ssA.ID})
 	require.NoError(t, err)

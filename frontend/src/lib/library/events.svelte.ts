@@ -1,12 +1,16 @@
-import { listImages } from '#lib/api/generated/endpoints.ts';
+import { listArtworks } from '#lib/api/generated/endpoints.ts';
 import type {
 	ArtworkDetailResponse,
-	ArtworkPageDetailResponse,
+	ArtworkPageSummaryResponse,
+	ArtworkSummaryResponse,
 	ImageSummaryResponse,
-	ListImagesParams,
+	ListArtworksParams,
 	SimilarImageResponse,
 } from '#lib/api/generated/model/index.ts';
-import { updateArtworkPageFavorite } from '#lib/components/artwork/artwork-detail.ts';
+import {
+	artworkSummaryToImageSummary,
+	updateArtworkPageFavorite,
+} from '#lib/components/artwork/artwork-detail.ts';
 
 export type LibraryDensity = 'compact' | 'comfortable' | 'large';
 
@@ -92,7 +96,7 @@ class LibraryEventsStore {
 	private pendingLibraryFocusImageId: string | null = null;
 	private navPagination: {
 		search: string;
-		params: Omit<ListImagesParams, 'cursor'>;
+		params: Omit<ListArtworksParams, 'cursor'>;
 		nextCursor?: string;
 	} | null = null;
 	private navLoadMorePromise: Promise<boolean> | null = null;
@@ -100,7 +104,7 @@ class LibraryEventsStore {
 	private detailCache = new Map<string, ArtworkDetailCacheEntry>();
 	private artworkPagesCache = new Map<
 		string,
-		{ pages: ArtworkPageDetailResponse[]; revision: number }
+		{ pages: ArtworkPageSummaryResponse[]; revision: number }
 	>();
 	private similarCache = new Map<string, SimilarArtworksCacheEntry>();
 	private loadedImageUrls = new Set<string>();
@@ -126,7 +130,7 @@ class LibraryEventsStore {
 	/** Records the active library query and cursor so artwork detail can load more pages seamlessly. */
 	setNavPagination(
 		search: string,
-		params: Omit<ListImagesParams, 'cursor'>,
+		params: Omit<ListArtworksParams, 'cursor'>,
 		nextCursor?: string,
 	) {
 		this.navPagination = {
@@ -136,7 +140,7 @@ class LibraryEventsStore {
 		};
 	}
 
-	/** Fetches the next page of library items for continuous swiping in artwork detail. */
+	/** Fetches the next page of library artworks for continuous swiping in artwork detail. */
 	async loadMoreForNav(): Promise<boolean> {
 		const state = this.navPagination;
 		if (!state?.nextCursor) return false;
@@ -148,8 +152,9 @@ class LibraryEventsStore {
 
 		const promise = (async () => {
 			try {
-				const res = await listImages({ ...params, cursor });
-				const resItems = res.items;
+				const res = await listArtworks({ ...params, cursor });
+				this.rememberArtworkPages(res.items);
+				const resItems = res.items.map(artworkSummaryToImageSummary);
 				const nextCursor = res.next_cursor;
 				if (this.navPagination?.search !== search) {
 					return false;
@@ -234,8 +239,22 @@ class LibraryEventsStore {
 		};
 	}
 
+	/** Caches lightweight ordered pages from artwork listings for instant swipe previews and batch actions. */
+	rememberArtworkPages(artworks: readonly ArtworkSummaryResponse[]) {
+		for (const artwork of artworks) {
+			const pages = artwork.pages;
+			const entry = { pages, revision: this.revision };
+			setBoundedMapEntry(this.artworkPagesCache, artwork.id, entry, 240);
+			for (const p of pages) {
+				if (p.id !== artwork.id) {
+					setBoundedMapEntry(this.artworkPagesCache, p.id, entry, 240);
+				}
+			}
+		}
+	}
+
 	/** Returns cached page summaries for an artwork ID when still fresh for the current revision. */
-	getArtworkPages(id: string): ArtworkPageDetailResponse[] | undefined {
+	getArtworkPages(id: string): ArtworkPageSummaryResponse[] | undefined {
 		const cachedDetail = this.detailCache.get(id);
 		if (cachedDetail && cachedDetail.revision === this.revision) {
 			return cachedDetail.detail.pages;
@@ -310,6 +329,26 @@ class LibraryEventsStore {
 			}
 			let touched = false;
 			const nextItems = cached.items.map((item) => {
+				const pages = this.artworkPagesCache.get(item.id)?.pages;
+				if (pages && pages.length > 1 && pages.some((p) => p.id === id)) {
+					touched = true;
+					const anyFav = pages.some((p) => p.is_favorite);
+					let latestAt: string | undefined;
+					for (const p of pages) {
+						if (
+							p.is_favorite &&
+							p.favorited_at &&
+							(!latestAt || p.favorited_at > latestAt)
+						) {
+							latestAt = p.favorited_at;
+						}
+					}
+					return {
+						...item,
+						is_favorite: anyFav,
+						favorited_at: anyFav ? (latestAt ?? effectiveAt) : undefined,
+					};
+				}
 				if (item.id === id) {
 					touched = true;
 					return {

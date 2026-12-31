@@ -138,6 +138,13 @@ type ArtworkPageDetailResponse struct {
 	Validation   *ImageValidationResponse `json:"validation,omitempty" doc:"Pre-stage validation and classification summary"`
 }
 
+// ArtworkSummaryResponse represents one artwork item (1 or more ordered pages plus source posts) in the artworks listing.
+type ArtworkSummaryResponse struct {
+	ID    string                       `json:"id" format:"uuid" doc:"Representative image ID of the artwork"`
+	Pages []ArtworkPageSummaryResponse `json:"pages" nullable:"false" doc:"Ordered pages belonging to this artwork"`
+	Posts []ArtworkPostResponse        `json:"posts" nullable:"false" doc:"Linked external source posts"`
+}
+
 // ArtworkDetailResponse represents full detail for an artwork (all pages and linked source posts).
 type ArtworkDetailResponse struct {
 	ID    string                      `json:"id" format:"uuid" doc:"Requested image ID within the artwork"`

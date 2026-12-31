@@ -33,6 +33,8 @@ import type {
   ImportRunLogResponse,
   ImportRunResponse,
   ImportSourceResponse,
+  ListArtworksOutputBody,
+  ListArtworksParams,
   ListImagesOutputBody,
   ListImagesParams,
   ListImportCredentialsOutputBody,
@@ -919,6 +921,46 @@ export const updateAdminVectorIndexSettings = async (updateAdminVectorIndexSetti
   {
     ...options,
     ...jsonRequestOptions('PUT', updateAdminVectorIndexSettingsInputBody, options?.headers)
+  }
+);}
+
+
+
+export const getListArtworksUrl = (params?: ListArtworksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+    const explodeParameters = ["tags","exclude_tags"];
+
+    if (Array.isArray(value) && explodeParameters.includes(key)) {
+      value.forEach((v) => {
+        normalizedParams.append(key, v === null ? 'null' : String(v));
+      });
+      return;
+    }
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/artworks?${stringifiedParams}` : `/api/v1/artworks`
+}
+
+/**
+ * Lists post-grouped library artworks (ordered pages and linked source posts) with tag AND/NOT filtering, text search, sorting, and keyset cursor pagination.
+ * @summary List library artworks
+ */
+export const listArtworks = async (params?: ListArtworksParams, options?: Parameters<typeof customFetch>[1]): Promise<ListArtworksOutputBody> => {
+
+  return customFetch<ListArtworksOutputBody>(getListArtworksUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
   }
 );}
 

@@ -2,10 +2,12 @@ import { describe, expect, it } from 'vitest';
 import type {
 	ArtworkDetailResponse,
 	ArtworkPageDetailResponse,
+	ArtworkSummaryResponse,
 } from '#lib/api/generated/model/index.ts';
 import {
 	artworkHref,
 	artworkSubPageHref,
+	artworkSummaryToImageSummary,
 	extractArtworkIdFromHref,
 	findArtworkPage,
 	resolveNavBounds,
@@ -65,7 +67,45 @@ describe('artwork-detail helpers', () => {
 		});
 	});
 
-	it('updates favorite status and tags on artwork detail pages', () => {
+	it('propagates favorite status across multi-page artwork summaries and detail updates', () => {
+		const summary: ArtworkSummaryResponse = {
+			id: 'p0',
+			pages: [
+				{
+					id: 'p0',
+					page_index: 0,
+					original_filename: 'p0.png',
+					mime_type: 'image/png',
+					size_bytes: 500,
+					has_thumbnail: true,
+					has_preview: true,
+					tag_count: 1,
+					is_favorite: false,
+					created_at: '2026-12-20T00:00:00Z',
+				},
+				{
+					id: 'p1',
+					page_index: 1,
+					original_filename: 'p1.png',
+					mime_type: 'image/png',
+					size_bytes: 600,
+					has_thumbnail: true,
+					has_preview: true,
+					tag_count: 2,
+					is_favorite: true,
+					favorited_at: '2026-12-25T10:00:00Z',
+					created_at: '2026-12-20T00:00:00Z',
+				},
+			],
+			posts: [],
+		};
+
+		const cardItem = artworkSummaryToImageSummary(summary);
+		expect(cardItem.id).toBe('p0');
+		expect(cardItem.post_image_count).toBe(2);
+		expect(cardItem.is_favorite).toBe(true);
+		expect(cardItem.favorited_at).toBe('2026-12-25T10:00:00Z');
+
 		const detail: ArtworkDetailResponse = {
 			id: 'p0',
 			pages: [makePageDetail('p0', 0), makePageDetail('p1', 1)],

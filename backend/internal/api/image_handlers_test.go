@@ -375,6 +375,19 @@ func TestAPI_ImageDetailFileDeleteTagsAndSimilar(t *testing.T) {
 	assert.Equal(t, "1QcSHQRnh493V4dIh4eXh1h4kJ", *detail.Pages[0].ThumbHash)
 	require.Len(t, detail.Pages[0].Variants, 1)
 
+	// Artworks listing returns matching artworks in symmetric {id, pages, posts} shape
+	artworksRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks", nil, cookie)
+	require.Equal(t, http.StatusOK, artworksRec.Code, artworksRec.Body.String())
+	var artworksResp struct {
+		Items []api.ArtworkSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(artworksRec.Body.Bytes(), &artworksResp))
+	require.Len(t, artworksResp.Items, 3)
+	for _, aw := range artworksResp.Items {
+		require.Len(t, aw.Pages, 1)
+		assert.Equal(t, aw.ID, aw.Pages[0].ID)
+	}
+
 	// Manual tag add preserves existing category when omitted, and remove tombstones by tag_id
 	embAdmin := make([]float32, 1024)
 	embAdmin[0] = 1.0
@@ -673,4 +686,17 @@ func TestAPI_ArtworksMultiPageDetailAndSummarySymmetry(t *testing.T) {
 	require.NotNil(t, detail.Pages[1].Rating)
 	assert.Equal(t, "rating:s", *detail.Pages[1].Rating)
 	assert.False(t, detail.Pages[1].HasThumbnail)
+
+	// Artworks list returns symmetric {id, pages, posts} structure for multi-page posts.
+	listRec := doJSON(t, h, http.MethodGet, "/api/v1/artworks", nil, cookie)
+	require.Equal(t, http.StatusOK, listRec.Code, listRec.Body.String())
+	var listResp struct {
+		Items []api.ArtworkSummaryResponse `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(listRec.Body.Bytes(), &listResp))
+	require.NotEmpty(t, listResp.Items)
+	assert.Len(t, listResp.Items[0].Pages, 2)
+	assert.Equal(t, 2, listResp.Items[0].Pages[0].TagCount)
+	assert.Equal(t, 3, listResp.Items[0].Pages[1].TagCount)
+	require.Len(t, listResp.Items[0].Posts, 1)
 }

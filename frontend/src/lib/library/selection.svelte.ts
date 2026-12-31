@@ -55,6 +55,34 @@ export function computeNextSelection(
 }
 
 /**
+ * Expands selected artwork IDs to include all ordered sibling pages of multi-page posts.
+ */
+export function expandSelectedImageIds(
+	selectedIds: readonly string[],
+	getArtworkPages?: (id: string) => ReadonlyArray<{ id: string }> | undefined,
+): string[] {
+	const seen = new Set<string>();
+	const out: string[] = [];
+	const push = (id: string) => {
+		if (!id || seen.has(id)) return;
+		seen.add(id);
+		out.push(id);
+	};
+
+	for (const id of selectedIds) {
+		const pages = getArtworkPages?.(id);
+		if (pages && pages.length > 0) {
+			for (const p of pages) {
+				push(p.id);
+			}
+			continue;
+		}
+		push(id);
+	}
+	return out;
+}
+
+/**
  * Splits a list of IDs into bounded chunks (default 500) and runs an async batch callback sequentially.
  */
 export async function runChunkedBatch<T>(

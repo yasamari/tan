@@ -13,16 +13,18 @@
 	import { tick, untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
+		batchFavoriteImages,
 		favoriteImage,
-		listImages,
+		listArtworks,
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
-		ListImagesSort,
-		ListImagesTagged,
+		ListArtworksSort,
+		ListArtworksTagged,
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 	import LibraryBatchToolbar from '#lib/components/batch/LibraryBatchToolbar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
@@ -64,9 +66,9 @@
 	let tokens = $state<SearchTagToken[]>(initialUrlState.tokens);
 	let query = $state(initialUrlState.query);
 	let favoritesOnly = $state(initialUrlState.favoritesOnly);
-	let sort = $state<ListImagesSort>(initialUrlState.sort);
+	let sort = $state<ListArtworksSort>(initialUrlState.sort);
 	let seed = $state(initialUrlState.seed);
-	let tagged = $state<ListImagesTagged>(initialUrlState.tagged);
+	let tagged = $state<ListArtworksTagged>(initialUrlState.tagged);
 	let density = $state<MasonryDensity>(
 		initialCachedView ? initialCachedView.density : 'comfortable',
 	);
@@ -374,9 +376,10 @@
 	async function fetchLibraryPage(
 		params: ReturnType<typeof buildApiParams>,
 	): Promise<{ items: ImageSummaryResponse[]; nextCursor?: string }> {
-		const res = await listImages(params);
+		const res = await listArtworks(params);
+		libraryEvents.rememberArtworkPages(res.items);
 		return {
-			items: res.items,
+			items: res.items.map(artworkSummaryToImageSummary),
 			nextCursor: res.next_cursor,
 		};
 	}
@@ -487,7 +490,7 @@
 		syncUrlAndReload(true);
 	}
 
-	function handleSortSelect(next: ListImagesSort) {
+	function handleSortSelect(next: ListArtworksSort) {
 		sortMenuOpen = false;
 		if (next === 'shuffle') {
 			handleShuffle();
@@ -532,8 +535,20 @@
 						: entry,
 				);
 			} else {
-				await unfavoriteImage(item.id);
-				libraryEvents.updateImageFavorite(item.id, false);
+				const pages = libraryEvents.getArtworkPages(item.id);
+				const favPageIds =
+					pages && pages.length > 1
+						? pages.filter((p) => p.is_favorite).map((p) => p.id)
+						: [];
+				const targetIds = favPageIds.length > 0 ? favPageIds : [item.id];
+				if (targetIds.length > 1) {
+					await batchFavoriteImages({ image_ids: targetIds, favorite: false });
+				} else {
+					await unfavoriteImage(targetIds[0]);
+				}
+				for (const targetId of targetIds) {
+					libraryEvents.updateImageFavorite(targetId, false);
+				}
 				if (favoritesOnly) {
 					items = items.filter((entry) => entry.id !== item.id);
 					selection.removeIds([item.id]);
@@ -730,7 +745,7 @@
 								role="menuitemradio"
 								selected={sort === value}
 								aria-checked={sort === value}
-								onclick={() => handleSortSelect(value as ListImagesSort)}
+								onclick={() => handleSortSelect(value as ListArtworksSort)}
 							>
 								{#snippet start()}
 									{#if sort === value}
@@ -859,6 +874,7 @@
 					lastGridWidth = width;
 					lastGridMargin = margin;
 				}}
+				showStackBadge
 				selectable={selection.active}
 				selectedSet={selection.selectedSet}
 				onToggleSelect={(item, opts) =>
@@ -902,8 +918,8 @@
 				: item,
 		);
 	}}
-	onItemsTrashed={(trashedIds) => {
-		const dropSet = new Set(trashedIds);
+	onItemsTrashed={(selectedIds, expandedIds) => {
+		const dropSet = new Set([...selectedIds, ...expandedIds]);
 		items = items.filter((item) => !dropSet.has(item.id));
 	}}
 />

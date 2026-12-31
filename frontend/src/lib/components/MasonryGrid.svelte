@@ -27,6 +27,7 @@
 		initialScrollMargin = 0,
 		initialScrollY,
 		onLayoutMetrics,
+		showStackBadge = false,
 		selectable = false,
 		selectedSet,
 		onToggleSelect,
@@ -43,6 +44,7 @@
 		initialScrollMargin?: number;
 		initialScrollY?: number;
 		onLayoutMetrics?: (containerWidth: number, scrollMargin: number) => void;
+		showStackBadge?: boolean;
 		selectable?: boolean;
 		selectedSet?: ReadonlySet<string>;
 		onToggleSelect?: (
@@ -225,6 +227,7 @@
 						{item}
 						fillHeight
 						{navContext}
+						{showStackBadge}
 						{selectable}
 						selected={selectedSet?.has(item.id) ?? false}
 						{onToggleSelect}

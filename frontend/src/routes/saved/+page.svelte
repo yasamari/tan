@@ -13,16 +13,18 @@
 	import { untrack } from 'svelte';
 	import { ApiError } from '#lib/api/custom-fetch.ts';
 	import {
+		batchFavoriteImages,
 		favoriteImage,
-		listImages,
+		listArtworks,
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
 		ImageSummaryResponse,
-		ListImagesSort,
+		ListArtworksSort,
 		SavedSearchResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import { auth } from '#lib/auth/auth.svelte.ts';
+	import { artworkSummaryToImageSummary } from '#lib/components/artwork/artwork-detail.ts';
 	import LibraryBatchToolbar from '#lib/components/batch/LibraryBatchToolbar.svelte';
 	import EmptyState from '#lib/components/EmptyState.svelte';
 	import MasonryGrid, {
@@ -140,7 +142,7 @@
 		return {
 			favorites_only: true,
 			safe_mode: safeMode.enabled || undefined,
-			sort: sort as ListImagesSort,
+			sort: sort as ListArtworksSort,
 			seed: sort === 'shuffle' && seed ? seed : undefined,
 			cursor,
 			limit: 60,
@@ -151,9 +153,10 @@
 		items: ImageSummaryResponse[];
 		nextCursor?: string;
 	}> {
-		const res = await listImages(buildFavParams(cursor));
+		const res = await listArtworks(buildFavParams(cursor));
+		libraryEvents.rememberArtworkPages(res.items);
 		return {
-			items: res.items,
+			items: res.items.map(artworkSummaryToImageSummary),
 			nextCursor: res.next_cursor,
 		};
 	}
@@ -360,8 +363,23 @@
 						: entry,
 				);
 			} else {
-				await unfavoriteImage(item.id);
-				libraryEvents.updateImageFavorite(item.id, false);
+				const pages = libraryEvents.getArtworkPages(item.id);
+				const favPageIds =
+					pages && pages.length > 1
+						? pages.filter((p) => p.is_favorite).map((p) => p.id)
+						: [];
+				const targetIds = favPageIds.length > 0 ? favPageIds : [item.id];
+				if (targetIds.length > 1) {
+					await batchFavoriteImages({
+						image_ids: targetIds,
+						favorite: false,
+					});
+				} else {
+					await unfavoriteImage(targetIds[0]);
+				}
+				for (const targetId of targetIds) {
+					libraryEvents.updateImageFavorite(targetId, false);
+				}
 				favItems = favItems.filter((entry) => entry.id !== item.id);
 				favSelection.removeIds([item.id]);
 				savedSearchesStore.favoritesCount = Math.max(
@@ -672,6 +690,7 @@
 						loadingMore={favLoadingMore}
 						onLoadMore={() => void loadMoreFavorites()}
 						navContext={libraryEvents.navContext}
+						showStackBadge
 						selectable={favSelection.active}
 						selectedSet={favSelection.selectedSet}
 						onToggleSelect={(item, opts) =>
@@ -703,8 +722,8 @@
 		}
 		void loadSavedSearches();
 	}}
-	onItemsTrashed={(trashedIds) => {
-		const dropSet = new Set(trashedIds);
+	onItemsTrashed={(selectedIds, expandedIds) => {
+		const dropSet = new Set([...selectedIds, ...expandedIds]);
 		favItems = favItems.filter((item) => !dropSet.has(item.id));
 		void loadSavedSearches();
 	}}

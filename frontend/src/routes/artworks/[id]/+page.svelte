@@ -9,7 +9,7 @@
 		unfavoriteImage,
 	} from '#lib/api/generated/endpoints.ts';
 	import type {
-		ArtworkPageDetailResponse,
+		ArtworkPageSummaryResponse,
 		ImageTagResponse,
 	} from '#lib/api/generated/model/index.ts';
 	import { formatBytes, formatDimensions } from '#lib/api/media-url.ts';
@@ -64,7 +64,7 @@
 	let isSimilarContext = $derived(Boolean(activeNavContext.fromSimilar));
 
 	let activePageId = $state('');
-	let neighborPagesById = $state<Record<string, ArtworkPageDetailResponse[]>>(
+	let neighborPagesById = $state<Record<string, ArtworkPageSummaryResponse[]>>(
 		{},
 	);
 
