@@ -91,6 +91,7 @@
 	);
 	let prevLightboxOpen = untrack(() => lightboxOpen);
 	let lightboxOpenedPageId: string | null = null;
+	let lightboxOpenedScrollY: number | null = null;
 
 	function navigateNeighbor(href: string) {
 		if (onNavigate) {
@@ -320,16 +321,23 @@
 			if (nextOpen) {
 				swipe.reset();
 				lightboxOpenedPageId = activePage?.id ?? null;
-			} else if (
-				lightboxOpenedPageId &&
-				activePage?.id &&
-				activePage.id !== lightboxOpenedPageId &&
-				typeof document !== 'undefined'
-			) {
-				document
-					.getElementById(`post-page-${activePage.id}`)
-					?.scrollIntoView({ behavior: 'instant', block: 'nearest' });
+				lightboxOpenedScrollY =
+					typeof window !== 'undefined' ? window.scrollY : null;
+			} else {
+				const restoreY = lightboxOpenedScrollY;
+				const restorePageId = lightboxOpenedPageId;
+				lightboxOpenedScrollY = null;
 				lightboxOpenedPageId = null;
+				if (
+					restorePageId &&
+					restorePageId !== activePage?.id &&
+					pages.some((p) => p.id === restorePageId)
+				) {
+					onActivePageChange?.(restorePageId);
+				}
+				if (restoreY !== null && typeof window !== 'undefined') {
+					window.scrollTo({ top: restoreY, behavior: 'instant' });
+				}
 			}
 		});
 	});
