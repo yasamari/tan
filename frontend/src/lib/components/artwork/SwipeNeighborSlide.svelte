@@ -120,6 +120,11 @@
 		justify-content: center;
 	}
 
+	.neighbor-slide:not(.neighbor-slide-multipage) {
+		padding-block-start: var(--stage-pad-top, var(--post-pad-top, 0px));
+		padding-block-end: var(--stage-pad-bottom, var(--post-pad-bottom, 0px));
+	}
+
 	.neighbor-slide-stage {
 		width: 100%;
 		height: 100%;

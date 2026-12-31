@@ -166,4 +166,43 @@ describe('artwork-detail helpers', () => {
 		expect(restoredPreview.pages.map((p) => p.id)).toEqual(['p2']);
 		expect(restoredPreview.offsetY).toBe(0);
 	});
+
+	it('extends mobile multi-page swipe previews behind header and bottom toolbar without clipping', () => {
+		const tallPages = [
+			{ id: 'p0', width: 390, height: 700 },
+			{ id: 'p1', width: 390, height: 700 },
+		];
+		// Mobile viewport 390x844 with 64px top header & 88px bottom toolbar -> innerHeight 692.
+		// p0 sits at [64..756], p1 starts at 760 and extends into [756..844] behind the toolbar.
+		const topPreview = computeMultiPageSwipePreview(
+			tallPages,
+			390,
+			844,
+			true,
+			88,
+			undefined,
+			4,
+			64,
+		);
+		expect(topPreview.pages.map((p) => p.id)).toEqual(['p0', 'p1']);
+		expect(topPreview.offsetY).toBe(64);
+
+		// Short multi-page post stays vertically centered inside the [64..756] frame.
+		const shortPages = [
+			{ id: 's0', width: 390, height: 200 },
+			{ id: 's1', width: 390, height: 200 },
+		];
+		const shortPreview = computeMultiPageSwipePreview(
+			shortPages,
+			390,
+			844,
+			true,
+			88,
+			undefined,
+			4,
+			64,
+		);
+		expect(shortPreview.pages.map((p) => p.id)).toEqual(['s0', 's1']);
+		expect(shortPreview.offsetY).toBe(208);
+	});
 });

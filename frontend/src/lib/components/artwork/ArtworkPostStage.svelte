@@ -178,8 +178,19 @@
 				? Math.max(0, viewportHeight - (sheetMode ? 0 : 64))
 				: 0,
 	);
+	let previewTopPadding = $derived.by(() => {
+		if (!sheetMode) return 0;
+		void previewViewportHeight;
+		const padTarget = trackElement ?? streamElement;
+		if (padTarget && typeof getComputedStyle !== 'undefined') {
+			const parsed = Number.parseFloat(getComputedStyle(padTarget).paddingTop);
+			if (Number.isFinite(parsed) && parsed > 0) return parsed;
+		}
+		return 64;
+	});
 	let previewBottomPadding = $derived.by(() => {
 		if (!sheetMode) return 0;
+		void previewViewportHeight;
 		const padTarget = trackElement ?? streamElement;
 		if (padTarget && typeof getComputedStyle !== 'undefined') {
 			const parsed = Number.parseFloat(
@@ -200,6 +211,8 @@
 			displayPrevId
 				? libraryEvents.peekArtworkScroll(displayPrevId)?.scrollY
 				: undefined,
+			4,
+			previewTopPadding,
 		),
 	);
 	let nextPreview = $derived(
@@ -212,6 +225,8 @@
 			displayNextId
 				? libraryEvents.peekArtworkScroll(displayNextId)?.scrollY
 				: undefined,
+			4,
+			previewTopPadding,
 		),
 	);
 	let prevSrc = $derived(
@@ -806,6 +821,12 @@
 		margin-bottom: calc(-1 * var(--page-max-h));
 		pointer-events: none;
 		visibility: hidden;
+	}
+
+	.post-stage-sheet .post-swipe-neighbors {
+		inset-block-start: 0;
+		height: 100dvh;
+		margin-bottom: -100dvh;
 	}
 
 	.post-swipe-neighbors-visible {

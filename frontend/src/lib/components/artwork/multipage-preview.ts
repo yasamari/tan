@@ -33,6 +33,7 @@ export function computeMultiPageSwipePreview<
 	bottomPaddingPx: number,
 	savedScrollY?: number,
 	gapPx = 4,
+	topPaddingPx = 0,
 ): MultiPageSwipePreview<TPage> {
 	if (!neighborPages || neighborPages.length <= 1) {
 		return { pages: [], offsetY: 0 };
@@ -41,11 +42,17 @@ export function computeMultiPageSwipePreview<
 	if (containerWidth <= 0 || viewportHeight <= 0) {
 		return {
 			pages: neighborPages.slice(0, 3),
-			offsetY: 0,
+			offsetY: topPaddingPx,
 		};
 	}
 
-	const tops: number[] = [];
+	const innerHeight = Math.max(
+		0,
+		viewportHeight - topPaddingPx - bottomPaddingPx,
+	);
+	const pageMaxHeight = innerHeight > 0 ? innerHeight : viewportHeight;
+
+	const rawTops: number[] = [];
 	const heights: number[] = [];
 	let y = 0;
 
@@ -53,9 +60,9 @@ export function computeMultiPageSwipePreview<
 		const p = neighborPages[i];
 		const h =
 			p.width && p.height && p.width > 0 && p.height > 0
-				? Math.min(viewportHeight, (containerWidth * p.height) / p.width)
-				: viewportHeight;
-		tops.push(y);
+				? Math.min(pageMaxHeight, (containerWidth * p.height) / p.width)
+				: pageMaxHeight;
+		rawTops.push(y);
 		heights.push(h);
 		y += h;
 		if (i < neighborPages.length - 1) {
@@ -63,7 +70,15 @@ export function computeMultiPageSwipePreview<
 		}
 	}
 
-	const totalHeight = Math.max(viewportHeight, y + bottomPaddingPx);
+	const stackHeight = y;
+	const startY =
+		clampToBottom && stackHeight < innerHeight
+			? topPaddingPx + (innerHeight - stackHeight) / 2
+			: topPaddingPx;
+	const totalHeight = Math.max(
+		viewportHeight,
+		topPaddingPx + stackHeight + bottomPaddingPx,
+	);
 	const targetTop = savedScrollY !== undefined ? savedScrollY : 0;
 	const scrollTop = clampToBottom
 		? Math.max(0, Math.min(targetTop, totalHeight - viewportHeight))
@@ -74,7 +89,7 @@ export function computeMultiPageSwipePreview<
 	let firstTop = scrollTop;
 
 	for (let i = 0; i < neighborPages.length; i += 1) {
-		const top = tops[i];
+		const top = startY + rawTops[i];
 		const bottom = top + heights[i];
 		if (bottom > scrollTop - 2 && top < viewBottom + 2) {
 			if (visible.length === 0) {
@@ -87,7 +102,7 @@ export function computeMultiPageSwipePreview<
 	if (visible.length === 0) {
 		return {
 			pages: neighborPages.slice(0, 3),
-			offsetY: 0,
+			offsetY: Math.round(startY),
 		};
 	}
 

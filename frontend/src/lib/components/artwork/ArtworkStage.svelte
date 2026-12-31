@@ -67,6 +67,7 @@
 	const loadedUrls = new SvelteSet<string>();
 
 	let stageViewportElement = $state<HTMLDivElement | undefined>(undefined);
+	let currentSlideElement = $state<HTMLDivElement | undefined>(undefined);
 	let stageWidth = $state(0);
 	let stageHeight = $state(0);
 	let stageImgElement = $state<HTMLImageElement | undefined>(undefined);
@@ -121,31 +122,54 @@
 		swipe.frozen ? swipe.frozen.nextPages : nextPages,
 	);
 
-	let previewStageHeight = $derived(
-		sheetMode ? Math.max(0, stageHeight - 152) : stageHeight,
-	);
+	let previewTopPadding = $derived.by(() => {
+		if (!sheetMode) return 0;
+		void stageHeight;
+		if (currentSlideElement && typeof getComputedStyle !== 'undefined') {
+			const parsed = Number.parseFloat(
+				getComputedStyle(currentSlideElement).paddingTop,
+			);
+			if (Number.isFinite(parsed) && parsed > 0) return parsed;
+		}
+		return 64;
+	});
+	let previewBottomPadding = $derived.by(() => {
+		if (!sheetMode) return 0;
+		void stageHeight;
+		if (currentSlideElement && typeof getComputedStyle !== 'undefined') {
+			const parsed = Number.parseFloat(
+				getComputedStyle(currentSlideElement).paddingBottom,
+			);
+			if (Number.isFinite(parsed) && parsed > 0) return parsed;
+		}
+		return 88;
+	});
 	let prevPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayPrevPages,
 			stageWidth,
-			previewStageHeight,
+			stageHeight,
 			sheetMode,
-			sheetMode ? 88 : 0,
+			previewBottomPadding,
 			displayPrevId
 				? libraryEvents.peekArtworkScroll(displayPrevId)?.scrollY
 				: undefined,
+			4,
+			previewTopPadding,
 		),
 	);
 	let nextPreview = $derived(
 		computeMultiPageSwipePreview(
 			displayNextPages,
 			stageWidth,
-			previewStageHeight,
+			stageHeight,
 			sheetMode,
-			sheetMode ? 88 : 0,
+			previewBottomPadding,
 			displayNextId
 				? libraryEvents.peekArtworkScroll(displayNextId)?.scrollY
 				: undefined,
+			4,
+			previewTopPadding,
 		),
 	);
 
@@ -322,7 +346,10 @@
 					/>
 				{/if}
 
-				<div class="swipe-slide swipe-slide-current">
+				<div
+					bind:this={currentSlideElement}
+					class="swipe-slide swipe-slide-current"
+				>
 					<div
 						class={[
 							'stage-media-frame',
@@ -482,9 +509,13 @@
 		--stage-pad-bottom: calc(5.5rem + env(safe-area-inset-bottom));
 		--stage-h: calc(100dvh - var(--stage-pad-top) - var(--stage-pad-bottom));
 		height: 100dvh;
+		padding: 0;
+		touch-action: pinch-zoom;
+	}
+
+	.stage-viewport-sheet-mode .swipe-slide-current {
 		padding-block-start: var(--stage-pad-top);
 		padding-block-end: var(--stage-pad-bottom);
-		touch-action: pinch-zoom;
 	}
 
 	.stage-viewport-zoom {
