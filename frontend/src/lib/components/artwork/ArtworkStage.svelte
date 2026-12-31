@@ -188,6 +188,53 @@
 	let currentImgLoaded = $derived(
 		currentImgPreloaded || loadedUrls.has(imageSrc),
 	);
+	let prevNeighborPage = $derived(
+		prevId
+			? (prevPages?.find((p) => p.id === prevId) ?? prevPages?.[0])
+			: undefined,
+	);
+	let nextNeighborPage = $derived(
+		nextId
+			? (nextPages?.find((p) => p.id === nextId) ?? nextPages?.[0])
+			: undefined,
+	);
+	let prevNeighborPlaceholderUrl = $derived(
+		thumbHashToDataUrl(prevNeighborPage?.thumbhash),
+	);
+	let nextNeighborPlaceholderUrl = $derived(
+		thumbHashToDataUrl(nextNeighborPage?.thumbhash),
+	);
+	let prevNeighborDims = $derived(
+		prevNeighborPage?.width &&
+			prevNeighborPage?.height &&
+			prevNeighborPage.width > 0 &&
+			prevNeighborPage.height > 0
+			? { width: prevNeighborPage.width, height: prevNeighborPage.height }
+			: undefined,
+	);
+	let nextNeighborDims = $derived(
+		nextNeighborPage?.width &&
+			nextNeighborPage?.height &&
+			nextNeighborPage.width > 0 &&
+			nextNeighborPage.height > 0
+			? { width: nextNeighborPage.width, height: nextNeighborPage.height }
+			: undefined,
+	);
+	let prevNeighborHiddenBySafeMode = $derived(
+		Boolean(
+			prevNeighborPage &&
+				safeMode.enabled &&
+				!isSafeRating(prevNeighborPage.rating),
+		),
+	);
+	let nextNeighborHiddenBySafeMode = $derived(
+		Boolean(
+			nextNeighborPage &&
+				safeMode.enabled &&
+				!isSafeRating(nextNeighborPage.rating),
+		),
+	);
+
 	let hiddenBySafeMode = $derived(
 		safeMode.enabled && !isSafeRating(page.rating),
 	);
@@ -440,6 +487,12 @@
 	{nextId}
 	{prevHref}
 	{nextHref}
+	prevPlaceholderUrl={prevNeighborPlaceholderUrl}
+	nextPlaceholderUrl={nextNeighborPlaceholderUrl}
+	prevDims={prevNeighborDims}
+	nextDims={nextNeighborDims}
+	prevHiddenBySafeMode={prevNeighborHiddenBySafeMode}
+	nextHiddenBySafeMode={nextNeighborHiddenBySafeMode}
 	{showNavButtons}
 	enableSwipe
 	onNavigate={navigateNeighbor}

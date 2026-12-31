@@ -245,24 +245,36 @@
 	let activePagePlaceholderUrl = $derived(
 		thumbHashToDataUrl(activePage?.thumbhash),
 	);
-	let activePageDims = $derived.by(() => {
-		if (!activePage) return undefined;
+	function resolvePageDims(
+		target: ArtworkPageDetailResponse | undefined,
+	): { width: number; height: number } | undefined {
+		if (!target) return undefined;
 		if (!showOriginal) {
-			const preview = activePage.variants.find((v) => v.kind === 'preview');
+			const preview = target.variants.find((v) => v.kind === 'preview');
 			if (preview && preview.width > 0 && preview.height > 0) {
 				return { width: preview.width, height: preview.height };
 			}
 		}
 		if (
-			activePage.width &&
-			activePage.height &&
-			activePage.width > 0 &&
-			activePage.height > 0
+			target.width &&
+			target.height &&
+			target.width > 0 &&
+			target.height > 0
 		) {
-			return { width: activePage.width, height: activePage.height };
+			return { width: target.width, height: target.height };
 		}
 		return undefined;
-	});
+	}
+
+	let activePageDims = $derived(resolvePageDims(activePage));
+	let lightboxPrevPlaceholderUrl = $derived(
+		thumbHashToDataUrl(lightboxPrevPage?.thumbhash),
+	);
+	let lightboxNextPlaceholderUrl = $derived(
+		thumbHashToDataUrl(lightboxNextPage?.thumbhash),
+	);
+	let lightboxPrevDims = $derived(resolvePageDims(lightboxPrevPage));
+	let lightboxNextDims = $derived(resolvePageDims(lightboxNextPage));
 	let activePageSrc = $derived(
 		activePage ? imageFileUrl(activePage.id, variant) : '',
 	);
@@ -739,6 +751,10 @@
 		nextHref={lightboxNextPage
 			? `#post-page-${lightboxNextPage.id}`
 			: undefined}
+		prevPlaceholderUrl={lightboxPrevPlaceholderUrl}
+		nextPlaceholderUrl={lightboxNextPlaceholderUrl}
+		prevDims={lightboxPrevDims}
+		nextDims={lightboxNextDims}
 		prevHiddenBySafeMode={Boolean(
 			lightboxPrevPage &&
 				safeMode.enabled &&

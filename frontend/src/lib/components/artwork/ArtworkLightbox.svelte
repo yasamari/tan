@@ -9,10 +9,21 @@
 	import { libraryEvents } from '#lib/library/events.svelte.ts';
 	import { goto } from '$app/navigation';
 
+	interface LightboxSlideDims {
+		width: number;
+		height: number;
+	}
+
 	interface LightboxSwipeSnapshot {
 		currentId: string;
 		prevId?: string;
 		nextId?: string;
+		prevPlaceholderUrl?: string | null;
+		nextPlaceholderUrl?: string | null;
+		prevDims?: LightboxSlideDims;
+		nextDims?: LightboxSlideDims;
+		prevHiddenBySafeMode?: boolean;
+		nextHiddenBySafeMode?: boolean;
 	}
 
 	let {
@@ -31,6 +42,10 @@
 		nextId,
 		prevHref,
 		nextHref,
+		prevPlaceholderUrl,
+		nextPlaceholderUrl,
+		prevDims,
+		nextDims,
 		prevHiddenBySafeMode = false,
 		nextHiddenBySafeMode = false,
 		showNavButtons = true,
@@ -45,7 +60,7 @@
 		title: string;
 		pageCounter?: string;
 		placeholderUrl?: string | null;
-		activeDims?: { width: number; height: number };
+		activeDims?: LightboxSlideDims;
 		hiddenBySafeMode?: boolean;
 		currentImgLoaded?: boolean;
 		isFavorite?: boolean;
@@ -54,6 +69,10 @@
 		nextId?: string;
 		prevHref?: string;
 		nextHref?: string;
+		prevPlaceholderUrl?: string | null;
+		nextPlaceholderUrl?: string | null;
+		prevDims?: LightboxSlideDims;
+		nextDims?: LightboxSlideDims;
 		prevHiddenBySafeMode?: boolean;
 		nextHiddenBySafeMode?: boolean;
 		showNavButtons?: boolean;
@@ -92,6 +111,12 @@
 			currentId: imageId,
 			prevId,
 			nextId,
+			prevPlaceholderUrl,
+			nextPlaceholderUrl,
+			prevDims,
+			nextDims,
+			prevHiddenBySafeMode,
+			nextHiddenBySafeMode,
 		}),
 		onNavigate: navigateTo,
 		onTap: (event) => {
@@ -115,12 +140,54 @@
 		swipe.frozen ? swipe.frozen.currentId : imageId,
 	);
 	let displayNextId = $derived(swipe.frozen ? swipe.frozen.nextId : nextId);
+	let displayPrevPlaceholderUrl = $derived(
+		swipe.frozen ? swipe.frozen.prevPlaceholderUrl : prevPlaceholderUrl,
+	);
+	let displayNextPlaceholderUrl = $derived(
+		swipe.frozen ? swipe.frozen.nextPlaceholderUrl : nextPlaceholderUrl,
+	);
+	let displayPrevDims = $derived(
+		swipe.frozen ? swipe.frozen.prevDims : prevDims,
+	);
+	let displayNextDims = $derived(
+		swipe.frozen ? swipe.frozen.nextDims : nextDims,
+	);
+	let displayPrevHiddenBySafeMode = $derived(
+		swipe.frozen
+			? Boolean(swipe.frozen.prevHiddenBySafeMode)
+			: prevHiddenBySafeMode,
+	);
+	let displayNextHiddenBySafeMode = $derived(
+		swipe.frozen
+			? Boolean(swipe.frozen.nextHiddenBySafeMode)
+			: nextHiddenBySafeMode,
+	);
+
+	function resolveCachedFallback(id: string | undefined): string | undefined {
+		if (!id) return undefined;
+		if (showOriginal) {
+			const previewSrc = imageFileUrl(id, 'preview');
+			if (libraryEvents.hasLoadedUrl(previewSrc)) {
+				return previewSrc;
+			}
+		}
+		const thumbSrc = imageFileUrl(id, 'thumbnail');
+		if (libraryEvents.hasLoadedUrl(thumbSrc)) {
+			return thumbSrc;
+		}
+		return undefined;
+	}
 
 	let prevSrc = $derived(
-		enableSwipe && displayPrevId && !prevHiddenBySafeMode
+		enableSwipe && displayPrevId && !displayPrevHiddenBySafeMode
 			? imageFileUrl(displayPrevId, activeVariant)
 			: undefined,
 	);
+	let prevImgPreloaded = $derived(libraryEvents.hasLoadedUrl(prevSrc));
+	let prevImgLoaded = $derived(
+		Boolean(prevSrc && (prevImgPreloaded || loadedUrls.has(prevSrc))),
+	);
+	let prevCachedFallbackSrc = $derived(resolveCachedFallback(displayPrevId));
 	let imageSrc = $derived(
 		displayCurrentId ? imageFileUrl(displayCurrentId, activeVariant) : '',
 	);
@@ -130,30 +197,36 @@
 			(displayCurrentId === imageId && currentImgLoaded) ||
 			loadedUrls.has(imageSrc),
 	);
-	let cachedFallbackSrc = $derived.by(() => {
-		if (!displayCurrentId) return undefined;
-		if (showOriginal) {
-			const previewSrc = imageFileUrl(displayCurrentId, 'preview');
-			if (libraryEvents.hasLoadedUrl(previewSrc)) {
-				return previewSrc;
-			}
-		}
-		const thumbSrc = imageFileUrl(displayCurrentId, 'thumbnail');
-		if (libraryEvents.hasLoadedUrl(thumbSrc)) {
-			return thumbSrc;
-		}
-		return undefined;
-	});
+	let cachedFallbackSrc = $derived(resolveCachedFallback(displayCurrentId));
 	let nextSrc = $derived(
-		enableSwipe && displayNextId && !nextHiddenBySafeMode
+		enableSwipe && displayNextId && !displayNextHiddenBySafeMode
 			? imageFileUrl(displayNextId, activeVariant)
 			: undefined,
 	);
+	let nextImgPreloaded = $derived(libraryEvents.hasLoadedUrl(nextSrc));
+	let nextImgLoaded = $derived(
+		Boolean(nextSrc && (nextImgPreloaded || loadedUrls.has(nextSrc))),
+	);
+	let nextCachedFallbackSrc = $derived(resolveCachedFallback(displayNextId));
 
 	function handleImageLoad(url: string) {
 		loadedUrls.add(url);
 		libraryEvents.markUrlLoaded(url);
 		onImageLoad?.(url);
+	}
+
+	function syncCachedNeighbor(node: HTMLImageElement, src: string) {
+		const check = (currentSrc: string) => {
+			if (currentSrc && node.complete && node.naturalWidth > 0) {
+				handleImageLoad(currentSrc);
+			}
+		};
+		check(src);
+		return {
+			update(next: string) {
+				check(next);
+			},
+		};
 	}
 
 	$effect(() => {
@@ -326,18 +399,83 @@
 			style:transform={`translate3d(${swipe.offset}px, 0, 0)`}
 			ontransitionend={(event) => swipe.onTransitionEnd(event)}
 		>
-			{#if prevSrc}
+			{#if enableSwipe && displayPrevId}
 				<div
 					class="swipe-slide swipe-slide-prev lightbox-slide"
 					aria-hidden="true"
 				>
-					<img
-						src={prevSrc}
-						alt=""
-						draggable="false"
-						class="lightbox-image"
-						onload={() => handleImageLoad(prevSrc)}
+					<div
+						class={[
+							'stage-media-frame',
+							!displayPrevDims && 'stage-media-frame-unframed',
+						]}
+						style:width={displayPrevDims
+							? `min(100%, calc(var(--stage-h) * ${displayPrevDims.width} / ${displayPrevDims.height}))`
+							: undefined}
+						style:aspect-ratio={displayPrevDims
+							? `${displayPrevDims.width} / ${displayPrevDims.height}`
+							: undefined}
 					>
+						{#if displayPrevHiddenBySafeMode}
+							{#if displayPrevPlaceholderUrl}
+								<img
+									src={displayPrevPlaceholderUrl}
+									alt=""
+									decoding="sync"
+									draggable="false"
+									class="stage-placeholder"
+								>
+							{/if}
+							<div class="stage-safe-badge">
+								<Icon>shield</Icon>
+								<span>セーフモードで非表示</span>
+							</div>
+						{:else if prevSrc}
+							{#key displayPrevId}
+								{#if displayPrevDims && !prevImgPreloaded}
+									{#if displayPrevPlaceholderUrl}
+										<img
+											src={displayPrevPlaceholderUrl}
+											alt=""
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												prevImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{/if}
+									{#if prevCachedFallbackSrc}
+										<img
+											src={prevCachedFallbackSrc}
+											alt=""
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												'stage-placeholder-fallback',
+												prevImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{/if}
+								{/if}
+								<img
+									use:syncCachedNeighbor={prevSrc}
+									src={prevSrc}
+									alt=""
+									decoding={prevImgPreloaded ? 'sync' : 'async'}
+									draggable="false"
+									class={[
+										'lightbox-image',
+										displayPrevDims && 'lightbox-image-framed',
+										prevImgPreloaded && 'lightbox-image-instant',
+										prevImgLoaded && 'lightbox-image-loaded',
+									]}
+									onload={() => handleImageLoad(prevSrc)}
+								>
+							{/key}
+						{/if}
+					</div>
 				</div>
 			{/if}
 
@@ -421,18 +559,83 @@
 				</div>
 			</div>
 
-			{#if nextSrc}
+			{#if enableSwipe && displayNextId}
 				<div
 					class="swipe-slide swipe-slide-next lightbox-slide"
 					aria-hidden="true"
 				>
-					<img
-						src={nextSrc}
-						alt=""
-						draggable="false"
-						class="lightbox-image"
-						onload={() => handleImageLoad(nextSrc)}
+					<div
+						class={[
+							'stage-media-frame',
+							!displayNextDims && 'stage-media-frame-unframed',
+						]}
+						style:width={displayNextDims
+							? `min(100%, calc(var(--stage-h) * ${displayNextDims.width} / ${displayNextDims.height}))`
+							: undefined}
+						style:aspect-ratio={displayNextDims
+							? `${displayNextDims.width} / ${displayNextDims.height}`
+							: undefined}
 					>
+						{#if displayNextHiddenBySafeMode}
+							{#if displayNextPlaceholderUrl}
+								<img
+									src={displayNextPlaceholderUrl}
+									alt=""
+									decoding="sync"
+									draggable="false"
+									class="stage-placeholder"
+								>
+							{/if}
+							<div class="stage-safe-badge">
+								<Icon>shield</Icon>
+								<span>セーフモードで非表示</span>
+							</div>
+						{:else if nextSrc}
+							{#key displayNextId}
+								{#if displayNextDims && !nextImgPreloaded}
+									{#if displayNextPlaceholderUrl}
+										<img
+											src={displayNextPlaceholderUrl}
+											alt=""
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												nextImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{/if}
+									{#if nextCachedFallbackSrc}
+										<img
+											src={nextCachedFallbackSrc}
+											alt=""
+											decoding="sync"
+											draggable="false"
+											class={[
+												'stage-placeholder',
+												'stage-placeholder-fallback',
+												nextImgLoaded && 'stage-placeholder-hidden',
+											]}
+										>
+									{/if}
+								{/if}
+								<img
+									use:syncCachedNeighbor={nextSrc}
+									src={nextSrc}
+									alt=""
+									decoding={nextImgPreloaded ? 'sync' : 'async'}
+									draggable="false"
+									class={[
+										'lightbox-image',
+										displayNextDims && 'lightbox-image-framed',
+										nextImgPreloaded && 'lightbox-image-instant',
+										nextImgLoaded && 'lightbox-image-loaded',
+									]}
+									onload={() => handleImageLoad(nextSrc)}
+								>
+							{/key}
+						{/if}
+					</div>
 				</div>
 			{/if}
 		</div>
