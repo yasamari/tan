@@ -418,11 +418,9 @@
 			if (nextFavorite) {
 				const res = await favoriteImage(targetId);
 				loader.applyFavoriteUpdate(targetId, res.is_favorite, res.favorited_at);
-				toast.show('お気に入りに追加しました');
 			} else {
 				const res = await unfavoriteImage(targetId);
 				loader.applyFavoriteUpdate(targetId, res.is_favorite);
-				toast.show('お気に入りを解除しました');
 			}
 		} catch (err: unknown) {
 			loader.applyFavoriteUpdate(targetId, !nextFavorite, target.favorited_at);
